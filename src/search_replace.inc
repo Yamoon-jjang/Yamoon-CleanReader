@@ -361,10 +361,8 @@ static void RpMarkTick() {
 static bool RpEditable() { return !g_busy && !g_text.empty() && (g_reading || !g_preview); }
 // 큰 글을 읽기 모드에서 바꾼 뒤: 저장·정리 모드 표시가 쓰는 정리 결과에도 반영
 static void RpCommit() {
-    if (!(g_reading && g_preview)) return;
-    wstring w = GetRichText(g_dst);
-    g_out = NormalizeNL(WToU32(w.data(), w.size()));
-    g_editPending = false;  // 정리 결과에 옮겼음
+    g_editPending = true;  // 바꾼 글: 수정 모드와 같은 방법으로 정리 결과에 옮김 (큰 글을 읽기 모드에서 바꿨을 때만 옮김)
+    EditCommit();
 }
 // 찾은 곳이 찾기·바꾸기 창에 가려지면 창을 글 칸의 위·아래 반대쪽으로 옮김
 static void RpKeepVisible() {
@@ -433,14 +431,12 @@ static void RpChapters() {  // 찾을 글에서 회차 제목 줄 (읽기 모드
     {
         U32 head;
         std::vector<std::pair<size_t, size_t>> at;  // (head 안 위치, hay 안 위치)
-        size_t a0 = 0;
-        for (size_t i = 0; i <= hay.size() && at.size() < 80 && a0 < 12000; ++i) {
-            if (i < hay.size() && hay[i] != L'\r') continue;
+        ForEachLine(hay, 0, hay.size(), L'\r', [&](size_t a0, size_t i) {
             at.push_back({head.size(), a0});
             U32 L = WToU32(hay.data() + a0, std::min<size_t>(i - a0, 200));
             head += L; head += '\n';
-            a0 = i + 1;
-        }
+            return at.size() < 80 && i + 1 < 12000;
+        });
         TocBlock blk = FindTocBlock(head);
         if (blk.found)
             for (auto& p : at) {
@@ -448,10 +444,8 @@ static void RpChapters() {  // 찾을 글에서 회차 제목 줄 (읽기 모드
                 if (p.first < blk.b) skipB = p.second + 1;
             }
     }
-    size_t a = 0;
-    for (size_t i = 0; i <= hay.size(); ++i) {
-        if (i < hay.size() && hay[i] != L'\r') continue;
-        if (a >= skipA && a < skipB) { a = i + 1; continue; }
+    ForEachLine(hay, 0, hay.size(), L'\r', [&](size_t a, size_t i) {
+        if (a >= skipA && a < skipB) return true;
         if (i > a && i - a <= 120) {
             U32 L = WToU32(hay.data() + a, i - a);
             if (IsChapterLine(L, 0, L.size())) {
@@ -462,8 +456,8 @@ static void RpChapters() {  // 찾을 글에서 회차 제목 줄 (읽기 모드
                 g_rpChapName.push_back(U32ToW(t.substr(s0), false));
             }
         }
-        a = i + 1;
-    }
+        return true;
+    });
 }
 static wstring RpListCell(size_t i, int col) {
     const auto& hits = g_rpCacheHits;
