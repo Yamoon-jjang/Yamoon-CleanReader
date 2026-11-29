@@ -261,6 +261,7 @@ assert "MB_YESNOCANCEL | MB_ICONQUESTION);\n    if (r == IDCANCEL) return false;
 assert "if (ok) CbRemember(cb); else CbRevert(cb);" in main
 assert "if (!g_path.empty() && !ConfirmDiscardEdits()) { CbRevert(cb); return 0; }" in main
 assert "if (now == g_longApplied) return 0;" in main and "SetWindowTextW(g_edLong, g_longApplied.c_str());" in main
+assert "ReloadDst(headCp);" in main and "SendMessageW(g_dst, EM_SETSEL, headCp, headCp);" in main  # 목차 삽입 뒤 글 앞 목차로
 print("v2.5.6 source contracts (flow fixes) and 600,001 actual hit-index cases: PASS")
 
 # v2.5.5: 고정폭으로 끊긴 줄은 줄 단위로 미리 나누거나 따옴표를 옮기지 않음 (줄 길이가 바뀌면 끊긴 줄을 못 이음),

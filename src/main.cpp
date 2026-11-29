@@ -4363,7 +4363,7 @@ static void SaveMarks(const std::vector<long>& v) {
 }
 // 글 맨 앞에 목차를 넣음 (프로그램이 넣었던 목차가 있으면 새 목차로 바꿈).
 // 화면 칸이 아니라 정리 결과 자체를 바꾸므로 큰 글도 저장·결과 복사·정리 모드 전환 뒤에 그대로 남음.
-// 읽던 곳과 책갈피는 넣은 길이만큼 뒤로 옮겨 같은 글을 가리키게 함
+// 책갈피는 넣은 길이만큼 뒤로 옮겨 같은 글을 가리키게 하고, 화면은 넣은 목차로 이동함
 static void TocInsert() {
     if (g_busy || g_text.empty() || !g_reading) return;
     EditCommit();
@@ -4375,13 +4375,19 @@ static void TocInsert() {
     // 위치 옮김 (결과 칸 글자 위치 기준)
     long oldBody = CpOf(cur, ob), newBody = CpOf(nt, nb);
     long delta = newBody - oldBody;
-    long top = GlobalTop();
     std::vector<long> marks = LoadMarks();  // 지금 길이 기준으로 읽음 (g_out을 바꾸기 전)
     g_out.swap(nt);
     g_editPending = false;
     g_dstDirty = false;  // 다시 넣을 때 정리 결과(지금 바꾼 글)에서 넣게 함
-    long newTop = top >= oldBody ? top + delta : top;  // 본문을 읽던 중이면 같은 글로, 맨 앞이면 맨 앞(새 목차)
-    ReloadDst(newTop < 0 ? 0 : newTop);
+    // 넣은 목차를 바로 확인하도록 화면과 커서를 목차 머리 줄(── 목차 ──) 앞으로
+    TocBlock head = FindTocBlock(g_out);
+    long headCp = head.found ? CpOf(g_out, head.a) : 0;
+    ReloadDst(headCp);
+    {
+        bool os = g_syncing; g_syncing = true;
+        SendMessageW(g_dst, EM_SETSEL, headCp, headCp);
+        g_syncing = os;
+    }
     g_dstDirty = true;   // 저장하지 않은 고친 내용
     ++g_rpTextSerial;
     if (!marks.empty()) {
@@ -4390,7 +4396,7 @@ static void TocInsert() {
     }
     g_readPct = -1;
     SetStatus(L"목차 " + std::to_wstring(count) + (replaced ? L"줄로 글 앞 목차를 새로 바꿨습니다." : L"줄을 글 맨 앞에 넣었습니다.") +
-              L"  확인: [목차] → 글 앞 목차 보기   ·   파일에 남기려면 [저장]");
+              L"  읽던 곳으로: [목차]에서 회차 고르기   ·   파일에 남기려면 [저장]");
     g_statusOk = true;
     InvalidateRect(g_hwnd, &g_rcStatus, FALSE);
     SetFocus(g_dst);
