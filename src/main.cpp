@@ -62,6 +62,7 @@ enum {
     ID_READ, ID_MODE_TIDY, ID_VRESET, ID_RTOC, ID_RFIND, ID_RMARK, ID_RFULL,
     ID_MARK_ADD, ID_MARK_CLEAR, ID_THEME, ID_RECENT, ID_RECENT_CLEAR, ID_THEME_SYS, ID_THEME_LIGHT, ID_THEME_DARK, ID_SIZE_UP, ID_SIZE_DOWN, ID_VFONT, ID_VSIZE, ID_VCOLOR, ID_VFG, ID_VBG, ID_VLINE, ID_VMARGIN, ID_VBOLD,
     ID_CHG, ID_RAUTO, ID_VINDENT, ID_RESUME, ID_ABOUT_UPDATE, ID_AUTO_OFF,
+    ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     TIMER_LONG = 1, TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -90,8 +91,8 @@ static HWND g_btnPaste, g_btnClear, g_btnCopyAll, g_btnReplace;  // 글 칸 머�
 static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글이 시작할 수 있는 곳
 static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_chkHalf, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset;
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.5.5";
-static const wchar_t* kDate = L"2026년 11월 26일";
+static const wchar_t* kVersion = L"2.5.6";
+static const wchar_t* kDate = L"2026년 11월 29일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -133,6 +134,9 @@ static U32 g_text;
 static wstring g_path;
 static int g_enc = E_UTF8;
 static bool g_loading = false, g_dstDirty = false, g_syncing = false, g_srcPending = false;
+// 읽기 모드의 수정 모드 (v2.5.6): 켜져 있는 동안만 결과 칸 잠금을 풂.
+// g_editPending: 읽기 모드에서 화면 글을 고친 뒤 아직 정리 결과(g_out)에 옮기지 않음 (큰 글은 저장·정리 모드가 g_out을 씀)
+static bool g_readEdit = false, g_editPending = false;
 // 찾기·바꾸기 검색 캐시는 결과 글이 실제로 달라졌을 때만 새로 만든다.
 static unsigned long long g_rpTextSerial = 0;
 static U32 g_out;                    // 현재 결과(엔진 출력)
@@ -201,6 +205,7 @@ static bool flipPending = false;
 // 읽기 모드 · 보기 설정 (글꼴, 크기, 색, 줄 간격, 여백)
 static bool g_reading = false;                 // 읽기 모드: 결과 창만 크게
 static HWND g_btnToc, g_btnFind, g_btnMark, g_btnFull;          // 읽기 칸 머리: 목차·찾기·책갈피·전체 화면
+static HWND g_btnEdit = nullptr;                                  // 읽기 모드: 수정 모드 켜기·끄기
 static HWND g_btnAuto, g_btnVIndent, g_chkChg;                  // 자동 넘김 · 들여쓰기(보기) · 바뀐 곳 표시(정리 모드 원본 칸 머리)
 static int g_autoSec = 0;                                       // 자동 넘김 간격(초), 0 = 꺼짐
 static bool g_fullscreen = false;
@@ -1249,6 +1254,11 @@ static int IniGet(const wchar_t* k, int def) { return GetPrivateProfileIntW(L"op
 static void IniSet(const wchar_t* k, int v) { WritePrivateProfileStringW(L"opt", k, std::to_wstring(v).c_str(), g_ini.c_str()); }
 
 static int CbSel(HWND h) { int i = (int)SendMessageW(h, CB_GETCURSEL, 0, 0); return i < 0 ? 0 : i; }
+// 선택 목록에서 지금 정리에 쓰인 항목 (다시 정리를 [취소]하면 그 항목으로 되돌려 화면 설정과 결과가 어긋나지 않게)
+static void CbRemember(HWND h) { SetPropW(h, L"YmApplied", (HANDLE)(INT_PTR)(CbSel(h) + 1)); }
+static int CbApplied(HWND h) { INT_PTR v = (INT_PTR)GetPropW(h, L"YmApplied"); return v > 0 ? (int)v - 1 : CbSel(h); }
+static void CbRevert(HWND h) { SendMessageW(h, CB_SETCURSEL, CbApplied(h), 0); }
+static wstring g_longApplied;  // [긴 문단만 나누기] 글자 수 칸에서 지금 정리에 쓰인 값
 // 읽기 인코딩 목록: 칸의 순서(EUC-JP는 Shift-JIS 바로 아래)와 읽기 코드(Decode의 force)가 다름.
 // 설정 파일에는 읽기 코드를 저장(readenc2) — 예전 설정(readenc)은 칸 순서가 곧 읽기 코드였음
 static const int kReadEncForce[] = {0, 1, 2, 3, 4, 19, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
@@ -2057,6 +2067,8 @@ static void ShowSource() {
     SaveReadPos();      // 앞 글의 읽던 곳
     AutoStop(nullptr);  // 새 글: 자동 넘김은 멈춤
     g_newDoc = true;
+    g_readEdit = false; g_editPending = false;  // 새 글: 수정 모드는 끔 (앞 글의 고친 내용은 이미 묻고 넘어옴)
+    if (g_btnEdit) InvalidateRect(g_btnEdit, nullptr, FALSE);
     g_preview = g_text.size() > kPreviewChars + kPreviewChars / 4;
     g_prevSrcEnd = g_preview ? PreviewCut(g_text, kPreviewChars) : g_text.size();
     if (g_reading) {
@@ -2103,6 +2115,7 @@ static void FinishReprocess(ProcJob& j) {
     long keepTop = g_newDoc ? -1 : GlobalTop(), keepOutLen = (long)g_out.size();
     g_out.swap(j.out);
     g_outToSrc.swap(j.map);
+    g_editPending = false;  // 새 정리 결과가 화면 글을 대신함
     ++g_chgResGen;  // 바뀐 곳 표시: 새 위치 표
     const TidyReport& r = j.r;
     const TidyOptions& o = j.o;
@@ -2339,11 +2352,6 @@ static void Reprocess() {
 
 static bool HasUnsavedEdits();
 static void ForgetSaved();
-static bool ConfirmDiscardEdits() {
-    if (!HasUnsavedEdits()) return true;  // v2.4.6: 이미 저장한 수정은 다시 묻지 않음
-    return MessageBoxW(g_hwnd, L"결과 창에서 직접 고친 내용이 사라지고 새 설정으로 다시 정리됩니다.\n계속할까요?",
-                       L"야문 클린리더", MB_OKCANCEL | MB_ICONQUESTION) == IDOK;
-}
 
 // 최근 파일 (ini [recent] r0..r19).
 // Windows WritePrivateProfileStringW still writes to an ANSI INI in the current
@@ -2500,7 +2508,15 @@ static bool HasInvisible(const wstring& w) {
 }
 
 // 저장할 정리 결과 (큰 파일은 화면(앞부분)이 아니라 전체 결과)
-static wstring ResultText() { return g_preview ? U32ToW(g_out, true) : GetRichText(g_dst); }
+// 읽기 모드에서 고친 화면 글을 정리 결과에 옮김 (큰 글만 필요: 작은 글은 저장·복사가 화면 글을 씀)
+static void EditCommit() {
+    if (!g_editPending) return;
+    g_editPending = false;
+    if (!(g_reading && g_preview)) return;
+    wstring w = GetRichText(g_dst);
+    g_out = NormalizeNL(WToU32(w.data(), w.size()));
+}
+static wstring ResultText() { EditCommit(); return g_preview ? U32ToW(g_out, true) : GetRichText(g_dst); }
 static unsigned long long TextHash(const wstring& w) {
     unsigned long long h = 1469598103934665603ULL;
     for (wchar_t c : w) { h ^= (unsigned)c; h *= 1099511628211ULL; }
@@ -2614,6 +2630,18 @@ static bool DoSave() {
     return DoSaveAs();
 }
 
+// 새 설정으로 다시 정리하기 전에: 저장하지 않은 고친 내용(정리 모드·읽기 모드 수정, 목차 삽입, 바꾸기)이 있으면 물음.
+// 예 = 저장한 뒤 다시 정리(저장하지 못하면 그대로 둠) · 아니요 = 저장하지 않고 다시 정리 · 취소 = 그대로 둠 (부르는 쪽이 설정을 되돌림)
+static bool ConfirmDiscardEdits() {
+    if (!HasUnsavedEdits()) return true;  // v2.4.6: 이미 저장한 수정은 다시 묻지 않음
+    int r = MessageBoxW(g_hwnd, L"결과 창에서 고친 내용(읽기 모드 수정·목차 삽입·바꾸기 포함)을 아직 저장하지 않았습니다.\n"
+                                L"새 설정으로 다시 정리하면 이 내용은 없어집니다.\n\n"
+                                L"예: 저장한 뒤 다시 정리\n아니요: 저장하지 않고 다시 정리\n취소: 설정을 되돌리고 그대로 둠",
+                        L"야문 클린리더", MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (r == IDCANCEL) return false;
+    if (r == IDYES) return DoSave();
+    return true;
+}
 // 결과 창에서 고친 내용을 저장하지 않은 채 다른 글로 바꾸거나 닫을 때 (v2.4.6).
 // 예: 저장 후 진행 · 아니요: 저장하지 않고 진행 · 취소: 그대로 둠. 고친 내용이 없으면 묻지 않음.
 static unsigned long long g_srcHoldHash = 0;  // 원본 칸 수정 반영을 [취소]한 때의 결과 창 내용
@@ -3156,6 +3184,7 @@ static HWND MkCombo(int id, std::initializer_list<const wchar_t*> items, int sel
     for (auto s : items) SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)s);
     int cnt = (int)items.size();
     SendMessageW(h, CB_SETCURSEL, (sel >= 0 && sel < cnt) ? sel : 0, 0);
+    CbRemember(h);
     return h;
 }
 // 글 칸에 파일을 놓으면 (읽기 모드처럼 고칠 수 없는 칸이어도) 열기와 똑같이 처리
@@ -3389,8 +3418,54 @@ static void SetFullscreen(bool on);
 static void StepFontSize(int dir);
 static void AutoArm();
 static void AutoStop(const wchar_t* why);
+// 수정 모드 (읽기 모드에서만): 켜면 결과 칸 잠금을 풀고, 끄면 고친 글을 정리 결과에 옮긴 뒤 다시 잠금.
+// 켜져 있는 동안 마우스·키는 글 고치기용 (클릭 = 커서 놓기, 끌기 = 선택, Space·PgUp/PgDn·←→ = 보통 편집 동작).
+// quiet: 새 글을 열거나 모드를 바꾸는 중이라 안내하지 않음
+static void SetReadEdit(bool on, bool quiet = false) {
+    if (on == g_readEdit) return;
+    if (on) {
+        if (!g_reading || g_text.empty() || g_busy) {
+            if (!quiet) SetStatus(L"수정은 글을 연 뒤 읽기 모드에서 할 수 있습니다.");
+            return;
+        }
+        AutoStop(nullptr);  // 고치는 동안 쪽이 저절로 넘어가면 안 됨
+        g_readEdit = true;
+        SendMessageW(g_dst, EM_SETREADONLY, FALSE, 0);
+        {   // 커서는 보이는 첫 줄 맨 앞에 (예전 자리로 화면이 튀지 않게)
+            bool os = g_syncing; g_syncing = true;
+            long c = TopChar(g_dst);
+            SendMessageW(g_dst, EM_SETSEL, c, c);
+            g_syncing = os;
+        }
+        SetFocus(g_dst);
+        if (!quiet) SetStatus(L"수정 모드: 글을 바로 고칠 수 있습니다 (클릭 = 커서 놓기, 끌기 = 선택).   끝내기: [수정] 단추 또는 Esc");
+    } else {
+        g_readEdit = false;
+        EditCommit();
+        if (g_reading) SendMessageW(g_dst, EM_SETREADONLY, TRUE, 0);
+        if (!quiet) SetStatus(g_dstDirty ? L"수정 모드를 끝냈습니다. 고친 내용을 파일에 남기려면 [저장]하세요." : L"수정 모드를 끝냈습니다.");
+        if (g_reading) SetFocus(g_dst);
+    }
+    if (g_btnEdit) InvalidateRect(g_btnEdit, nullptr, FALSE);
+}
 static LRESULT CALLBACK DstProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
-    if (g_reading) {
+    if (g_reading && g_readEdit) {  // 수정 모드: 쪽 넘김 클릭·키를 쓰지 않고 글 칸 본래 동작 (커서·선택·입력)
+        switch (msg) {
+        case WM_KEYDOWN:
+            if (wp == VK_ESCAPE) { SetReadEdit(false); return 0; }
+            break;
+        case WM_CHAR:
+            if (wp == 27) return 0;
+            break;
+        case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: case WM_MBUTTONUP:
+            return 0;  // 휠 단추: 수정 중에는 쪽을 넘기지 않음
+        case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: case WM_XBUTTONUP:
+            return TRUE;  // 마우스 옆 단추: 수정 중에는 쪽을 넘기지 않음
+        case WM_MOUSEWHEEL:  // Ctrl+휠: 글자 크기 (읽기 모드와 같음)
+            if (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) { StepFontSize(GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1 : -1); return 0; }
+            break;
+        }
+    } else if (g_reading) {
         int dir = 0;
         switch (msg) {
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
@@ -3444,6 +3519,7 @@ static void UpdateSwatches() {
 // 결과 창을 비우고 글꼴·모양을 정한 뒤 글을 다시 넣음 (보던 곳 유지)
 // 긴 글에 글꼴·줄 간격을 바로 적용하면 글 전체를 여러 번 다시 배치해 느려서 이렇게 함
 static void ReloadDst(long top) {
+    EditCommit();  // 큰 글을 읽기 모드에서 고친 중이면 먼저 정리 결과에 옮김 (다시 넣을 때 g_out을 씀)
     bool dirty = g_dstDirty;
     bool fromOut = g_preview || !dirty;  // 직접 고친 적이 없으면 정리 결과에서 다시
     wstring keep;
@@ -3533,6 +3609,8 @@ static void SetFullscreen(bool on);
 static void ChgModeSwitch(bool reading);
 static void SetReading(bool on) {
     if (on == g_reading) return;
+    if (!on) SetReadEdit(false, true);  // 정리 모드로: 수정 모드를 끝내고 고친 글을 정리 결과에 옮김
+    EditCommit();
     if (!on && g_fullscreen) SetFullscreen(false);
     if (!on) AutoStop(nullptr);
     ChgModeSwitch(on);  // 바뀐 곳 표시는 정리 모드에서만
@@ -3546,7 +3624,7 @@ static void SetReading(bool on) {
     SendMessageW(g_dst, EM_SETREADONLY, (on || g_preview) ? TRUE : FALSE, 0);
     ReloadDst(top);  // 글꼴·모양을 바꾸고 (큰 글은 알맞은 부분을) 다시 넣음
     g_pendingTop = (g_preview && !on && top >= RichLen(g_dst) - 1) ? top : -1;  // 정리 모드의 앞부분 밖에서 읽던 자리는 기억
-    for (HWND b : {g_btnRead, g_btnTidy, g_btnSave, g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 모드에 따라 모양이 다른 단추
+    for (HWND b : {g_btnRead, g_btnTidy, g_btnSave, g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnEdit, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 모드에 따라 모양이 다른 단추
     {   // 커서를 보이는 첫 줄로 (예전 자리에 남지 않게)
         bool os = g_syncing; g_syncing = true;
         long c = TopChar(g_dst);
@@ -3964,16 +4042,183 @@ static bool IsChapterLineMore(const U32& t, size_t a, size_t b) {
 static bool IsChapterLine(const U32& t, size_t a, size_t b) {
     return IsChapterLineBase(t, a, b) || IsChapterLineMore(t, a, b);
 }
+// ---------------------------------------------------------------------------
+// 목차 복사·삽입 (v2.5.6)
+// 글 앞 목차 덩어리: 머리 줄("목차"·"차례"·"Contents"·"目录" 등, 꾸밈 기호 허용) 뒤에 빈 줄 없이 이어진 줄들.
+// 글 맨 앞쪽(60줄·8000자 안)에서만 찾음. 덩어리 안의 회차 제목 줄은 목차 목록에 넣지 않음 (회차가 두 번 나오지 않게).
+// 프로그램이 넣은 목차는 머리 줄이 kTocHead와 같아서 "다시 넣기(새로 고침)"로 바꿀 수 있음.
+static const char32_t kTocHead[] = U"── 목차 ──";
+struct TocBlock { bool found = false, ours = false; size_t a = 0, b = 0, next = 0; };  // [a, b): 머리 줄 ~ 마지막 목차 줄 끝, next: 뒤 빈 줄 다음
+static bool TocHeadLine(const U32& t, size_t a, size_t b, bool& ours) {
+    ours = false;
+    U32 k;
+    for (size_t i = a; i < b && k.size() < 40; ++i) if (!IsInvisibleCh(t[i])) k += t[i];
+    size_t s0 = 0, e0 = k.size();
+    while (s0 < e0 && TocSpace(k[s0])) ++s0;
+    while (e0 > s0 && TocSpace(k[e0 - 1])) --e0;
+    if (e0 <= s0 || e0 - s0 > 30) return false;
+    if (k.compare(s0, e0 - s0, kTocHead) == 0) { ours = true; return true; }
+    U32 w;  // 꾸밈 기호·띄어쓰기를 뺀 낱말 (영문은 소문자)
+    for (size_t i = s0; i < e0; ++i) {
+        char32_t c = k[i];
+        if (TocSpace(c) || TocIn(c, U"─━═—–-=~～·•・◆◇■□●○◎★☆※▶▷◀◁【】[]［］<>＜＞《》〈〉「」『』()（）〔〕:：|*＊_")) continue;
+        w += (c >= 'A' && c <= 'Z') ? c + 32 : c;
+    }
+    for (const char32_t* x : {U"목차", U"차례", U"contents", U"tableofcontents", U"目录", U"目錄", U"目次", U"もくじ"})
+        if (w == x) return true;
+    return false;
+}
+static TocBlock FindTocBlock(const U32& t) {
+    TocBlock r;
+    size_t a = 0;
+    for (int line = 0; line < 60 && a < t.size() && a < 8000; ++line) {
+        size_t e = a; while (e < t.size() && t[e] != '\n') ++e;
+        bool ours = false;
+        if (e > a && TocHeadLine(t, a, e, ours)) {
+            size_t p = e < t.size() ? e + 1 : e;
+            for (int k = 0; k < 2 && p < t.size() && t[p] == '\n'; ++k) ++p;  // 머리 줄 뒤 빈 줄 (두 줄까지)
+            size_t q = p, lastEnd = p;
+            int lines = 0, chap = 0;
+            bool longLine = false;  // 목차 줄은 짧음: 긴 줄(본문 문단)이 섞이면 목차 덩어리가 아님
+            while (q < t.size() && t[q] != '\n') {  // 빈 줄 없이 이어진 줄들
+                size_t qe = q; while (qe < t.size() && t[qe] != '\n') ++qe;
+                ++lines;
+                if (qe - q > 80) longLine = true;
+                if (IsChapterLine(t, q, qe)) ++chap;
+                lastEnd = qe;
+                q = qe < t.size() ? qe + 1 : qe;
+            }
+            if (lines > 0 && chap > 0 && chap * 2 >= lines && !longLine) {
+                r.found = true; r.ours = ours; r.a = a; r.b = lastEnd;
+                size_t n = lastEnd;
+                while (n < t.size() && t[n] == '\n') ++n;
+                r.next = n;
+                return r;
+            }
+        }
+        a = e + 1;
+    }
+    return r;
+}
+// 목차 줄의 층: 0 = 권·부·편·Part·Vol, 1 = 장·화·회·Chapter, 2 = 절(节), -1 = 번호 없는 제목 (프롤로그 등)
+static int TocLevelOf(const U32& L) {
+    size_t i = 0, n = L.size();
+    while (i < n && (TocSpace(L[i]) || TocIn(L[i], U"[［【<＜〈《「『(（〔◆◇■□●○◎★☆※▶▷►•·・*＊=＝-–—―~～_#＃"))) ++i;
+    for (const char* w : {"part", "volume", "vol.", "vol", "book"}) if (TocStartsCI(L, i, w)) return 0;
+    for (const char* w : {"chapter", "episode", "chap.", "ch.", "ep.", "ep"}) if (TocStartsCI(L, i, w)) return 1;
+    size_t j = i;
+    if (j < n && (L[j] == U'제' || L[j] == U'第')) { ++j; while (j < n && TocSpace(L[j])) ++j; }
+    size_t d = j;
+    while (j < n && (IsDigitCh(L[j]) || TocHanNum(L[j]))) ++j;
+    if (j == d) return -1;
+    while (j < n && TocSpace(L[j])) ++j;
+    if (j >= n) return -1;
+    char32_t u = L[j];
+    if (TocIn(u, U"권卷巻부部편篇季")) return 0;
+    if (TocIn(u, U"장章화話话회回集幕막")) return 1;
+    if (TocIn(u, U"절节節")) return 2;
+    return -1;
+}
+// 목차 줄 목록 (보이지 않는 글자·앞뒤 띄어쓰기를 뺀 제목, 층에 따라 전각 칸 들여쓰기)
+// 층이 한 가지뿐이면 들여쓰지 않음. 번호 없는 제목은 외전·번외·에필로그·후기면 맨 위 층, 아니면 앞에 큰 층(권·부)이 나온 뒤에만 그 아래 층
+static std::vector<U32> TocEntries(const U32& hay, const TocBlock& blk) {
+    std::vector<U32> titles;
+    std::vector<int> lv;
+    size_t a = 0;
+    for (size_t i = 0; i <= hay.size(); ++i) {
+        if (i < hay.size() && hay[i] != '\n') continue;
+        bool inBlk = blk.found && a >= blk.a && a < blk.b;
+        if (i > a && !inBlk && IsChapterLine(hay, a, i)) {
+            U32 t;
+            for (size_t q = a; q < i; ++q) if (!IsInvisibleCh(hay[q])) t += hay[q];
+            size_t s0 = 0, e0 = t.size();
+            while (s0 < e0 && TocSpace(t[s0])) ++s0;
+            while (e0 > s0 && TocSpace(t[e0 - 1])) --e0;
+            if (e0 > s0) { titles.push_back(t.substr(s0, e0 - s0)); lv.push_back(TocLevelOf(titles.back())); }
+            if (titles.size() >= 3000) break;
+        }
+        a = i + 1;
+    }
+    bool has[3] = {false, false, false};
+    for (int v : lv) if (v >= 0) has[v] = true;
+    int rank[3] = {0, 0, 0}, kinds = 0;
+    for (int v = 0; v < 3; ++v) if (has[v]) rank[v] = kinds++;
+    std::vector<U32> out;
+    bool bigSeen = false;  // 권·부 같은 큰 층이 이미 나왔나
+    for (size_t k = 0; k < titles.size(); ++k) {
+        int r = 0;
+        if (kinds >= 2) {
+            int v = lv[k];
+            if (v >= 0) { r = rank[v]; if (v == 0) bigSeen = true; }
+            else {
+                const U32& t = titles[k];
+                bool side = false;
+                // 외전·번외와 글 전체의 끝 (에필로그·후기 등)은 맨 위 층
+                for (const char32_t* w : {U"외전", U"번외", U"番外", U"特别篇", U"特別篇", U"특별편", U"에필로그", U"종장", U"후기", U"작가 후기",
+                                          U"尾声", U"終章", U"终章", U"後記", U"后记", U"エピローグ", U"あとがき"})
+                    if (StartsWithStr(t, 0, w)) side = true;
+                for (const char* w : {"side story", "epilogue", "afterword"}) if (TocStartsCI(t, 0, w)) side = true;
+                r = (side || !bigSeen || !has[0]) ? 0 : 1;
+            }
+        }
+        U32 line(r, (char32_t)0x3000);
+        line += titles[k];
+        out.push_back(line);
+    }
+    return out;
+}
+// 목차를 넣은 새 글 (화면과 관계없는 계산만). 넣을 수 없으면 false
+// (원래 있던 목차가 앞에 있거나, 회차 제목이 없음). oldBody·newBody: 본문이 시작하는 곳 (옛 글·새 글 기준)
+static bool BuildTocInsert(const U32& cur, U32& nt, size_t& oldBody, size_t& newBody, size_t& count, bool& replaced) {
+    TocBlock blk = FindTocBlock(cur);
+    replaced = blk.found;
+    if (blk.found && !blk.ours) return false;
+    std::vector<U32> lines = TocEntries(cur, blk);
+    count = lines.size();
+    if (lines.empty()) return false;
+    size_t keepFrom = 0, preLen = 0;
+    if (blk.found) { preLen = blk.a; keepFrom = blk.next; }
+    else while (keepFrom < cur.size() && cur[keepFrom] == '\n') ++keepFrom;
+    U32 toc = kTocHead;
+    toc += U"\n\n";
+    for (auto& l : lines) { toc += l; toc += '\n'; }
+    toc += U"\n\n";  // 마지막 목차와 본문 사이 빈 줄 두 줄
+    nt.clear();
+    nt.reserve(preLen + toc.size() + cur.size() - keepFrom);
+    nt.append(cur, 0, preLen); nt += toc; nt.append(cur, keepFrom, U32::npos);
+    oldBody = keepFrom; newBody = preLen + toc.size();
+    return true;
+}
+static void TocCopy(const std::vector<U32>& lines);  // 목차 복사 (클립보드: 아래에 둠)
+static void TocInsert();  // 목차 삽입 (책갈피 함수 뒤에 둠)
 static void ShowTocMenu(HWND anchor) {
     HideTip();
     const U32& hay = FindHay();
+    TocBlock blk = FindTocBlock(hay);
     std::vector<size_t> pos;
     size_t a = 0;
     for (size_t i = 0; i <= hay.size() && pos.size() < 3000; ++i) {
-        if (i == hay.size() || hay[i] == '\n') { if (i > a && IsChapterLine(hay, a, i)) pos.push_back(a); a = i + 1; }
+        if (i == hay.size() || hay[i] == '\n') {
+            bool inBlk = blk.found && a >= blk.a && a < blk.b;  // 글 앞 목차 줄은 목록에 넣지 않음
+            if (i > a && !inBlk && IsChapterLine(hay, a, i)) pos.push_back(a);
+            a = i + 1;
+        }
     }
     HMENU m = CreatePopupMenu();
-    if (pos.empty()) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"회차·장 제목을 찾지 못했습니다");
+    int rows = 0;
+    auto add = [&](UINT flags, UINT id, const wstring& t) {
+        AppendMenuW(m, flags | (rows && rows % 40 == 0 ? MF_MENUBARBREAK : 0), id, t.c_str());
+        ++rows;
+    };
+    if (pos.empty()) add(MF_STRING | MF_GRAYED, 0, L"회차·장 제목을 찾지 못했습니다");
+    else {
+        add(MF_STRING | (g_busy ? MF_GRAYED : 0), ID_TOC_COPY, L"목차 복사\t클립보드로");
+        if (!blk.found) add(MF_STRING | (g_busy ? MF_GRAYED : 0), ID_TOC_INSERT, L"목차 삽입\t글 맨 앞에");
+        else if (blk.ours) add(MF_STRING | (g_busy ? MF_GRAYED : 0), ID_TOC_INSERT, L"목차 다시 넣기\t글 앞 목차를 새로");
+        else add(MF_STRING | MF_GRAYED, 0, L"목차 삽입\t글 앞에 목차가 이미 있음");
+    }
+    if (blk.found) add(MF_STRING, ID_TOC_SHOW, L"글 앞 목차 보기");
+    if (rows > 1 || blk.found) add(MF_SEPARATOR, 0, L"");
     long top = g_findOnOut ? GlobalTop() : TopChar(g_dst);
     int cur = -1;
     for (size_t k = 0; k < pos.size(); ++k) if ((long)pos[k] <= top + 2) cur = (int)k;
@@ -4002,11 +4247,6 @@ static void ShowTocMenu(HWND anchor) {
         int c = 0; for (size_t q = 0; q < pos.size(); ++q) if (units[q] == units[k] && nums[q] >= 0) ++c;
         if (c == chk.counted) mainUnit = units[k];
     }
-    int rows = 0;
-    auto add = [&](UINT flags, UINT id, const wstring& t) {
-        AppendMenuW(m, flags | (rows && rows % 40 == 0 ? MF_MENUBARBREAK : 0), id, t.c_str());
-        ++rows;
-    };
     if (chk.counted && (!chk.gap.empty() || !chk.dup.empty())) {
         wstring head = L"회차 번호 확인:  ";
         if (chk.missingTotal) head += L"빠진 번호 " + std::to_wstring(chk.missingTotal) + L"개";
@@ -4033,10 +4273,34 @@ static void ShowTocMenu(HWND anchor) {
         size_t at = pos[cmd - ID_TOC_BASE];
         ScrollToChar(g_dst, CpOf(hay, at));
         g_readPct = -1;
+    } else if (cmd == ID_TOC_SHOW && blk.found) {
+        ScrollToChar(g_dst, CpOf(hay, blk.a));
+        g_readPct = -1;
+    } else if (cmd == ID_TOC_COPY) {
+        TocCopy(TocEntries(hay, blk));
+    } else if (cmd == ID_TOC_INSERT) {
+        TocInsert();  // (hay는 여기서 바뀔 수 있으므로 이 뒤로 쓰지 않음)
+        return;
     }
     SetFocus(g_dst);
 }
 
+static void TocCopy(const std::vector<U32>& lines) {
+    U32 all;
+    for (size_t k = 0; k < lines.size(); ++k) { if (k) all += '\n'; all += lines[k]; }
+    wstring w = U32ToW(all, true);
+    if (!OpenClipboard(g_hwnd)) { SetStatus(L"클립보드를 열지 못했습니다. 잠시 뒤 다시 해 보세요."); return; }
+    EmptyClipboard();
+    if (HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
+        memcpy(GlobalLock(hg), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(hg);
+        if (!SetClipboardData(CF_UNICODETEXT, hg)) GlobalFree(hg);
+    }
+    CloseClipboard();
+    SetStatus(L"목차 " + std::to_wstring(lines.size()) + L"줄을 복사했습니다. 원하는 곳에 붙여 넣으세요.");
+    g_statusOk = true;
+    InvalidateRect(g_hwnd, &g_rcStatus, FALSE);
+}
 // 책갈피 (파일마다): [mark] 파일키 = 글자수;위치,위치,...
 static std::vector<long> LoadMarks() {
     std::vector<long> v;
@@ -4096,6 +4360,40 @@ static void SaveMarks(const std::vector<long>& v) {
     for (size_t i = 0; i < v.size(); ++i) s += (i ? L"," : L";") + std::to_wstring(v[i]);
     WritePrivateProfileStringW(L"mark", PosKey(g_posPath).c_str(), s.c_str(), g_ini.c_str());
     PruneMarks();
+}
+// 글 맨 앞에 목차를 넣음 (프로그램이 넣었던 목차가 있으면 새 목차로 바꿈).
+// 화면 칸이 아니라 정리 결과 자체를 바꾸므로 큰 글도 저장·결과 복사·정리 모드 전환 뒤에 그대로 남음.
+// 읽던 곳과 책갈피는 넣은 길이만큼 뒤로 옮겨 같은 글을 가리키게 함
+static void TocInsert() {
+    if (g_busy || g_text.empty() || !g_reading) return;
+    EditCommit();
+    U32 cur = FindHay();  // 읽기 모드: 글 전체 (고친 글이면 지금 화면 글)
+    U32 nt;
+    size_t ob = 0, nb = 0, count = 0;
+    bool replaced = false;
+    if (!BuildTocInsert(cur, nt, ob, nb, count, replaced)) return;
+    // 위치 옮김 (결과 칸 글자 위치 기준)
+    long oldBody = CpOf(cur, ob), newBody = CpOf(nt, nb);
+    long delta = newBody - oldBody;
+    long top = GlobalTop();
+    std::vector<long> marks = LoadMarks();  // 지금 길이 기준으로 읽음 (g_out을 바꾸기 전)
+    g_out.swap(nt);
+    g_editPending = false;
+    g_dstDirty = false;  // 다시 넣을 때 정리 결과(지금 바꾼 글)에서 넣게 함
+    long newTop = top >= oldBody ? top + delta : top;  // 본문을 읽던 중이면 같은 글로, 맨 앞이면 맨 앞(새 목차)
+    ReloadDst(newTop < 0 ? 0 : newTop);
+    g_dstDirty = true;   // 저장하지 않은 고친 내용
+    ++g_rpTextSerial;
+    if (!marks.empty()) {
+        for (long& x : marks) if (x >= oldBody) x += delta;
+        SaveMarks(marks);
+    }
+    g_readPct = -1;
+    SetStatus(L"목차 " + std::to_wstring(count) + (replaced ? L"줄로 글 앞 목차를 새로 바꿨습니다." : L"줄을 글 맨 앞에 넣었습니다.") +
+              L"  확인: [목차] → 글 앞 목차 보기   ·   파일에 남기려면 [저장]");
+    g_statusOk = true;
+    InvalidateRect(g_hwnd, &g_rcStatus, FALSE);
+    SetFocus(g_dst);
 }
 static void AddMark() {
     if (!g_reading) return;
@@ -4239,7 +4537,7 @@ static void SetFullscreen(bool on) {
     FullTip();
     Layout();
     InvalidateRect(g_hwnd, nullptr, TRUE);
-    for (HWND b : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 놓인 곳에 따라 바탕색이 다름
+    for (HWND b : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnEdit, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 놓인 곳에 따라 바탕색이 다름
     if (g_rpWnd) RpPlaceCenter(g_rpWnd);  // 찾기·바꾸기 창이 열려 있으면 바뀐 화면의 가운데로
     SetFocus(g_dst);
 }
@@ -4318,6 +4616,7 @@ static void CreateUI() {
                          SplitMap(IniGet(L"optver", 1) >= 2 ? IniGet(L"split", 1) : 1));  // ini에는 엔진 값 저장. 옵션판 2부터 기본: 문장마다 줄바꿈
     g_edLong = Mk(L"EDIT", std::to_wstring(IniGet(L"longlen", 400)).c_str(), ES_NUMBER | ES_CENTER | WS_TABSTOP, ID_LONGLEN);
     EnableWindow(g_edLong, SplitMode() == 0);  // 글자 수는 "긴 문단만 나누기"일 때만 쓰임
+    g_longApplied = WinText(g_edLong);
     g_cbParaSep = MkCombo(ID_PARASEP, {L"빈 줄 넣기", L"줄바꿈만"}, IniGet(L"parasep", 0));
     g_cbScene = MkCombo(ID_SCENE, {L"빈 줄 하나 더", L"* * * 넣기", L"구분 안 함"}, IniGet(L"scene", 0));
 
@@ -4381,6 +4680,7 @@ static void CreateUI() {
     g_btnFind = MkBtn(ID_RFIND, L"찾기");
     g_btnMark = MkBtn(ID_RMARK, L"책갈피");
     g_btnAuto = MkBtn(ID_RAUTO, L"자동 넘김");
+    g_btnEdit = MkBtn(ID_REDIT, L"수정");
     g_btnFull = MkBtn(ID_RFULL, L"전체 화면");
 
     g_src = MkRich(ID_SRC);
@@ -4410,6 +4710,7 @@ static void CreateUI() {
         AddTip(g_btnFind, L"찾기 · 바꾸기", L"Ctrl+F");
         AddTip(g_btnMark, L"책갈피", L"추가 Ctrl+B");
         AddTip(g_btnAuto, L"자동 넘김", L"정한 시간마다 다음 쪽");
+        AddTip(g_btnEdit, L"수정 모드", L"켜면 글을 고칠 수 있음 · 끝내기 Esc");
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
         AddTip(g_btnFull, L"전체 화면", L"F11");
@@ -4651,7 +4952,7 @@ static void Layout() {
         const int sepW = S(10) + 1 + S(10);  // 묶음 사이 (구분선 양옆 같은 간격)
         int sizeW = combosW({g_cbVSize}), colorW = combosW({g_cbVColor}) + S(10), lineW = combosW({g_cbVLine}), marginW = combosW({g_cbVMargin});
         // 보기 설정 줄이 한 줄에 들어가는 폭 (정리 모드에서도 미리 재 둠: 읽기로 바꿨을 때 두 줄이 되지 않게)
-        g_viewNeedW = S(12) + sqW * 4 + toolGap * 3 + sepW + labW(L"글꼴") + fontW + S(6) + sizeW + S(6) + sqW + S(4) + sqW + sepW + colorW + S(6) + sqW + S(4) + sqW +
+        g_viewNeedW = S(12) + sqW * 5 + toolGap * 4 + sepW + labW(L"글꼴") + fontW + S(6) + sizeW + S(6) + sqW + S(4) + sqW + sepW + colorW + S(6) + sqW + S(4) + sqW +
                       sepW + labW(L"줄 간격") + lineW + S(14) + labW(L"여백") + marginW + S(8) + sqW + S(16) + sqW + S(10);
         if (!g_reading || g_fullscreen) {
             for (HWND hv : vc) put(hv, 0, 0, 0, 0, false);
@@ -4676,7 +4977,8 @@ static void Layout() {
             item(g_btnToc, sqW, false, toolGap);
             item(g_btnFind, sqW, false, toolGap);
             item(g_btnMark, sqW, false, toolGap);
-            item(g_btnAuto, sqW, false, 0);
+            item(g_btnAuto, sqW, false, toolGap);
+            item(g_btnEdit, sqW, false, 0);
             sep();
             label(L"글꼴");
             item(g_cbVFont, fontW, true, S(6));
@@ -4719,7 +5021,7 @@ static void Layout() {
         g_rcSrcHead = {0, 0, 0, 0};
         g_rcDstHead = {m, top, W - m, top + headH};
         int rx = g_rcDstHead.left + S(12) + MeasureW(g_cardFont, L"읽기") + S(10);
-        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnFull}) {  // 목차 · 찾기 · 책갈피 · 자동 넘김 · 전체 화면 (아이콘만)
+        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnEdit, g_btnFull}) {  // 목차 · 찾기 · 책갈피 · 자동 넘김 · 수정 · 전체 화면 (아이콘만)
             put(hb, rx, by, S(30), bh);
             rx += S(30) + S(2);
         }
@@ -4728,7 +5030,7 @@ static void Layout() {
         put(g_src, 0, 0, 0, 0, false);
         put(g_dst, m + 1, top + headH, W - m * 2 - 2, bottom - top - headH - 1 - edBottomInset);
     } else {
-        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnFull}) put(hb, 0, 0, 0, 0, false);
+        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnEdit, g_btnFull}) put(hb, 0, 0, 0, 0, false);
         int cx = g_rcSrcHead.left + S(12) + MeasureW(g_cardFont, L"원본") + S(10);
         int w1 = headBtnW(g_btnPaste), w2 = headBtnW(g_btnClear);
         put(g_btnPaste, cx, by, w1, bh); cx += w1 + S(2);
@@ -5011,6 +5313,12 @@ static void DrawToolIcon(Graphics& g, int id, REAL ox, REAL oy, REAL u, COLORREF
         }
         break;
     }
+    case ID_REDIT: {  // 연필
+        PointF pc[] = {P(10.6f, 2.2f), P(13.8f, 5.4f), P(5.6f, 13.6f), P(2.2f, 13.8f), P(2.4f, 10.4f)};
+        g.DrawPolygon(&pen, pc, 5);
+        g.DrawLine(&pen, P(9, 3.8f), P(12.2f, 7));
+        break;
+    }
     case ID_RMARK: {  // 책갈피
         PointF bm[] = {P(4, 1.8f), P(12, 1.8f), P(12, 14.2f), P(8, 11), P(4, 14.2f)}; g.DrawPolygon(&pen, bm, 5);
         break;
@@ -5097,8 +5405,8 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
     RECT r = {0, 0, w, hh};
     int id = (int)d->CtlID;
     bool inPanel = (id >= ID_RP_FIND && id < ID_REPLACE);  // 찾기·바꾸기 창, 목록 창 (옅은 바탕)
-    bool headBtn = id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RFULL;
-    bool headGhost = id == ID_PASTE || id == ID_CLEAR || id == ID_COPYALL || id == ID_REPLACE || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RFULL;
+    bool headBtn = id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
+    bool headGhost = id == ID_PASTE || id == ID_CLEAR || id == ID_COPYALL || id == ID_REPLACE || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
     bool mini = id == ID_FOLD || id == ID_RESET || id == ID_VRESET;  // 옵션·보기 줄의 작은 글자 단추
     bool onHead = id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT || mini ||
                   id == ID_COLLAPSE || id == ID_JUNK || id == ID_HANJA || id == ID_HALF || id == ID_VFG || id == ID_VBG || id == ID_VBOLD || id == ID_VINDENT || id == ID_MODE_TIDY || id == ID_READ;
@@ -5199,7 +5507,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
         // 도구줄·칸 머리·작은 글자 단추: 평소엔 테두리 없이 아이콘 + 글, 마우스를 올리면 옅은 바탕 ([저장]만 색 채움)
         bool primary = id == ID_SAVE && (!g_reading || g_savedFlash);  // 파란 강조는 정리 모드에서만 (읽기 모드는 다른 아이콘과 같게)
         bool iconOnly = id == ID_THEME || id == ID_ABOUT || id == ID_RECENT || id == ID_SAVE || id == ID_SAVEAS || id == ID_VRESET ||
-                        id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RFULL;
+                        id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
         bool L = id != ID_RECENT, R = id != ID_OPEN;  // [열기][▾]는 붙은 한 덩어리
         COLORREF fill, tc, ic;
         if (primary && g_savedFlash) {
@@ -5213,6 +5521,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
             tc = disabled ? col::faint : mini ? col::sub : col::text;
             ic = disabled ? col::faint : (mini && !hover) ? col::sub : col::tbIcon;
             if (id == ID_RAUTO && g_autoSec > 0) ic = col::accent;  // 자동 넘김 중
+            if (id == ID_REDIT && g_readEdit) { fill = col::segActive; ic = col::accent; }  // 수정 모드 중: 눌린 모양
         }
         {
             Graphics g(dc);
@@ -5983,10 +6292,12 @@ static void ResetOptions() {
     SetWindowTextW(g_edLong, L"400");
     EnableWindow(g_edLong, FALSE);
     g_loading = false;
+    g_longApplied = L"400";
     KillTimer(g_hwnd, TIMER_LONG);
     bool encChanged = CbSel(g_cbReadEnc) != 0;
     sel(g_cbReadEnc, 0);
     g_forceEnc = 0;
+    for (HWND h : {g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_cbScene, g_cbParaSep, g_cbIndent, g_cbQuote, g_cbEll, g_cbEnc, g_cbReadEnc}) CbRemember(h);
     if (encChanged && !g_path.empty()) Reload();  // 읽기 인코딩을 되돌렸으면 다시 읽음
     else if (!g_text.empty()) Reprocess();
     SetStatus(L"옵션을 처음 상태로 되돌렸습니다.");
@@ -6625,6 +6936,8 @@ static void ClearAll() {
     g_path.clear(); g_mergeFiles.clear(); g_mergeBounds.clear(); g_lastSaved.clear();
     g_preview = false;
     g_epub = false;
+    g_readEdit = false; g_editPending = false;
+    if (g_btnEdit) InvalidateRect(g_btnEdit, nullptr, FALSE);
     SendMessageW(g_src, EM_SETREADONLY, FALSE, 0);
     SendMessageW(g_dst, EM_SETREADONLY, g_reading ? TRUE : FALSE, 0);
     SetRichText(g_src, L"");
@@ -6642,6 +6955,7 @@ static void ClearAll() {
 // 정리 결과 전체를 클립보드로 (큰 파일도 전체)
 static void CopyResult() {
     if (g_text.empty() || g_busy) return;
+    EditCommit();
     wstring w = (g_preview || !g_dstDirty) ? U32ToW(g_out, true) : GetRichText(g_dst);
     while (!w.empty() && (w.back() == L'\n' || w.back() == L'\r')) w.pop_back();
     if (!OpenClipboard(g_hwnd)) return;
@@ -6661,7 +6975,7 @@ static void CopyResult() {
 // 글 칸 오른쪽 단추 메뉴
 static void ShowEditMenu(HWND ed, LPARAM lp) {
     bool src = ed == g_src;
-    bool ro = g_preview || (g_reading && ed == g_dst);
+    bool ro = (g_reading && ed == g_dst) ? !g_readEdit : g_preview;  // 읽기 모드 결과 칸은 수정 모드에서만 고칠 수 있음
     CHARRANGE cr; SendMessageW(ed, EM_EXGETSEL, 0, (LPARAM)&cr);
     bool sel = cr.cpMax > cr.cpMin;
     bool clip = IsClipboardFormatAvailable(CF_UNICODETEXT) != 0;
@@ -6822,7 +7136,19 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         KillTimer(h, wp);
         if (wp == TIMER_SAVED) { g_savedFlash = false; InvalidateRect(g_btnSave, nullptr, FALSE); return 0; }
         if (wp == TIMER_LONG) {
-            if (SplitMode() == 0) OptionChanged();
+            if (SplitMode() == 0) {
+                wstring now = WinText(g_edLong);
+                if (now == g_longApplied) return 0;
+                if (!ConfirmDiscardEdits()) {  // 취소: 글자 수를 정리에 쓰인 값으로 되돌림
+                    g_loading = true;
+                    SetWindowTextW(g_edLong, g_longApplied.c_str());
+                    g_loading = false;
+                    KillTimer(h, TIMER_LONG);
+                    return 0;
+                }
+                g_longApplied = now;
+                OptionChanged();
+            }
         } else if (wp == TIMER_SRC) {
             wstring w = GetRichText(g_src);
             g_text = NormalizeNL(WToU32(w.data(), w.size()));
@@ -6869,7 +7195,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_RFIND: OpenReplace(); return 0;  // 정리·읽기 모드 모두 같은 찾기·바꾸기 창
         case ID_REPLACE: OpenReplace(); return 0;
         case ID_RMARK: if (SwallowMenuReclick((HWND)lp)) return 0; if (g_reading) ShowMarkMenu(g_btnMark); return 0;
-        case ID_RAUTO: if (SwallowMenuReclick((HWND)lp)) return 0; if (g_reading) ShowAutoMenu(g_btnAuto); return 0;
+        case ID_RAUTO:
+            if (SwallowMenuReclick((HWND)lp)) return 0;
+            if (g_readEdit) { SetStatus(L"수정 모드에서는 자동 넘김을 쓸 수 없습니다. [수정]을 끈 뒤 쓰세요."); SetFocus(g_dst); return 0; }
+            if (g_reading) ShowAutoMenu(g_btnAuto);
+            return 0;
+        case ID_REDIT: if (g_reading) SetReadEdit(!g_readEdit); return 0;
         case ID_VINDENT:
             g_vIndent = !g_vIndent;
             InvalidateRect(g_btnVIndent, nullptr, FALSE);
@@ -6946,12 +7277,23 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case ID_READENC:
             if (code == CBN_SELCHANGE) {
+                HWND cb = (HWND)lp;
+                if (CbSel(cb) == CbApplied(cb)) return 0;
+                if (!g_path.empty() && !ConfirmDiscardEdits()) { CbRevert(cb); return 0; }  // 취소: 읽기 인코딩도 그대로
+                CbRemember(cb);
                 g_forceEnc = ReadEncForceOf(CbSel(g_cbReadEnc));
-                if (!g_path.empty() && ConfirmDiscardEdits()) Reload();
+                if (!g_path.empty()) Reload();
             }
             return 0;
         case ID_BLANK: case ID_JOIN: case ID_SPACE: case ID_SPLIT: case ID_PARASEP: case ID_SCENE: case ID_INDENT: case ID_QUOTE: case ID_ELLIPSIS:
-            if (code == CBN_SELCHANGE) { if (id == ID_SPLIT) { EnableWindow(g_edLong, SplitMode() == 0); InvalidateRect(h, &g_rcLongBox, FALSE); } if (ConfirmDiscardEdits()) OptionChanged(); }
+            if (code == CBN_SELCHANGE) {
+                HWND cb = (HWND)lp;
+                if (CbSel(cb) == CbApplied(cb)) return 0;  // 같은 항목을 다시 고름: 다시 정리하지 않음
+                bool ok = ConfirmDiscardEdits();
+                if (ok) CbRemember(cb); else CbRevert(cb);  // 취소: 고르기 전 항목으로 되돌림
+                if (id == ID_SPLIT) { EnableWindow(g_edLong, SplitMode() == 0); InvalidateRect(h, &g_rcLongBox, FALSE); }
+                if (ok) OptionChanged();
+            }
             return 0;
         case ID_COLLAPSE: case ID_JUNK: case ID_SYNC: case ID_HANJA: case ID_HALF:
             if (code == BN_CLICKED || code == BN_DOUBLECLICKED) {
@@ -6969,7 +7311,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code == EN_CHANGE && !g_loading) { DmUpdate(g_src); g_srcPending = true; SetTimer(h, TIMER_SRC, 400, nullptr); }
             return 0;
         case ID_DST:
-            if (code == EN_CHANGE && !g_loading) { DmUpdate(g_dst); g_dstDirty = true; ++g_rpTextSerial; }
+            if (code == EN_CHANGE && !g_loading) { DmUpdate(g_dst); g_dstDirty = true; ++g_rpTextSerial; if (g_reading) g_editPending = true; }
             return 0;
         }
         break;
