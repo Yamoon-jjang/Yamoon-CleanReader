@@ -35,6 +35,7 @@ jobs:
           python3 tests/verify_source_contracts.py
           python3 tests/compare_search_242_243.py
           python3 tests/check_toc_lines.py
+          python3 tests/check_toc_insert.py
           python3 tests/run_cases.py
           python3 tests/check_reader_tools.py
 
@@ -79,6 +80,7 @@ jobs:
           python3 tests/verify_source_contracts.py
           python3 tests/compare_search_242_243.py
           python3 tests/check_toc_lines.py
+          python3 tests/check_toc_insert.py
           python3 tests/run_cases.py
           python3 tests/check_reader_tools.py
       - name: Build YamoonCleanReader.exe

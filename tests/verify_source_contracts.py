@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.5.5).
+"""Build-time checks for the current release (v2.5.6).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,10 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.5.5"' in main
-assert "FILEVERSION 2,5,5,0" in rc and 'VALUE "ProductVersion", "2.5.5"' in rc
-assert "야문 클린리더 v2.5.5" in manual
+assert 'kVersion = L"2.5.6"' in main
+assert "FILEVERSION 2,5,6,0" in rc and 'VALUE "ProductVersion", "2.5.6"' in rc
+assert "야문 클린리더 v2.5.6" in manual
+assert "26. v2.5.6" in manual and manual.index("25. v2.5.5") < manual.index("26. v2.5.6")
 assert "25. v2.5.5" in manual and manual.index("24. v2.5.4") < manual.index("25. v2.5.5")
 assert "24. v2.5.4" in manual and manual.index("23. v2.5.3") < manual.index("24. v2.5.4")
 assert "22. v2.5.2" in manual and manual.index("21. v2.5.1") < manual.index("22. v2.5.2")
@@ -246,7 +247,21 @@ with tempfile.TemporaryDirectory() as td:
     cc.write_text(harness, encoding="utf-8")
     subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", str(cc), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("v2.5.5 source contracts (flow fixes) and 600,001 actual hit-index cases: PASS")
+# v2.5.6: 읽기 모드 수정 모드 · 목차 복사·삽입 흐름
+assert "static void SetReadEdit(bool on, bool quiet = false)" in main
+assert "if (!on) SetReadEdit(false, true);" in main            # 정리 모드로 가면 수정 모드를 끝내고 고친 글을 옮김
+assert "static wstring ResultText() { EditCommit();" in main   # 저장·확인 전에 큰 글의 고친 내용을 정리 결과로
+assert "EditCommit();  // 큰 글을 읽기 모드에서 고친 중이면" in main  # 다시 넣기 전에 옮김 (보기 설정·목차 삽입)
+assert "if (g_reading && g_readEdit) {" in main                # 수정 모드는 쪽 넘김 마우스·키를 쓰지 않음
+assert "bool ro = (g_reading && ed == g_dst) ? !g_readEdit : g_preview;" in main
+assert "g_editPending = false;  // 정리 결과에 옮겼음" in search
+assert "TocBlock blk = FindTocBlock(head);" in search            # 찾기 창 회차 칸도 글 앞 목차를 뺌
+# v2.5.6: 다시 정리 전 확인 — 예(저장 후)/아니요/취소, 취소하면 옵션을 되돌림
+assert "MB_YESNOCANCEL | MB_ICONQUESTION);\n    if (r == IDCANCEL) return false;\n    if (r == IDYES) return DoSave();" in main
+assert "if (ok) CbRemember(cb); else CbRevert(cb);" in main
+assert "if (!g_path.empty() && !ConfirmDiscardEdits()) { CbRevert(cb); return 0; }" in main
+assert "if (now == g_longApplied) return 0;" in main and "SetWindowTextW(g_edLong, g_longApplied.c_str());" in main
+print("v2.5.6 source contracts (flow fixes) and 600,001 actual hit-index cases: PASS")
 
 # v2.5.5: 고정폭으로 끊긴 줄은 줄 단위로 미리 나누거나 따옴표를 옮기지 않음 (줄 길이가 바뀌면 끊긴 줄을 못 이음),
 #         문단마다 따로 끊은 글 알아보기, 글자 수로 끊은 일본어·중국어 글, 짝 잃은 따옴표 하나만 따로 두기
