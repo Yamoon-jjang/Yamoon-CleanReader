@@ -262,6 +262,11 @@ assert "if (ok) CbRemember(cb); else CbRevert(cb);" in main
 assert "if (!g_path.empty() && !ConfirmDiscardEdits()) { CbRevert(cb); return 0; }" in main
 assert "if (now == g_longApplied) return 0;" in main and "SetWindowTextW(g_edLong, g_longApplied.c_str());" in main
 assert "ReloadDst(headCp);" in main and "SendMessageW(g_dst, EM_SETSEL, headCp, headCp);" in main  # 목차 삽입 뒤 글 앞 목차로
+# 글 앞 목차 클릭: 읽기 모드(수정 모드 아님)에서만, 쪽 넘김보다 먼저, 밑줄은 그리기만(글·서식 그대로)
+assert "if (!g_reading || g_readEdit || g_text.empty() || g_busy) return -1;" in main
+assert "if (ti >= 0) { SetFocus(h); TocClickJump(ti); AutoArm(); return 0; }\n            if (InFlipZone(" in main
+assert "TocHoverSet(-1);    // 목차 줄 밑줄은 읽기 때만" in main
+assert "SetUnderline" not in main  # 밑줄은 서식이 아니라 그리기로
 print("v2.5.6 source contracts (flow fixes) and 600,001 actual hit-index cases: PASS")
 
 # v2.5.5: 고정폭으로 끊긴 줄은 줄 단위로 미리 나누거나 따옴표를 옮기지 않음 (줄 길이가 바뀌면 끊긴 줄을 못 이음),
