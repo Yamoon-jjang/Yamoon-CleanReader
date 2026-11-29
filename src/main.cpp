@@ -3418,6 +3418,11 @@ static void SetFullscreen(bool on);
 static void StepFontSize(int dir);
 static void AutoArm();
 static void AutoStop(const wchar_t* why);
+// 글 앞 목차 클릭 (읽기 모드, 수정 모드가 아닐 때): 아래 TocInsert 뒤에 있음
+static int TocHitAt(int x, int y);     // 마우스 아래 목차 줄 번호 (없으면 -1)
+static void TocHoverSet(int idx);      // 마우스를 올린 목차 줄 밑줄 (-1: 지움)
+static void TocClickJump(int idx);     // 그 목차 줄의 본문 회차로 이동
+static void TocHoverPaint(HWND h);     // 밑줄 그리기 (글 칸을 그린 뒤)
 // 수정 모드 (읽기 모드에서만): 켜면 결과 칸 잠금을 풀고, 끄면 고친 글을 정리 결과에 옮긴 뒤 다시 잠금.
 // 켜져 있는 동안 마우스·키는 글 고치기용 (클릭 = 커서 놓기, 끌기 = 선택, Space·PgUp/PgDn·←→ = 보통 편집 동작).
 // quiet: 새 글을 열거나 모드를 바꾸는 중이라 안내하지 않음
@@ -3429,6 +3434,7 @@ static void SetReadEdit(bool on, bool quiet = false) {
             return;
         }
         AutoStop(nullptr);  // 고치는 동안 쪽이 저절로 넘어가면 안 됨
+        TocHoverSet(-1);    // 목차 줄 밑줄은 읽기 때만
         g_readEdit = true;
         SendMessageW(g_dst, EM_SETREADONLY, FALSE, 0);
         {   // 커서는 보이는 첫 줄 맨 앞에 (예전 자리로 화면이 튀지 않게)
@@ -3467,10 +3473,29 @@ static LRESULT CALLBACK DstProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR
         }
     } else if (g_reading) {
         int dir = 0;
+        // 화면이 움직이기 전에 목차 줄 밑줄을 지움 (밀려 올라간 밑줄이 다른 줄에 남지 않게)
+        if (msg == WM_MOUSEWHEEL || msg == WM_VSCROLL || msg == WM_KEYDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN) TocHoverSet(-1);
         switch (msg) {
-        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
+        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
+            int ti = TocHitAt((short)LOWORD(lp), (short)HIWORD(lp));  // 글 앞 목차 줄: 그 회차로 (줄 끝 빈 곳 포함)
+            if (ti >= 0) { SetFocus(h); TocClickJump(ti); AutoArm(); return 0; }
             if (InFlipZone(h, (short)LOWORD(lp), (short)HIWORD(lp), &dir)) { SetFocus(h); PageFlip(dir); AutoArm(); return 0; }
             break;
+        }
+        case WM_MOUSEMOVE: {
+            int ti = TocHitAt((short)LOWORD(lp), (short)HIWORD(lp));
+            TocHoverSet(ti);
+            if (ti >= 0) { TRACKMOUSEEVENT te = {sizeof(te), TME_LEAVE, h, 0}; TrackMouseEvent(&te); }
+            break;
+        }
+        case WM_MOUSELEAVE:
+            TocHoverSet(-1);
+            break;
+        case WM_PAINT: {
+            LRESULT r = DefSubclassProc(h, msg, wp, lp);
+            TocHoverPaint(h);
+            return r;
+        }
         // 휠 단추(가운데 단추) = 다음 쪽, 마우스 옆 단추 = 뒤로 앞 쪽 / 앞으로 다음 쪽 (한 손으로 넘기기)
         case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK:
             SetFocus(h); PageFlip(1); AutoArm(); return 0;
@@ -3483,7 +3508,7 @@ static LRESULT CALLBACK DstProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR
         case WM_SETCURSOR:
             if (LOWORD(lp) == HTCLIENT) {
                 POINT p; GetCursorPos(&p); ScreenToClient(h, &p);
-                if (InFlipZone(h, p.x, p.y, &dir)) { SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE; }
+                if (TocHitAt(p.x, p.y) >= 0 || InFlipZone(h, p.x, p.y, &dir)) { SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE; }
             }
             break;
         case WM_KEYDOWN:
@@ -4189,6 +4214,47 @@ static bool BuildTocInsert(const U32& cur, U32& nt, size_t& oldBody, size_t& new
     oldBody = keepFrom; newBody = preLen + toc.size();
     return true;
 }
+// 글 앞 목차의 k번째 회차 줄(0부터)이 가리키는 본문 회차 줄의 시작 위치 (못 찾으면 npos).
+// 같은 제목(띄어쓰기·보이지 않는 글자 빼고 비교)이 여러 번 나오면 목차에서 몇 번째인지 순서대로 짝지음.
+// 제목 글자가 달라 못 찾으면(원래 있던 목차: "1화 시작" ↔ 본문 "제1화 시작") 같은 번호·단위의 회차로 찾음
+static U32 TocKey(const U32& t, size_t a, size_t b) {
+    U32 k;
+    for (size_t i = a; i < b; ++i) if (!IsInvisibleCh(t[i]) && !TocSpace(t[i])) k += t[i];
+    return k;
+}
+static size_t TocTargetOf(const U32& hay, size_t k) {
+    TocBlock blk = FindTocBlock(hay);
+    if (!blk.found) return U32::npos;
+    std::vector<std::pair<size_t, size_t>> ent, body;  // 줄 [시작, 끝)
+    size_t a = 0;
+    for (size_t i = 0; i <= hay.size(); ++i) {
+        if (i < hay.size() && hay[i] != '\n') continue;
+        if (i > a && IsChapterLine(hay, a, i)) {
+            if (a >= blk.a && a < blk.b) ent.push_back({a, i});
+            else if (a >= blk.b) body.push_back({a, i});
+        }
+        a = i + 1;
+    }
+    if (k >= ent.size() || body.empty()) return U32::npos;
+    U32 key = TocKey(hay, ent[k].first, ent[k].second);
+    size_t nth = 0;
+    for (size_t q = 0; q < k; ++q) if (TocKey(hay, ent[q].first, ent[q].second) == key) ++nth;
+    for (auto& bl : body)
+        if (TocKey(hay, bl.first, bl.second) == key && nth-- == 0) return bl.first;
+    // 번호로 찾기
+    auto numOf = [&](size_t s, size_t e, char32_t& u) {
+        U32 L;
+        for (size_t q = s; q < e && L.size() < 80; ++q) if (!IsInvisibleCh(hay[q])) L += hay[q];
+        return rt::TocNumber(L, u);
+    };
+    char32_t u = 0;
+    long v = numOf(ent[k].first, ent[k].second, u);
+    if (v < 0) return U32::npos;
+    nth = 0;
+    for (size_t q = 0; q < k; ++q) { char32_t u2 = 0; if (numOf(ent[q].first, ent[q].second, u2) == v && u2 == u) ++nth; }
+    for (auto& bl : body) { char32_t u2 = 0; if (numOf(bl.first, bl.second, u2) == v && u2 == u && nth-- == 0) return bl.first; }
+    return U32::npos;
+}
 static void TocCopy(const std::vector<U32>& lines);  // 목차 복사 (클립보드: 아래에 둠)
 static void TocInsert();  // 목차 삽입 (책갈피 함수 뒤에 둠)
 static void ShowTocMenu(HWND anchor) {
@@ -4401,6 +4467,129 @@ static void TocInsert() {
     InvalidateRect(g_hwnd, &g_rcStatus, FALSE);
     SetFocus(g_dst);
 }
+// ---------------------------------------------------------------------------
+// 글 앞 목차 클릭 (v2.5.6): 읽기 모드에서 글 앞 목차의 회차 줄을 누르면 본문의 그 회차로 이동.
+// 줄 어디를 눌러도(글자 끝 오른쪽 빈 곳 포함) 같음. 마우스를 올린 줄은 밑줄로 표시(글 칸 위에 그리기만 함: 글·서식은 그대로).
+// 수정 모드에서는 쓰지 않음(보통 편집). 목차 줄 위치는 글이 바뀔 때만 글 앞부분에서 다시 찾음(마우스를 움직일 때 빠르게).
+struct TocClickCache { HWND w = nullptr; unsigned long long serial = ~0ULL; std::vector<std::pair<long, long>> ent; };  // 줄마다 [시작, 줄 끝 글자) (결과 칸 글자 위치)
+static TocClickCache g_tcc;
+static int g_tocHover = -1;
+static void TocClickBuild() {
+    if (g_tcc.w == g_dst && g_tcc.serial == g_rpTextSerial) return;
+    g_tcc.w = g_dst; g_tcc.serial = g_rpTextSerial; g_tcc.ent.clear();
+    g_tocHover = -1;  // 글이 바뀜: 칸을 다시 그렸으므로 밑줄도 없음
+    long n = std::min(RichLen(g_dst), 300000L);  // 글 앞 목차는 앞쪽 60줄 안에서 시작 (목차가 길어도 3000줄 안팎)
+    if (n <= 0) return;
+    wstring w((size_t)n + 1, L'\0');
+    TEXTRANGEW tr; tr.chrg.cpMin = 0; tr.chrg.cpMax = n; tr.lpstrText = &w[0];
+    long got = (long)SendMessageW(g_dst, EM_GETTEXTRANGE, 0, (LPARAM)&tr);
+    w.resize(got > 0 ? (size_t)got : 0);
+    U32 t;
+    std::vector<long> cp;  // t의 글자마다 결과 칸 위치
+    t.reserve(w.size()); cp.reserve(w.size() + 1);
+    for (size_t i = 0; i < w.size(); ++i) {
+        wchar_t c = w[i];
+        long at = (long)i;
+        char32_t u = c;
+        if (c == L'\n' && i > 0 && w[i - 1] == L'\r') continue;
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < w.size() && w[i + 1] >= 0xDC00 && w[i + 1] <= 0xDFFF) { u = 0x10000 + ((c - 0xD800) << 10) + (w[i + 1] - 0xDC00); ++i; }
+        if (u == '\r' || u == 0x0B) u = '\n';
+        t += u; cp.push_back(at);
+    }
+    cp.push_back((long)w.size());
+    TocBlock blk = FindTocBlock(t);
+    if (!blk.found) return;
+    size_t a = blk.a;
+    for (size_t i = blk.a; i <= blk.b && i <= t.size(); ++i) {
+        if (i < t.size() && i < blk.b && t[i] != '\n') continue;
+        if (i > a && IsChapterLine(t, a, i)) g_tcc.ent.push_back({cp[a], cp[i]});
+        a = i + 1;
+    }
+}
+static int TocHitAt(int x, int y) {
+    if (!g_reading || g_readEdit || g_text.empty() || g_busy) return -1;
+    TocClickBuild();
+    const auto& e = g_tcc.ent;
+    if (e.empty()) return -1;
+    POINTL pt = {x, y};
+    long ci = (long)SendMessageW(g_dst, EM_CHARFROMPOS, 0, (LPARAM)&pt);
+    if (ci < e.front().first || ci > e.back().second) return -1;
+    size_t lo = 0, hi = e.size();  // ci를 품은 줄 (시작 <= ci <= 줄 끝)
+    while (hi - lo > 1) { size_t m = (lo + hi) / 2; if (e[m].first <= ci) lo = m; else hi = m; }
+    if (ci < e[lo].first || ci > e[lo].second) return -1;
+    // 위아래로는 그 줄 높이 안일 때만 (마지막 줄 아래 빈 곳에서 가장 가까운 글자로 잡히지 않게)
+    POINTL pa = {}, pn = {};
+    SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&pa, e[lo].first);
+    SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&pn, e[lo].second + 1);
+    long bottom = pn.y > pa.y ? pn.y : pa.y + S(20);
+    if (y < pa.y || y >= bottom) return -1;
+    return (int)lo;
+}
+// 목차 줄 idx의 밑줄 (화면 줄마다 한 토막): x0, x1, y
+struct TocSeg { int x0, x1, y; };
+static std::vector<TocSeg> TocSegs(int idx, int& top, int& bottom) {
+    std::vector<TocSeg> v;
+    top = bottom = 0;
+    if (idx < 0 || idx >= (int)g_tcc.ent.size()) return v;
+    long a = g_tcc.ent[idx].first, b = g_tcc.ent[idx].second;
+    static HFONT mf = nullptr; static int asc = 0, lh = 0;
+    if (mf != g_readFont) {
+        mf = g_readFont;
+        HDC dc = GetDC(g_dst); HGDIOBJ o = SelectObject(dc, g_readFont);
+        TEXTMETRICW tm = {}; GetTextMetricsW(dc, &tm);
+        SelectObject(dc, o); ReleaseDC(g_dst, dc);
+        asc = tm.tmAscent; lh = tm.tmHeight;
+    }
+    RECT fr; SendMessageW(g_dst, EM_GETRECT, 0, (LPARAM)&fr);
+    long la = (long)SendMessageW(g_dst, EM_EXLINEFROMCHAR, 0, a), lb = (long)SendMessageW(g_dst, EM_EXLINEFROMCHAR, 0, b);
+    for (long L = la; L <= lb && L - la < 20; ++L) {
+        long s0 = L == la ? a : (long)SendMessageW(g_dst, EM_LINEINDEX, L, 0);
+        POINTL ps = {}, pe = {};
+        SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&ps, s0);
+        int x1 = fr.right;
+        if (L == lb) { SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&pe, b); x1 = pe.x; }
+        if (x1 > ps.x) v.push_back({ps.x, x1, ps.y + asc + S(2)});
+        if (v.size() == 1) top = ps.y;
+        bottom = ps.y + lh + S(4);
+    }
+    return v;
+}
+static void TocHoverInvalidate(int idx) {
+    int top = 0, bottom = 0;
+    if (TocSegs(idx, top, bottom).empty()) return;
+    RECT rc; GetClientRect(g_dst, &rc);
+    rc.top = std::max<LONG>(rc.top, top); rc.bottom = std::min<LONG>(rc.bottom, bottom);
+    if (rc.bottom > rc.top) InvalidateRect(g_dst, &rc, FALSE);
+}
+static void TocHoverSet(int idx) {
+    if (g_tcc.w != g_dst || g_tcc.serial != g_rpTextSerial) g_tocHover = -1;  // 글이 바뀜: 이미 다시 그려짐
+    if (idx == g_tocHover) return;
+    int old = g_tocHover;
+    g_tocHover = idx;
+    if (old >= 0) { TocHoverInvalidate(old); UpdateWindow(g_dst); }  // 화면이 움직이기 전에 지운 모습으로
+    if (idx >= 0) TocHoverInvalidate(idx);
+}
+static void TocHoverPaint(HWND h) {
+    if (g_tocHover < 0 || h != g_dst || !g_reading || g_readEdit || g_tcc.w != g_dst || g_tcc.serial != g_rpTextSerial) return;
+    int top = 0, bottom = 0;
+    std::vector<TocSeg> v = TocSegs(g_tocHover, top, bottom);
+    if (v.empty()) return;
+    COLORREF fg, bg; ViewColors(fg, bg);
+    HDC dc = GetDC(h);
+    HPEN pen = CreatePen(PS_SOLID, std::max(1, S(1)), fg);
+    HGDIOBJ op = SelectObject(dc, pen);
+    for (auto& sg : v) { MoveToEx(dc, sg.x0, sg.y, nullptr); LineTo(dc, sg.x1, sg.y); }
+    SelectObject(dc, op); DeleteObject(pen);
+    ReleaseDC(h, dc);
+}
+static void TocClickJump(int idx) {
+    const U32& hay = FindHay();
+    size_t p = TocTargetOf(hay, (size_t)idx);
+    if (p == U32::npos) { SetStatus(L"본문에서 이 회차 제목을 찾지 못했습니다."); return; }
+    TocHoverSet(-1);
+    ScrollToChar(g_dst, CpOf(hay, p));
+    g_readPct = -1;
+}
 static void AddMark() {
     if (!g_reading) return;
     if (g_posPath.empty()) { SetStatus(L"책갈피는 파일로 연 글에서 쓸 수 있습니다."); return; }
@@ -4582,6 +4771,7 @@ static void AutoTick() {
     if (!g_reading || g_text.empty() || g_busy) { AutoStop(nullptr); return; }
     if (IsIconic(g_hwnd) || !IsWindowEnabled(g_hwnd) || g_rpWnd) return;  // 최소화했거나 다른 창(정보·확인·찾기 창 등)을 띄운 동안은 쉼
     long before = TopChar(g_dst);
+    TocHoverSet(-1);  // 목차 줄 밑줄이 넘긴 쪽에 남지 않게
     PageFlip(1);
     if (TopChar(g_dst) == before) AutoStop(L"글 끝에 닿아 자동 넘김을 멈췄습니다.");
 }

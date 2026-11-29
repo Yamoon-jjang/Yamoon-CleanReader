@@ -35,6 +35,7 @@ def build(cur: str, old: str, d: str) -> str:
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include "reader_tools.h"  // rt::TocNumber (목차 번호)
 typedef std::u32string U32;
 namespace cur {
 %s
@@ -71,7 +72,7 @@ int main(int argc, char** argv) {
     cpp = os.path.join(d, "toc.cpp")
     exe = os.path.join(d, "toc")
     open(cpp, "w", encoding="utf-8").write(code)
-    subprocess.run(["g++", "-std=c++17", "-O1", "-w", cpp, "-o", exe], check=True)
+    subprocess.run(["g++", "-std=c++17", "-O1", "-w", "-I", os.path.join(ROOT, "src"), cpp, "-o", exe], check=True)
     return exe
 
 

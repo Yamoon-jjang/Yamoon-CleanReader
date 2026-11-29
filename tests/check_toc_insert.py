@@ -29,6 +29,7 @@ def build(d: str) -> str:
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include "reader_tools.h"  // rt::TocNumber (목차 번호)
 typedef std::u32string U32;
 %s
 static U32 Dec(const std::string& s) {
@@ -63,13 +64,25 @@ int main(int argc, char** argv) {
     bool ok = BuildTocInsert(t, nt, ob, nb, cnt, rep);
     printf("%%d %%d %%d %%zu %%zu %%zu\n", (int)ok, (int)blk.found, (int)blk.ours, lines.size(), ob, nb);
     for (auto& l : lines) printf("%%s\n", Enc(l).c_str());
-    printf("@@\n%%s", ok ? Enc(nt).c_str() : "");
+    // 글 앞 목차의 회차 줄마다 클릭하면 갈 본문 위치 (-1: 못 찾음)
+    int ents = 0;
+    if (blk.found) {
+        size_t a = 0;
+        for (size_t i = 0; i <= t.size(); ++i) {
+            if (i < t.size() && t[i] != '\n') continue;
+            if (i > a && a >= blk.a && a < blk.b && IsChapterLine(t, a, i)) ++ents;
+            a = i + 1;
+        }
+    }
+    printf("@@T");
+    for (int k = 0; k < ents; ++k) { size_t p = TocTargetOf(t, (size_t)k); printf(" %%ld", p == U32::npos ? -1L : (long)p); }
+    printf("\n@@\n%%s", ok ? Enc(nt).c_str() : "");
 }
 ''' % extract(src)
     cpp = os.path.join(d, "tocins.cpp")
     exe = os.path.join(d, "tocins")
     open(cpp, "w", encoding="utf-8").write(code)
-    subprocess.run(["g++", "-std=c++17", "-O1", "-w", cpp, "-o", exe], check=True)
+    subprocess.run(["g++", "-std=c++17", "-O1", "-w", "-I", os.path.join(ROOT, "src"), cpp, "-o", exe], check=True)
     tidy = os.path.join(d, "tidy_cli")
     subprocess.run(["g++", "-std=c++17", "-O2", os.path.join(ROOT, "tests", "tidy_cli.cpp"),
                     os.path.join(ROOT, "src", "engine.cpp"), "-I", os.path.join(ROOT, "src"), "-o", tidy], check=True)
@@ -82,7 +95,9 @@ class R:
         a = head.split()
         self.ok, self.found, self.ours = a[0] == "1", a[1] == "1", a[2] == "1"
         self.count, self.old_body, self.new_body = int(a[3]), int(a[4]), int(a[5])
-        lines, self.new = rest.split("@@\n", 1)
+        lines, rest2 = rest.split("@@T", 1)
+        tline, self.new = rest2.split("\n@@\n", 1)
+        self.targets = [int(x) for x in tline.split()]
         self.lines = lines.split("\n")[:-1] if lines else []
 
 
@@ -252,9 +267,44 @@ with tempfile.TemporaryDirectory() as d:
     r = run(exe, d, pre)
     check("title lines kept", r.ok and r.new.endswith(pre) and r.new.startswith(HEAD + "\n\n제1화"), repr(r.new[:80]))
 
+    # 13. 글 앞 목차 클릭: 각 목차 줄이 본문의 그 회차로 (같은 제목은 순서대로, 넣은 목차·다시 정리한 글 모두)
+    def starts(text, pos, want):
+        return pos >= 0 and text[pos:pos + len(want)] == want
+    r = run(exe, d, VOLUMES)
+    r2 = run(exe, d, r.new)  # 목차를 넣은 글
+    body_titles = ["프롤로그", "제1권 바다의 노래", "제1화 항구", "제2화 폭풍", "제2권 산의 노래", "제3화 고개", "에필로그", "외전"]
+    check("click count", len(r2.targets) == len(body_titles), r2.targets)
+    head_end = r.new.index("\n\n\n") + 3  # 넣은 목차 뒤 본문 시작
+    for k, want in enumerate(body_titles):
+        pos = r2.targets[k] if k < len(r2.targets) else -1
+        check("click " + want, pos >= head_end and starts(r.new, pos, want), (k, pos))
+    t = tidy(tidy_exe, r.new)
+    r3 = run(exe, d, t)
+    check("click after retidy", len(r3.targets) == 8 and all(starts(t, p, w) for p, w in zip(r3.targets, body_titles)), r3.targets)
+
+    # 14. 권마다 같은 제목(프롤로그·제1화)이 다시 나오는 글: 목차에서 몇 번째인지 순서대로
+    rep_text = "제1권\n\n프롤로그\n\n가.\n\n제1화 시작\n\n나.\n\n제2권\n\n프롤로그\n\n다.\n\n제1화 시작\n\n라.\n"
+    r = run(exe, d, rep_text)
+    r2 = run(exe, d, r.new)
+    # 각 목차 줄 → 그 제목 줄, 그리고 그 아래 본문이 순서대로 가·나·다·라 (두 번째 프롤로그는 둘째 권의 것)
+    want = [("제1권", None), ("프롤로그", "가."), ("제1화 시작", "나."), ("제2권", None), ("프롤로그", "다."), ("제1화 시작", "라.")]
+    ok = len(r2.targets) == len(want)
+    for p, (title, after) in zip(r2.targets, want):
+        ok = ok and starts(r.new, p, title)
+        if after: ok = ok and r.new[p:].split("\n\n")[1].strip() == after
+    check("click repeated titles", ok, r2.targets)
+    order = r2.targets
+    check("click repeated order", order == sorted(order) and len(set(order)) == len(order), order)
+
+    # 15. 원래 있던 목차의 제목이 본문과 조금 다르면 번호로 찾음, 없는 회차는 못 찾음(-1)
+    orig = "목차\n1화 시작\n2화 만남\n제9화 없음\n\n제1화 시작\n\n가.\n\n제2화 만남의 날\n\n나.\n"
+    r = run(exe, d, orig)
+    check("click original by number", len(r.targets) == 3 and starts(orig, r.targets[0], "제1화 시작") and
+          starts(orig, r.targets[1], "제2화 만남의 날") and r.targets[2] == -1, r.targets)
+
 if fails:
     print("목차 복사·삽입 시험 실패:")
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("목차 복사·삽입 시험 12묶음: 실패 0개")
+print("목차 복사·삽입 시험 15묶음: 실패 0개")
