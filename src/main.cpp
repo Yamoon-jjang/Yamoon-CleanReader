@@ -137,6 +137,9 @@ static bool g_loading = false, g_dstDirty = false, g_syncing = false, g_srcPendi
 // 읽기 모드의 수정 모드 (v2.5.6): 켜져 있는 동안만 결과 칸 잠금을 풂.
 // g_editPending: 읽기 모드에서 화면 글을 고친 뒤 아직 정리 결과(g_out)에 옮기지 않음 (큰 글은 저장·정리 모드가 g_out을 씀)
 static bool g_readEdit = false, g_editPending = false;
+// [붙여넣기]·[지우기] 바로 뒤 Ctrl+Z로 되돌릴 앞 글 (DocUndoRestore)
+struct DocUndo { bool armed = false; wstring path; std::vector<wstring> files; U32 text; int enc = 0; };
+static DocUndo g_docUndo;
 // 찾기·바꾸기 검색 캐시는 결과 글이 실제로 달라졌을 때만 새로 만든다.
 static unsigned long long g_rpTextSerial = 0;
 static U32 g_out;                    // 현재 결과(엔진 출력)
@@ -1384,13 +1387,25 @@ static void DmUpdate(HWND h) {  // 글을 직접 고쳤을 때
     DispMap* m = DmOf(h);
     if (!m || !m->on) return;
     CHARRANGE cr; SendMessageW(h, EM_EXGETSEL, 0, (LPARAM)&cr);
+    // 글 칸 글을 한 번만 꺼내, 줄 끝(CR)을 CR+LF로 바꾼 글(GT_USECRLF로 꺼낸 것과 같음)과 커서 위치를 함께 만듦
+    // (예전에는 글 전체를 두 번 꺼냄: 큰 글을 고칠 때 한 글자마다 느려짐)
     wstring in = RawRichText(h, false);
     long long caret = -1;
-    if (cr.cpMin == cr.cpMax && cr.cpMax >= 0 && (size_t)cr.cpMax <= in.size()) {
-        caret = cr.cpMax;
-        for (LONG i = 0; i < cr.cpMax; ++i) if (in[i] == L'\r') ++caret;
+    bool caretOk = cr.cpMin == cr.cpMax && cr.cpMax >= 0 && (size_t)cr.cpMax <= in.size();
+    if (in.find(L'\n') != wstring::npos) {  // (보통은 없음) LF가 따로 들어 있으면 예전 방법 그대로: 글 칸이 CR+LF로 바꿔 준 글을 다시 꺼냄
+        if (caretOk) { caret = cr.cpMax; for (LONG i = 0; i < cr.cpMax; ++i) if (in[i] == L'\r') ++caret; }
+        DmSync(*m, RawRichText(h), caret);
+        return;
     }
-    DmSync(*m, RawRichText(h), caret);
+    wstring cur;
+    cur.reserve(in.size() + in.size() / 16 + 16);
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (caretOk && (LONG)i == cr.cpMax) caret = (long long)cur.size();
+        cur += in[i];
+        if (in[i] == L'\r') cur += L'\n';
+    }
+    if (caretOk && (size_t)cr.cpMax == in.size()) caret = (long long)cur.size();
+    DmSync(*m, cur, caret);
 }
 static wstring GetRichText(HWND h) {
     wstring cur = RawRichText(h);
@@ -1400,6 +1415,18 @@ static wstring GetRichText(HWND h) {
     return m->orig;
 }
 // 글 칸의 선택 부분을 원래 글자로 복사 (Ctrl+C·Ctrl+X·메뉴)
+// 클립보드에 글 넣기 (열지 못하면 false)
+static bool PutClipboardText(HWND owner, const wstring& w) {
+    if (!OpenClipboard(owner)) return false;
+    EmptyClipboard();
+    if (HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
+        memcpy(GlobalLock(hg), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(hg);
+        if (!SetClipboardData(CF_UNICODETEXT, hg)) GlobalFree(hg);
+    }
+    CloseClipboard();
+    return true;
+}
 static bool DmCopySel(HWND h, bool cut) {
     DispMap* m = DmOf(h);
     if (!m || (!m->on && !IsRichMode(h))) return false;  // 서식 텍스트 방식의 칸도 글자만 복사 (글꼴 서식이 따라가지 않게)
@@ -1413,16 +1440,7 @@ static bool DmCopySel(HWND h, bool cut) {
         return std::min(full.size(), lim + r);
     };
     size_t a = conv(cr.cpMin), b = conv(cr.cpMax);
-    wstring w = full.substr(a, b - a);
-    if (OpenClipboard(GetParent(h))) {
-        EmptyClipboard();
-        if (HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
-            memcpy(GlobalLock(hg), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
-            GlobalUnlock(hg);
-            if (!SetClipboardData(CF_UNICODETEXT, hg)) GlobalFree(hg);
-        }
-        CloseClipboard();
-    }
+    PutClipboardText(GetParent(h), full.substr(a, b - a));
     if (cut) SendMessageW(h, EM_REPLACESEL, TRUE, (LPARAM)L"");
     return true;
 }
@@ -2068,6 +2086,7 @@ static void ShowSource() {
     AutoStop(nullptr);  // 새 글: 자동 넘김은 멈춤
     g_newDoc = true;
     g_readEdit = false; g_editPending = false;  // 새 글: 수정 모드는 끔 (앞 글의 고친 내용은 이미 묻고 넘어옴)
+    g_docUndo.armed = false;                    // 새 글: [붙여넣기]·[지우기] 되돌리기는 없어짐 (붙여넣기는 이 뒤에 다시 켬)
     if (g_btnEdit) InvalidateRect(g_btnEdit, nullptr, FALSE);
     g_preview = g_text.size() > kPreviewChars + kPreviewChars / 4;
     g_prevSrcEnd = g_preview ? PreviewCut(g_text, kPreviewChars) : g_text.size();
@@ -2632,15 +2651,18 @@ static bool DoSave() {
 
 // 새 설정으로 다시 정리하기 전에: 저장하지 않은 고친 내용(정리 모드·읽기 모드 수정, 목차 삽입, 바꾸기)이 있으면 물음.
 // 예 = 저장한 뒤 다시 정리(저장하지 못하면 그대로 둠) · 아니요 = 저장하지 않고 다시 정리 · 취소 = 그대로 둠 (부르는 쪽이 설정을 되돌림)
-static bool ConfirmDiscardEdits() {
-    if (!HasUnsavedEdits()) return true;  // v2.4.6: 이미 저장한 수정은 다시 묻지 않음
-    int r = MessageBoxW(g_hwnd, L"결과 창에서 고친 내용(읽기 모드 수정·목차 삽입·바꾸기 포함)을 아직 저장하지 않았습니다.\n"
-                                L"새 설정으로 다시 정리하면 이 내용은 없어집니다.\n\n"
-                                L"예: 저장한 뒤 다시 정리\n아니요: 저장하지 않고 다시 정리\n취소: 설정을 되돌리고 그대로 둠",
-                        L"야문 클린리더", MB_YESNOCANCEL | MB_ICONQUESTION);
+// 저장하지 않은 고친 내용을 어떻게 할지 물음: 예 = 저장한 뒤 진행(저장하지 못하면 그대로 둠) · 아니요 = 저장하지 않고 진행 · 취소 = 그대로 둠
+static bool AskSaveFirst(HWND owner, const wstring& msg) {
+    int r = MessageBoxW(owner, msg.c_str(), L"야문 클린리더", MB_YESNOCANCEL | MB_ICONQUESTION);
     if (r == IDCANCEL) return false;
     if (r == IDYES) return DoSave();
     return true;
+}
+static bool ConfirmDiscardEdits() {
+    if (!HasUnsavedEdits()) return true;  // v2.4.6: 이미 저장한 수정은 다시 묻지 않음
+    return AskSaveFirst(g_hwnd, L"결과 창에서 고친 내용(읽기 모드 수정·목차 삽입·바꾸기 포함)을 아직 저장하지 않았습니다.\n"
+                                L"새 설정으로 다시 정리하면 이 내용은 없어집니다.\n\n"
+                                L"예: 저장한 뒤 다시 정리\n아니요: 저장하지 않고 다시 정리\n취소: 설정을 되돌리고 그대로 둠");
 }
 // 결과 창에서 고친 내용을 저장하지 않은 채 다른 글로 바꾸거나 닫을 때 (v2.4.6).
 // 예: 저장 후 진행 · 아니요: 저장하지 않고 진행 · 취소: 그대로 둠. 고친 내용이 없으면 묻지 않음.
@@ -2649,12 +2671,8 @@ static bool ConfirmLeave(const wchar_t* action) {
     if (!HasUnsavedEdits()) return true;
     HWND owner = g_hwnd;
     if (!IsWindowEnabled(g_hwnd)) { HWND pop = GetLastActivePopup(g_hwnd); if (pop) owner = pop; }
-    wstring m = L"결과 창에서 직접 고친 내용(찾기·바꾸기 포함)을 아직 저장하지 않았습니다.\n저장할까요?\n\n"
-                L"예: 저장한 뒤 " + wstring(action) + L"\n아니요: 저장하지 않고 " + action + L"\n취소: 그대로 둠";
-    int r = MessageBoxW(owner, m.c_str(), L"야문 클린리더", MB_YESNOCANCEL | MB_ICONQUESTION);
-    if (r == IDCANCEL) return false;
-    if (r == IDYES) return DoSave();
-    return true;
+    return AskSaveFirst(owner, L"결과 창에서 직접 고친 내용(찾기·바꾸기 포함)을 아직 저장하지 않았습니다.\n저장할까요?\n\n"
+                               L"예: 저장한 뒤 " + wstring(action) + L"\n아니요: 저장하지 않고 " + action + L"\n취소: 그대로 둠");
 }
 
 // 여러 파일을 순서대로 합쳐서 화면에 엶 (저장하면 "첫 파일_합본_정리.txt")
@@ -3190,6 +3208,7 @@ static HWND MkCombo(int id, std::initializer_list<const wchar_t*> items, int sel
 // 글 칸에 파일을 놓으면 (읽기 모드처럼 고칠 수 없는 칸이어도) 열기와 똑같이 처리
 // 칸이 새로 만들어질 수 있으므로 바로 열지 않고 메인 창에 넘김
 static bool RpUndoAll();
+static bool DocUndoRestore();
 // Tested B mode: Windows wheel settings + immediate RichEdit scrolling (no delayed inertia).
 static bool HandleRichEditWheel(HWND h, WPARAM wp) {
     if (GET_KEYSTATE_WPARAM(wp) & (MK_CONTROL | MK_SHIFT)) return false;
@@ -3259,6 +3278,7 @@ static LRESULT CALLBACK DropProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PT
             SendMessageW(h, EM_PASTESPECIAL, CF_UNICODETEXT, 0);
             return 0;
         }
+        if (ctl && !sh && wp == 'Z' && DocUndoRestore()) return 0;            // 바로 앞의 [붙여넣기]·[지우기] 되돌리기
         if (ctl && !sh && wp == 'Z' && h == g_dst && RpUndoAll()) return 0;  // 바로 앞의 "모두 바꾸기" 되돌리기
     }
     return DefSubclassProc(h, msg, wp, lp);
@@ -3912,6 +3932,17 @@ static bool StartsWithStr(const U32& t, size_t i, const char32_t* w) {
     for (; *w; ++w, ++i) if (i >= t.size() || t[i] != *w) return false;
     return true;
 }
+// 글의 [from, to)를 줄마다 f(시작, 끝)으로 넘김 (끝 = 줄바꿈 글자 자리 또는 to, 빈 줄도 넘김). f가 false면 멈춤.
+// 목차·찾기 창 회차 칸이 같이 씀 (U32는 '\n', 글 칸 글(wstring)은 L'\r')
+template <class S, class F> static void ForEachLine(const S& t, size_t from, size_t to, typename S::value_type nl, F f) {
+    if (to > t.size()) to = t.size();
+    size_t a = from;
+    for (size_t i = from; i <= to; ++i) {
+        if (i < to && t[i] != nl) continue;
+        if (!f(a, i)) return;
+        a = i + 1;
+    }
+}
 // v2.4.4까지의 판별 (그대로 둠: 여기서 잡히던 줄은 계속 목차에 들어감)
 static bool IsChapterLineBase(const U32& t, size_t a, size_t b) {
     while (a < b && (t[a] == ' ' || t[a] == 0x3000 || t[a] == '\t' || IsInvisibleCh(t[a]))) ++a;
@@ -4149,9 +4180,7 @@ static int TocLevelOf(const U32& L) {
 static std::vector<U32> TocEntries(const U32& hay, const TocBlock& blk) {
     std::vector<U32> titles;
     std::vector<int> lv;
-    size_t a = 0;
-    for (size_t i = 0; i <= hay.size(); ++i) {
-        if (i < hay.size() && hay[i] != '\n') continue;
+    ForEachLine(hay, 0, hay.size(), U'\n', [&](size_t a, size_t i) {
         bool inBlk = blk.found && a >= blk.a && a < blk.b;
         if (i > a && !inBlk && IsChapterLine(hay, a, i)) {
             U32 t;
@@ -4160,10 +4189,10 @@ static std::vector<U32> TocEntries(const U32& hay, const TocBlock& blk) {
             while (s0 < e0 && TocSpace(t[s0])) ++s0;
             while (e0 > s0 && TocSpace(t[e0 - 1])) --e0;
             if (e0 > s0) { titles.push_back(t.substr(s0, e0 - s0)); lv.push_back(TocLevelOf(titles.back())); }
-            if (titles.size() >= 3000) break;
+            if (titles.size() >= 3000) return false;
         }
-        a = i + 1;
-    }
+        return true;
+    });
     bool has[3] = {false, false, false};
     for (int v : lv) if (v >= 0) has[v] = true;
     int rank[3] = {0, 0, 0}, kinds = 0;
@@ -4226,15 +4255,13 @@ static size_t TocTargetOf(const U32& hay, size_t k) {
     TocBlock blk = FindTocBlock(hay);
     if (!blk.found) return U32::npos;
     std::vector<std::pair<size_t, size_t>> ent, body;  // 줄 [시작, 끝)
-    size_t a = 0;
-    for (size_t i = 0; i <= hay.size(); ++i) {
-        if (i < hay.size() && hay[i] != '\n') continue;
+    ForEachLine(hay, 0, hay.size(), U'\n', [&](size_t a, size_t i) {
         if (i > a && IsChapterLine(hay, a, i)) {
             if (a >= blk.a && a < blk.b) ent.push_back({a, i});
             else if (a >= blk.b) body.push_back({a, i});
         }
-        a = i + 1;
-    }
+        return true;
+    });
     if (k >= ent.size() || body.empty()) return U32::npos;
     U32 key = TocKey(hay, ent[k].first, ent[k].second);
     size_t nth = 0;
@@ -4262,14 +4289,11 @@ static void ShowTocMenu(HWND anchor) {
     const U32& hay = FindHay();
     TocBlock blk = FindTocBlock(hay);
     std::vector<size_t> pos;
-    size_t a = 0;
-    for (size_t i = 0; i <= hay.size() && pos.size() < 3000; ++i) {
-        if (i == hay.size() || hay[i] == '\n') {
-            bool inBlk = blk.found && a >= blk.a && a < blk.b;  // 글 앞 목차 줄은 목록에 넣지 않음
-            if (i > a && !inBlk && IsChapterLine(hay, a, i)) pos.push_back(a);
-            a = i + 1;
-        }
-    }
+    ForEachLine(hay, 0, hay.size(), U'\n', [&](size_t a, size_t i) {
+        bool inBlk = blk.found && a >= blk.a && a < blk.b;  // 글 앞 목차 줄은 목록에 넣지 않음
+        if (i > a && !inBlk && IsChapterLine(hay, a, i)) pos.push_back(a);
+        return pos.size() < 3000;
+    });
     HMENU m = CreatePopupMenu();
     int rows = 0;
     auto add = [&](UINT flags, UINT id, const wstring& t) {
@@ -4354,15 +4378,7 @@ static void ShowTocMenu(HWND anchor) {
 static void TocCopy(const std::vector<U32>& lines) {
     U32 all;
     for (size_t k = 0; k < lines.size(); ++k) { if (k) all += '\n'; all += lines[k]; }
-    wstring w = U32ToW(all, true);
-    if (!OpenClipboard(g_hwnd)) { SetStatus(L"클립보드를 열지 못했습니다. 잠시 뒤 다시 해 보세요."); return; }
-    EmptyClipboard();
-    if (HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
-        memcpy(GlobalLock(hg), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
-        GlobalUnlock(hg);
-        if (!SetClipboardData(CF_UNICODETEXT, hg)) GlobalFree(hg);
-    }
-    CloseClipboard();
+    if (!PutClipboardText(g_hwnd, U32ToW(all, true))) { SetStatus(L"클립보드를 열지 못했습니다. 잠시 뒤 다시 해 보세요."); return; }
     SetStatus(L"목차 " + std::to_wstring(lines.size()) + L"줄을 복사했습니다. 원하는 곳에 붙여 넣으세요.");
     g_statusOk = true;
     InvalidateRect(g_hwnd, &g_rcStatus, FALSE);
@@ -4499,12 +4515,10 @@ static void TocClickBuild() {
     cp.push_back((long)w.size());
     TocBlock blk = FindTocBlock(t);
     if (!blk.found) return;
-    size_t a = blk.a;
-    for (size_t i = blk.a; i <= blk.b && i <= t.size(); ++i) {
-        if (i < t.size() && i < blk.b && t[i] != '\n') continue;
+    ForEachLine(t, blk.a, blk.b, U'\n', [&](size_t a, size_t i) {
         if (i > a && IsChapterLine(t, a, i)) g_tcc.ent.push_back({cp[a], cp[i]});
-        a = i + 1;
-    }
+        return true;
+    });
 }
 static int TocHitAt(int x, int y) {
     if (!g_reading || g_readEdit || g_text.empty() || g_busy) return -1;
@@ -7095,6 +7109,55 @@ static void OpenAbout() {
 
 static void ClearAll();
 static void CopyResult();
+// [붙여넣기]·[지우기]로 바꾸거나 비운 글을 바로 뒤 Ctrl+Z로 한 번 되돌리기 (v2.5.6)
+// 파일이었으면 그 파일(합친 글이면 그 파일들)을 다시 열고(읽던 곳·인코딩 그대로), 붙여넣은 글이었으면 그 글을 다시 정리.
+// 그 뒤 다른 글을 열거나 원본·결과 칸을 고치면 되돌리지 않음
+static void DocUndoSnap() {
+    g_docUndo = DocUndo();
+    if (g_text.empty()) return;
+    g_docUndo.path = g_path;
+    g_docUndo.files = g_mergeFiles;
+    g_docUndo.enc = g_enc;
+    if (g_mergeFiles.empty() && g_path.empty()) g_docUndo.text = g_text;  // 붙여넣은 글: 원문을 들고 있음
+}
+static bool DocUndoRestore() {
+    if (!g_docUndo.armed || g_busy) return false;
+    DocUndo d = g_docUndo;
+    g_docUndo = DocUndo();
+    if (!d.files.empty()) LoadMerged(d.files, g_hwnd);
+    else if (!d.path.empty()) LoadFile(d.path);
+    else if (!d.text.empty()) {
+        g_text = d.text;
+        g_enc = d.enc;
+        g_epub = false;
+        g_path.clear(); g_mergeFiles.clear(); g_mergeBounds.clear(); g_lastSaved.clear();
+        ForgetSaved();
+        ShowSource();
+        UpdateTitle();
+        Reprocess();
+        AfterTextChange();
+    } else return false;
+    SetStatus(L"[붙여넣기]·[지우기] 전의 글로 되돌렸습니다.");
+    return true;
+}
+// 지금 글을 버리는 동작 전에 확인 (글이 없으면 묻지 않음). 저장하지 않은 고친 내용이 있으면 저장할지 묻고,
+// 없으면 [예]/[아니요]로 묻되 기본은 [아니요] (Enter를 잘못 눌러도 지워지지 않게)
+static bool AskReplaceDoc(const wchar_t* what) {
+    wstring name = !g_path.empty() ? L"(" + FileName(g_path) + L")" : wstring();
+    wstring m = L"지금 연 글" + name + L"을 " + what + L"?\n\n바로 뒤에 Ctrl+Z를 누르면 되돌릴 수 있습니다.";
+    return MessageBoxW(g_hwnd, m.c_str(), L"야문 클린리더", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+}
+static void PasteAsSource();
+// [붙여넣기] 단추·오른쪽 단추 메뉴: 확인한 뒤 클립보드 글로 바꿈
+static void PasteAsSourceAsk() {
+    if (g_busy) return;
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) { SetStatus(L"클립보드에 글이 없습니다."); return; }
+    if (!g_text.empty()) {
+        if (HasUnsavedEdits()) { if (!ConfirmLeave(L"붙여넣은 글로 바꿈")) return; }
+        else if (!AskReplaceDoc(L"비우고 클립보드 글로 바꿀까요")) return;
+    }
+    PasteAsSource();
+}
 static void PasteAsSource() {
     if (!OpenClipboard(g_hwnd)) return;
     HANDLE hd = GetClipboardData(CF_UNICODETEXT);
@@ -7105,6 +7168,7 @@ static void PasteAsSource() {
     }
     CloseClipboard();
     if (w.empty()) return;
+    DocUndoSnap();
     g_text = NormalizeNL(WToU32(w.data(), w.size()));
     g_enc = E_UTF8BOM;
     g_epub = false;
@@ -7117,13 +7181,20 @@ static void PasteAsSource() {
     UpdateTitle();
     Reprocess();
     AfterTextChange();
-    SetStatus(L"붙여넣은 글을 정리했습니다. 저장하면 파일 이름을 묻습니다.");
+    g_docUndo.armed = !g_docUndo.path.empty() || !g_docUndo.files.empty() || !g_docUndo.text.empty();
+    SetStatus(g_docUndo.armed ? L"붙여넣은 글을 정리했습니다. 저장하면 파일 이름을 묻습니다.   (되돌리기: Ctrl+Z)"
+                              : L"붙여넣은 글을 정리했습니다. 저장하면 파일 이름을 묻습니다.");
+    SetFocus(g_reading ? g_dst : g_src);
 }
 
 // 원본·결과 칸 비우기 (처음 상태)
 static void ClearAll() {
     if (g_busy) return;
-    if (!g_text.empty() && !ConfirmLeave(L"비움")) return;
+    if (!g_text.empty()) {
+        if (HasUnsavedEdits()) { if (!ConfirmLeave(L"비움")) return; }
+        else if (!AskReplaceDoc(L"비울까요")) return;
+    }
+    DocUndoSnap();
     SaveReadPos();
     g_posPath.clear();
     ForgetSaved();
@@ -7145,7 +7216,9 @@ static void ClearAll() {
     AfterTextChange();
     Layout();
     InvalidateRect(g_hwnd, nullptr, FALSE);
-    SetStatus(L"원본과 결과를 비웠습니다. 새 글을 붙여넣거나 파일을 여세요.");
+    g_docUndo.armed = !g_docUndo.path.empty() || !g_docUndo.files.empty() || !g_docUndo.text.empty();
+    SetStatus(g_docUndo.armed ? L"원본과 결과를 비웠습니다. 새 글을 붙여넣거나 파일을 여세요.   (되돌리기: Ctrl+Z)"
+                              : L"원본과 결과를 비웠습니다. 새 글을 붙여넣거나 파일을 여세요.");
     SetFocus(g_reading ? g_dst : g_src);
 }
 // 정리 결과 전체를 클립보드로 (큰 파일도 전체)
@@ -7154,16 +7227,7 @@ static void CopyResult() {
     EditCommit();
     wstring w = (g_preview || !g_dstDirty) ? U32ToW(g_out, true) : GetRichText(g_dst);
     while (!w.empty() && (w.back() == L'\n' || w.back() == L'\r')) w.pop_back();
-    if (!OpenClipboard(g_hwnd)) return;
-    EmptyClipboard();
-    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t));
-    if (hg) {
-        wchar_t* p = (wchar_t*)GlobalLock(hg);
-        memcpy(p, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
-        GlobalUnlock(hg);
-        if (!SetClipboardData(CF_UNICODETEXT, hg)) GlobalFree(hg);
-    }
-    CloseClipboard();
+    if (!PutClipboardText(g_hwnd, w)) return;
     SetStatus(L"정리 결과를 모두 복사했습니다. 원하는 곳에 붙여넣으세요.");
     g_statusOk = true;
     InvalidateRect(g_hwnd, &g_rcStatus, FALSE);
@@ -7195,7 +7259,7 @@ static void ShowEditMenu(HWND ed, LPARAM lp) {
         case ID_M_COPY: SendMessageW(ed, WM_COPY, 0, 0); break;
         case ID_M_PASTE: SendMessageW(ed, EM_PASTESPECIAL, CF_UNICODETEXT, 0); break;
         case ID_M_SELALL: SendMessageW(ed, EM_SETSEL, 0, -1); break;
-        case ID_PASTE: PasteAsSource(); break;
+        case ID_PASTE: PasteAsSourceAsk(); break;
         case ID_COPYALL: CopyResult(); break;
         case ID_REPLACE: OpenReplace(); break;
         case ID_CLEAR: ClearAll(); break;
@@ -7383,7 +7447,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_SAVE: DoSave(); return 0;
         case ID_SAVEAS: if (!g_text.empty()) DoSaveAs(); return 0;
         case ID_BATCH: DoBatchDialog(); AfterTextChange(); return 0;
-        case ID_PASTE: if (!g_busy && ConfirmLeave(L"붙여넣은 글로 바꿈")) PasteAsSource(); return 0;
+        case ID_PASTE: PasteAsSourceAsk(); return 0;
         case ID_CLEAR: ClearAll(); return 0;
         case ID_COPYALL: CopyResult(); return 0;
         case ID_READ: SetReading(true); return 0;
@@ -7504,10 +7568,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code == EN_SETFOCUS || code == EN_KILLFOCUS) InvalidateRect(h, &g_rcLongBox, FALSE);
             return 0;
         case ID_SRC:
-            if (code == EN_CHANGE && !g_loading) { DmUpdate(g_src); g_srcPending = true; SetTimer(h, TIMER_SRC, 400, nullptr); }
+            if (code == EN_CHANGE && !g_loading) { DmUpdate(g_src); g_srcPending = true; g_docUndo.armed = false; SetTimer(h, TIMER_SRC, 400, nullptr); }
             return 0;
         case ID_DST:
-            if (code == EN_CHANGE && !g_loading) { DmUpdate(g_dst); g_dstDirty = true; ++g_rpTextSerial; if (g_reading) g_editPending = true; }
+            if (code == EN_CHANGE && !g_loading) { DmUpdate(g_dst); g_dstDirty = true; ++g_rpTextSerial; g_docUndo.armed = false; if (g_reading) g_editPending = true; }
             return 0;
         }
         break;

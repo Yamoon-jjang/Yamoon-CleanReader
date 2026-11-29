@@ -58,7 +58,10 @@ def body(name, src=main):
     return src[start:end]
 # unsaved result edits: asked before every way of replacing or closing the text
 leave = body("static bool ConfirmLeave(")
-assert "HasUnsavedEdits()" in leave and "MB_YESNOCANCEL" in leave and "return DoSave();" in leave
+ask = body("static bool AskSaveFirst(")                          # 예(저장 후)/아니요/취소 — ConfirmLeave·ConfirmDiscardEdits가 같이 씀
+assert "MB_YESNOCANCEL" in ask and "return DoSave();" in ask and "if (r == IDCANCEL) return false;" in ask
+assert "HasUnsavedEdits()" in leave and "return AskSaveFirst(owner," in leave
+assert "return AskSaveFirst(g_hwnd," in body("static bool ConfirmDiscardEdits()")
 assert main.count("ConfirmLeave(L\"다른 파일을 엶\")") == 4      # 열기 · 최근 파일 · 끌어다 놓기 · 넘겨받기
 for action in ("닫음", "비움", "붙여넣은 글로 바꿈", "합친 글을 엶"):
     assert f'ConfirmLeave(L"{action}")' in main, action
@@ -254,10 +257,10 @@ assert "static wstring ResultText() { EditCommit();" in main   # 저장·확인 
 assert "EditCommit();  // 큰 글을 읽기 모드에서 고친 중이면" in main  # 다시 넣기 전에 옮김 (보기 설정·목차 삽입)
 assert "if (g_reading && g_readEdit) {" in main                # 수정 모드는 쪽 넘김 마우스·키를 쓰지 않음
 assert "bool ro = (g_reading && ed == g_dst) ? !g_readEdit : g_preview;" in main
-assert "g_editPending = false;  // 정리 결과에 옮겼음" in search
+assert "g_editPending = true;" in body("static void RpCommit()", search) and "EditCommit();" in body("static void RpCommit()", search)
 assert "TocBlock blk = FindTocBlock(head);" in search            # 찾기 창 회차 칸도 글 앞 목차를 뺌
 # v2.5.6: 다시 정리 전 확인 — 예(저장 후)/아니요/취소, 취소하면 옵션을 되돌림
-assert "MB_YESNOCANCEL | MB_ICONQUESTION);\n    if (r == IDCANCEL) return false;\n    if (r == IDYES) return DoSave();" in main
+assert "MB_YESNOCANCEL | MB_ICONQUESTION);\n    if (r == IDCANCEL) return false;\n    if (r == IDYES) return DoSave();" in main  # AskSaveFirst
 assert "if (ok) CbRemember(cb); else CbRevert(cb);" in main
 assert "if (!g_path.empty() && !ConfirmDiscardEdits()) { CbRevert(cb); return 0; }" in main
 assert "if (now == g_longApplied) return 0;" in main and "SetWindowTextW(g_edLong, g_longApplied.c_str());" in main
@@ -267,6 +270,16 @@ assert "if (!g_reading || g_readEdit || g_text.empty() || g_busy) return -1;" in
 assert "if (ti >= 0) { SetFocus(h); TocClickJump(ti); AutoArm(); return 0; }\n            if (InFlipZone(" in main
 assert "TocHoverSet(-1);    // 목차 줄 밑줄은 읽기 때만" in main
 assert "SetUnderline" not in main  # 밑줄은 서식이 아니라 그리기로
+# [붙여넣기]·[지우기]: 글이 있으면 먼저 묻고(기본 아니요), 바로 뒤 Ctrl+Z로 한 번 되돌림. 오른쪽 단추 메뉴도 같은 확인
+assert "MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2" in body("static bool AskReplaceDoc(")
+pa = body("static void PasteAsSourceAsk()")
+assert 'ConfirmLeave(L"붙여넣은 글로 바꿈")' in pa and "AskReplaceDoc(" in pa
+assert main.count("PasteAsSourceAsk();") == 2 and main.count("    PasteAsSource();") == 1  # 단추·메뉴 모두 확인을 거침 (부르는 곳은 확인 함수 하나)
+assert "AskReplaceDoc(" in body("static void ClearAll() {") and "DocUndoSnap();" in body("static void ClearAll() {")
+assert "if (ctl && !sh && wp == 'Z' && DocUndoRestore()) return 0;" in main
+# DmUpdate: 글 칸 글을 한 번만 꺼냄 (LF가 따로 있으면 예전 방법)
+dm = body("static void DmUpdate(HWND h)")
+assert dm.count("RawRichText(h") == 2 and "if (in.find(L'\\n') != wstring::npos)" in dm
 print("v2.5.6 source contracts (flow fixes) and 600,001 actual hit-index cases: PASS")
 
 # v2.5.5: 고정폭으로 끊긴 줄은 줄 단위로 미리 나누거나 따옴표를 옮기지 않음 (줄 길이가 바뀌면 끊긴 줄을 못 이음),
