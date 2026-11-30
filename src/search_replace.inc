@@ -359,10 +359,10 @@ static void RpMarkTick() {
 }
 // 바꿀 수 있나: 정리 모드는 결과 칸 전체가 보일 때, 읽기 모드는 늘 (글 전체가 보이므로)
 static bool RpEditable() { return !g_busy && !g_text.empty() && (g_reading || !g_preview); }
-// 큰 글을 읽기 모드에서 바꾼 뒤: 저장·정리 모드 표시가 쓰는 정리 결과에도 반영
+// 바꾼 뒤: 정리 결과(g_out)·위치 표에 옮길 글이 있다고 표시만 함.
+// 실제로 옮기는 일은 저장·결과 복사·모드 전환·책갈피·목차 삽입 때 EditCommit이 한 번에 함 (v2.5.7: 큰 글에서 바꿀 때마다 글 전체를 훑지 않게)
 static void RpCommit() {
-    g_editPending = true;  // 바꾼 글: 수정 모드와 같은 방법으로 정리 결과에 옮김 (큰 글을 읽기 모드에서 바꿨을 때만 옮김)
-    EditCommit();
+    g_editPending = true;
 }
 // 찾은 곳이 찾기·바꾸기 창에 가려지면 창을 글 칸의 위·아래 반대쪽으로 옮김
 static void RpKeepVisible() {

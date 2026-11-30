@@ -9,6 +9,7 @@
 #include <vector>
 #include <utility>
 #include <cstddef>
+#include <algorithm>
 
 namespace rt {
 
@@ -267,6 +268,112 @@ inline void DeletedRuns(const std::u32string& src, const std::vector<char>& cov,
         if (cov[i] || ChgSkip(c) || (c >= 0x1160 && c <= 0x11FF)) continue;
         AddRun(runs, i);
     }
+}
+
+// ---------------------------------------------------------------------------
+// 결과 글을 직접 고친 뒤 원본↔결과 위치 표 맞추기 (v2.5.7)
+// 읽기 모드 수정·목차 삽입·바꾸기로 결과 글이 a → b로 바뀌었을 때, a의 위치 표(am: a 글자 → 원본 위치)로
+// b의 위치 표(bm)를 만든다. 그대로 남은 글자는 원래 원본 위치를, 새로 넣은 글자는 그 자리(지운 곳)의 원본 위치를 가리킨다.
+// 고친 곳이 여러 군데여도 줄 단위로 맞춰(양쪽에 한 번씩만 나오는 줄을 기준으로) 사이사이 그대로인 부분은 정확히 맞춘다.
+// 다시 정리하지 않으므로 빠름: 글 전체를 한 번 훑고, 바뀐 범위의 줄만 해시로 비교.
+namespace patch_detail {
+struct Tok { size_t s, e; unsigned long long h; };
+inline void Tokens(const std::u32string& t, size_t a, size_t b, std::vector<Tok>& v) {
+    v.clear();
+    size_t s = a;
+    unsigned long long h = 1469598103934665603ULL;
+    for (size_t i = a; i < b; ++i) {
+        h ^= (unsigned long long)t[i]; h *= 1099511628211ULL;
+        if (t[i] == U'\n') { v.push_back({s, i + 1, h ^ (i + 1 - s)}); s = i + 1; h = 1469598103934665603ULL; }
+    }
+    if (s < b) v.push_back({s, b, h ^ (b - s)});
+}
+inline bool TokEq(const std::u32string& a, const Tok& x, const std::u32string& b, const Tok& y) {
+    return x.h == y.h && x.e - x.s == y.e - y.s && a.compare(x.s, x.e - x.s, b, y.s, y.e - y.s) == 0;
+}
+}  // namespace patch_detail
+inline void PatchMap(const std::u32string& a, const std::vector<int>& am, const std::u32string& b, std::vector<int>& bm) {
+    using namespace patch_detail;
+    const size_t n1 = a.size(), n2 = b.size();
+    auto M = [&](size_t i) -> int { if (am.empty()) return 0; return am[i < am.size() ? i : am.size() - 1]; };
+    bm.clear();
+    bm.reserve(n2);
+    size_t p = 0;
+    while (p < n1 && p < n2 && a[p] == b[p]) ++p;
+    size_t q = 0;
+    while (q < n1 - p && q < n2 - p && a[n1 - 1 - q] == b[n2 - 1 - q]) ++q;
+    for (size_t i = 0; i < p; ++i) bm.push_back(M(i));
+    // 바뀐 범위 a[p, n1-q) ↔ b[p, n2-q): 줄 단위로 맞춤
+    std::vector<Tok> ta, tb;
+    Tokens(a, p, n1 - q, ta);
+    Tokens(b, p, n2 - q, tb);
+    std::vector<std::pair<size_t, size_t>> match;  // 같은 줄 (ta 번호, tb 번호)
+    struct Range { size_t a0, a1, b0, b1; };
+    std::vector<Range> work{{0, ta.size(), 0, tb.size()}};
+    while (!work.empty()) {
+        Range r = work.back(); work.pop_back();
+        while (r.a0 < r.a1 && r.b0 < r.b1 && TokEq(a, ta[r.a0], b, tb[r.b0])) match.push_back({r.a0++, r.b0++});
+        while (r.a0 < r.a1 && r.b0 < r.b1 && TokEq(a, ta[r.a1 - 1], b, tb[r.b1 - 1])) match.push_back({--r.a1, --r.b1});
+        if (r.a0 >= r.a1 || r.b0 >= r.b1) continue;
+        // 양쪽에 한 번씩만 나오는 줄 → 순서가 맞는 것(가장 긴 증가 수열)을 기준으로 나눔
+        std::vector<std::pair<unsigned long long, size_t>> ha, hb;  // (해시, 번호)
+        for (size_t i = r.a0; i < r.a1; ++i) ha.push_back({ta[i].h, i});
+        for (size_t i = r.b0; i < r.b1; ++i) hb.push_back({tb[i].h, i});
+        std::sort(ha.begin(), ha.end());
+        std::sort(hb.begin(), hb.end());
+        std::vector<std::pair<size_t, size_t>> uniq;  // (a 번호, b 번호)
+        for (size_t i = 0, j = 0; i < ha.size() && j < hb.size();) {
+            if (ha[i].first < hb[j].first) { ++i; continue; }
+            if (hb[j].first < ha[i].first) { ++j; continue; }
+            size_t i2 = i, j2 = j;
+            while (i2 < ha.size() && ha[i2].first == ha[i].first) ++i2;
+            while (j2 < hb.size() && hb[j2].first == hb[j].first) ++j2;
+            if (i2 - i == 1 && j2 - j == 1 && TokEq(a, ta[ha[i].second], b, tb[hb[j].second])) uniq.push_back({ha[i].second, hb[j].second});
+            i = i2; j = j2;
+        }
+        if (uniq.empty()) continue;  // 기준 줄이 없음: 이 범위는 통째로 바뀐 곳
+        std::sort(uniq.begin(), uniq.end());
+        std::vector<size_t> tail, prev(uniq.size(), (size_t)-1), tailIdx;  // 가장 긴 증가 수열 (b 번호)
+        for (size_t k = 0; k < uniq.size(); ++k) {
+            size_t v = uniq[k].second;
+            size_t lo = 0, hi = tail.size();
+            while (lo < hi) { size_t m = (lo + hi) / 2; if (tail[m] < v) lo = m + 1; else hi = m; }
+            if (lo == tail.size()) { tail.push_back(v); tailIdx.push_back(k); } else { tail[lo] = v; tailIdx[lo] = k; }
+            prev[k] = lo ? tailIdx[lo - 1] : (size_t)-1;
+        }
+        std::vector<std::pair<size_t, size_t>> anc;
+        for (size_t k = tailIdx.empty() ? (size_t)-1 : tailIdx.back(); k != (size_t)-1; k = prev[k]) anc.push_back(uniq[k]);
+        std::reverse(anc.begin(), anc.end());
+        size_t pa = r.a0, pb = r.b0;
+        for (auto& x : anc) {
+            work.push_back({pa, x.first, pb, x.second});
+            match.push_back(x);
+            pa = x.first + 1; pb = x.second + 1;
+        }
+        work.push_back({pa, r.a1, pb, r.b1});
+    }
+    std::sort(match.begin(), match.end());
+    // 같은 줄은 글자마다 그대로, 사이의 바뀐 덩어리는 글자 단위로 앞뒤 같은 부분만 맞춤
+    auto block = [&](size_t as, size_t ae, size_t bs, size_t be) {
+        size_t x = 0;
+        while (as + x < ae && bs + x < be && a[as + x] == b[bs + x]) ++x;
+        size_t y = 0;
+        while (y < ae - as - x && y < be - bs - x && a[ae - 1 - y] == b[be - 1 - y]) ++y;
+        for (size_t k = 0; k < x; ++k) bm.push_back(M(as + k));
+        int ins = M(as + x);  // 새로 넣은 글자: 지운 자리(없으면 바로 뒤 글자)의 원본 위치
+        for (size_t k = bs + x; k < be - y; ++k) bm.push_back(ins);
+        for (size_t k = 0; k < y; ++k) bm.push_back(M(ae - y + k));
+    };
+    size_t ca = p, cb = p;  // 지금까지 맞춘 글자 위치
+    for (auto& m : match) {
+        const Tok& x = ta[m.first];
+        const Tok& y = tb[m.second];
+        block(ca, x.s, cb, y.s);
+        for (size_t k = x.s; k < x.e; ++k) bm.push_back(M(k));
+        ca = x.e; cb = y.e;
+    }
+    block(ca, n1 - q, cb, n2 - q);
+    for (size_t i = n1 - q; i < n1; ++i) bm.push_back(M(i));
 }
 
 }  // namespace rt

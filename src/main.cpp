@@ -91,8 +91,8 @@ static HWND g_btnPaste, g_btnClear, g_btnCopyAll, g_btnReplace;  // 글 칸 머�
 static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글이 시작할 수 있는 곳
 static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_chkHalf, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset;
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.5.6";
-static const wchar_t* kDate = L"2026년 11월 29일";
+static const wchar_t* kVersion = L"2.5.7";
+static const wchar_t* kDate = L"2026년 11월 30일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -135,7 +135,8 @@ static wstring g_path;
 static int g_enc = E_UTF8;
 static bool g_loading = false, g_dstDirty = false, g_syncing = false, g_srcPending = false;
 // 읽기 모드의 수정 모드 (v2.5.6): 켜져 있는 동안만 결과 칸 잠금을 풂.
-// g_editPending: 읽기 모드에서 화면 글을 고친 뒤 아직 정리 결과(g_out)에 옮기지 않음 (큰 글은 저장·정리 모드가 g_out을 씀)
+// g_editPending: 결과 칸 글을 고친 뒤(읽기 모드 수정·정리 모드에서 직접 고침·바꾸기) 아직 정리 결과(g_out)와
+// 원본↔결과 위치 표에 옮기지 않음. EditCommit이 옮김 (v2.5.7: 글 크기와 상관없이, 위치 표도 함께)
 static bool g_readEdit = false, g_editPending = false;
 // [붙여넣기]·[지우기] 바로 뒤 Ctrl+Z로 되돌릴 앞 글 (DocUndoRestore)
 struct DocUndo { bool armed = false; wstring path; std::vector<wstring> files; U32 text; int enc = 0; };
@@ -1927,9 +1928,17 @@ static void SelectIn(HWND h, int cpA, int cpB) {
     SendMessageW(h, EM_EXSETSEL, 0, (LPARAM)&cr);
 }
 
-static bool SyncReady() {
-    return !g_reading && Checked(g_chkSync) && !g_syncing && !g_loading && !g_dstDirty && !g_srcPending && !g_out.empty() &&
-           g_srcToOut.size() == g_text.size() + 1;
+// 결과 칸을 고친 뒤에도 연동 (v2.5.7): 고친 글을 먼저 정리 결과·위치 표에 옮김.
+// 결과 칸에서 글을 치는 중(키보드로 커서가 움직임)에는 옮기지 않음 — 글자마다 글 전체를 훑지 않게
+static void EditCommit();
+static bool SrcHeld();  // 원본 칸을 고쳤지만 다시 정리는 미뤄 둠 (위치 표가 지금 원본과 맞지 않음)
+static bool SyncReady(bool fromDst = false) {
+    if (g_reading || !Checked(g_chkSync) || g_syncing || g_loading || g_srcPending || SrcHeld()) return false;
+    if (g_editPending) {
+        if (fromDst && GetKeyState(VK_LBUTTON) >= 0 && GetKeyState(VK_RBUTTON) >= 0) return false;
+        EditCommit();
+    }
+    return !g_out.empty() && g_srcToOut.size() == g_text.size() + 1 && g_outToSrc.size() == g_out.size();
 }
 
 // 원본에서 클릭/선택 -> 결과의 해당 부분 선택 + 같은 높이로 스크롤
@@ -1960,7 +1969,7 @@ static void SyncFromSrc(const CHARRANGE& r) {
 
 // 결과에서 클릭/선택 -> 원본의 해당 부분 선택 + 같은 높이로 스크롤
 static void SyncFromDst(const CHARRANGE& r) {
-    if (!SyncReady()) return;
+    if (!SyncReady(true)) return;
     int n = (int)g_out.size();
     if (n == 0) return;
     int oA = Clamp(g_cvOut.toIdx(r.cpMin), 0, n - 1);
@@ -2130,8 +2139,18 @@ static void ShowResultText() {
         SetRichText(g_dst, U32ToW(g_out.substr(0, oc), true) + PreviewNote(g_out.size()));
     }
 }
+// 결과 창에서 고친 내용을 저장했는지 (v2.4.6): 마지막으로 저장한 결과와 같으면 "저장함"
+static bool g_savedValid = false;
+static unsigned long long g_savedHash = 0;
+static void ForgetSaved() { g_savedValid = false; g_savedHash = 0; }
+static bool HasUnsavedEdits();
+// 저장해 둔 고친 내용이 다시 정리로 화면에서 없어졌을 때 상태줄에 덧붙일 안내 (v2.5.7)
+static wstring g_dropNote;
 static void FinishReprocess(ProcJob& j) {
     long keepTop = g_newDoc ? -1 : GlobalTop(), keepOutLen = (long)g_out.size();
+    // 결과 칸에서 고친 글(읽기 모드 수정·목차 삽입·바꾸기)이 새 정리 결과로 바뀜 (저장하지 않은 것은 이미 묻고 넘어옴)
+    const bool dropEdits = g_dstDirty && !g_newDoc;
+    const bool savedEdits = dropEdits && !g_lastSaved.empty() && g_savedValid && !HasUnsavedEdits();  // 고친 글 그대로 저장해 둠
     g_out.swap(j.out);
     g_outToSrc.swap(j.map);
     g_editPending = false;  // 새 정리 결과가 화면 글을 대신함
@@ -2207,6 +2226,13 @@ static void FinishReprocess(ProcJob& j) {
     }
     MEAS_MARK(target > 0 ? L"지난번 읽던 곳으로 이동" : L"맨 처음으로 (이동 없음)");
     if (MEAS_ON() && target > 0) MEAS_NOTE(L"읽던 곳 복원: 글의 약 " + std::to_wstring(newLen > 0 ? (int)((double)target * 100 / newLen) : 0) + L"% 지점");
+    if (dropEdits) {
+        // 고친 글을 저장해 둔 파일을 다음 [저장]이 말없이 덮어쓰지 않게: 덮어쓸지 다시 물음
+        if (savedEdits)
+            g_dropNote = L"   ·   고친 내용은 저장한 파일(" + FileName(g_lastSaved) + L")에 남아 있습니다. 다시 저장하면 덮어쓸지 묻습니다";
+        g_lastSaved.clear();
+        ForgetSaved();
+    }
     InvalidateRect(g_hwnd, nullptr, FALSE);
     // 읽기 모드: 글을 연 뒤 바로 클릭·스페이스로 쪽을 넘길 수 있게 결과 칸에 입력을 줌
     // (열기 단추에 입력이 남아 있으면 스페이스가 열기 창을 띄우고, 클릭이 먹히지 않음)
@@ -2344,8 +2370,9 @@ static void OnProcDone(ProcJob* j) {
     FinishReprocess(*j);
     delete j;
     BusyShow(false);
-    SetStatus((g_path.empty() ? L"정리했습니다." : L"정리했습니다: " + (g_mergeFiles.empty() ? g_path : FileName(g_path))) + g_restoreNote);
+    SetStatus((g_path.empty() ? L"정리했습니다." : L"정리했습니다: " + (g_mergeFiles.empty() ? g_path : FileName(g_path))) + g_restoreNote + g_dropNote);
     g_restoreNote.clear();
+    g_dropNote.clear();
     AfterTextChange();
 }
 
@@ -2367,6 +2394,7 @@ static void Reprocess() {
     j.ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     MEAS_MARK(L"정리 엔진 (바로 처리)");
     FinishReprocess(j);
+    if (!g_dropNote.empty()) { SetStatus(L"새 설정으로 다시 정리했습니다." + g_dropNote); g_dropNote.clear(); }
 }
 
 static bool HasUnsavedEdits();
@@ -2527,13 +2555,22 @@ static bool HasInvisible(const wstring& w) {
 }
 
 // 저장할 정리 결과 (큰 파일은 화면(앞부분)이 아니라 전체 결과)
-// 읽기 모드에서 고친 화면 글을 정리 결과에 옮김 (큰 글만 필요: 작은 글은 저장·복사가 화면 글을 씀)
+// 결과 칸에서 고친 글을 정리 결과(g_out)에 옮기고, 원본↔결과 위치 표도 고친 만큼만 맞춤 (v2.5.7).
+// 이렇게 해야 정리 모드로 돌아갔을 때 원본 클릭 연동·바뀐 곳 표시·책갈피·큰 글 미리보기가 고친 글 기준으로 맞음.
+// 글을 고칠 때마다가 아니라 수정 모드를 끝낼 때·모드를 바꿀 때·저장할 때 등 필요할 때 한 번만 함 (읽기 속도와 무관)
 static void EditCommit() {
     if (!g_editPending) return;
     g_editPending = false;
-    if (!(g_reading && g_preview)) return;
+    if (g_text.empty() || (g_preview && !g_reading)) return;  // 정리 모드의 큰 글은 앞부분만 보이고 고칠 수 없음
     wstring w = GetRichText(g_dst);
-    g_out = NormalizeNL(WToU32(w.data(), w.size()));
+    U32 nt = NormalizeNL(WToU32(w.data(), w.size()));
+    if (nt == g_out) return;
+    std::vector<int> nm;
+    rt::PatchMap(g_out, g_outToSrc, nt, nm);
+    g_out.swap(nt);
+    g_outToSrc.swap(nm);
+    BuildMaps();
+    ++g_chgResGen;  // 바뀐 곳 표시: 새 위치 표
 }
 static wstring ResultText() { EditCommit(); return g_preview ? U32ToW(g_out, true) : GetRichText(g_dst); }
 static unsigned long long TextHash(const wstring& w) {
@@ -2541,10 +2578,6 @@ static unsigned long long TextHash(const wstring& w) {
     for (wchar_t c : w) { h ^= (unsigned)c; h *= 1099511628211ULL; }
     return h ^ (unsigned long long)w.size();
 }
-// 결과 창에서 고친 내용을 저장했는지 (v2.4.6): 마지막으로 저장한 결과와 같으면 "저장함"
-static bool g_savedValid = false;
-static unsigned long long g_savedHash = 0;
-static void ForgetSaved() { g_savedValid = false; g_savedHash = 0; }
 // 결과 창(찾기·바꾸기 포함)에서 직접 고친 내용 중 저장하지 않은 것이 있나.
 // 정리 중이면 그 결과로 바뀔 글이므로 묻지 않음 (이미 바꾸기로 동의한 경우).
 static bool HasUnsavedEdits() {
@@ -2667,6 +2700,7 @@ static bool ConfirmDiscardEdits() {
 // 결과 창에서 고친 내용을 저장하지 않은 채 다른 글로 바꾸거나 닫을 때 (v2.4.6).
 // 예: 저장 후 진행 · 아니요: 저장하지 않고 진행 · 취소: 그대로 둠. 고친 내용이 없으면 묻지 않음.
 static unsigned long long g_srcHoldHash = 0;  // 원본 칸 수정 반영을 [취소]한 때의 결과 창 내용
+static bool SrcHeld() { return g_srcHoldHash != 0; }
 static bool ConfirmLeave(const wchar_t* action) {
     if (!HasUnsavedEdits()) return true;
     HWND owner = g_hwnd;
@@ -4448,8 +4482,8 @@ static void SaveMarks(const std::vector<long>& v) {
 // 책갈피는 넣은 길이만큼 뒤로 옮겨 같은 글을 가리키게 하고, 화면은 넣은 목차로 이동함
 static void TocInsert() {
     if (g_busy || g_text.empty() || !g_reading) return;
-    EditCommit();
-    U32 cur = FindHay();  // 읽기 모드: 글 전체 (고친 글이면 지금 화면 글)
+    EditCommit();         // 고친 글은 정리 결과에 옮김 (v2.5.7: 글 크기와 상관없이) → 정리 결과 = 지금 화면 글
+    const U32& cur = g_out;
     U32 nt;
     size_t ob = 0, nb = 0, count = 0;
     bool replaced = false;
@@ -4458,7 +4492,14 @@ static void TocInsert() {
     long oldBody = CpOf(cur, ob), newBody = CpOf(nt, nb);
     long delta = newBody - oldBody;
     std::vector<long> marks = LoadMarks();  // 지금 길이 기준으로 읽음 (g_out을 바꾸기 전)
-    g_out.swap(nt);
+    {   // 원본↔결과 위치 표도 넣은 목차만큼 맞춤 (v2.5.7: 정리 모드 연동·바뀐 곳 표시·큰 글 미리보기가 어긋나지 않게)
+        std::vector<int> nm;
+        rt::PatchMap(g_out, g_outToSrc, nt, nm);
+        g_out.swap(nt);
+        g_outToSrc.swap(nm);
+        BuildMaps();
+        ++g_chgResGen;
+    }
     g_editPending = false;
     g_dstDirty = false;  // 다시 넣을 때 정리 결과(지금 바꾼 글)에서 넣게 함
     // 넣은 목차를 바로 확인하도록 화면과 커서를 목차 머리 줄(── 목차 ──) 앞으로
@@ -4606,6 +4647,7 @@ static void TocClickJump(int idx) {
 }
 static void AddMark() {
     if (!g_reading) return;
+    EditCommit();  // 책갈피 위치·%는 고친 글 기준
     if (g_posPath.empty()) { SetStatus(L"책갈피는 파일로 연 글에서 쓸 수 있습니다."); return; }
     std::vector<long> v = LoadMarks();
     long top = GlobalTop();
@@ -4618,6 +4660,7 @@ static void AddMark() {
 }
 static void ShowMarkMenu(HWND anchor) {
     HideTip();
+    EditCommit();  // 책갈피 글귀는 고친 글에서 (수정 전 글이 보이지 않게)
     std::vector<long> v = LoadMarks();
     HMENU m = CreatePopupMenu();
     bool file = !g_posPath.empty();
@@ -5843,10 +5886,25 @@ static wstring DirOf(const wstring& p) {
     size_t s = p.find_last_of(L"\\/");
     return s == wstring::npos ? L"" : p.substr(0, s);
 }
+// 저장 위치: 0 원본과 같은 폴더(파일명_정리.txt) · 1 다른 폴더(파일명_정리.txt) · 2 다른 폴더에 원래 이름 그대로(파일명.txt, v2.5.7)
 static wstring BwOutPath(const wstring& f) {
+    const int dest = CbSel(g_bwDest);
+    if (dest == 2 && !g_bwDir.empty()) {  // 확장자만 .txt로 (책.txt → 책.txt, 책.epub → 책.txt)
+        wstring n = FileName(f);
+        size_t dot = n.find_last_of(L'.');
+        if (dot != wstring::npos && dot > 0) n.resize(dot);
+        return g_bwDir + L"\\" + n + L".txt";
+    }
     wstring o = OutPath(f);
-    if (CbSel(g_bwDest) == 1 && !g_bwDir.empty()) o = g_bwDir + L"\\" + FileName(o);
+    if (dest == 1 && !g_bwDir.empty()) o = g_bwDir + L"\\" + FileName(o);
     return o;
+}
+// 두 폴더가 같은가 (끝의 \ 유무·대소문자·상대 경로와 상관없이)
+static bool SameDir(wstring a, wstring b) {
+    if (a.empty() || b.empty()) return false;
+    if (a.back() != L'\\' && a.back() != L'/') a += L'\\';
+    if (b.back() != L'\\' && b.back() != L'/') b += L'\\';
+    return SamePath(a, b);
 }
 static std::vector<int> BwSelected() {
     std::vector<int> v;
@@ -5981,7 +6039,7 @@ static void BwUniqueOuts(BwJob* j) {
         if (taken(o)) {
             const wstring& f = j->files[i];
             wstring ext = ExtOf(f);
-            const wstring tail = L"_정리.txt";
+            const wstring tail = CbSel(g_bwDest) == 2 ? L".txt" : L"_정리.txt";
             wstring stem = o.size() > tail.size() ? o.substr(0, o.size() - tail.size()) : o;
             if (!ext.empty() && ext != L"txt") o = stem + L"_" + ext + tail;
             for (int k = 2; taken(o) && k < 1000; ++k) o = stem + L" (" + std::to_wstring(k) + L")" + tail;
@@ -6047,7 +6105,16 @@ static void BwStart() {
         if (LoadMerged(files, g_bwWnd)) { AfterTextChange(); DestroyWindow(g_bwWnd); }
         return;
     }
-    if (CbSel(g_bwDest) == 1 && g_bwDir.empty()) { SendMessageW(g_bwWnd, WM_COMMAND, MAKEWPARAM(ID_BW_DEST, CBN_SELCHANGE), (LPARAM)g_bwDest); if (g_bwDir.empty()) return; }
+    if (CbSel(g_bwDest) >= 1 && g_bwDir.empty()) { SendMessageW(g_bwWnd, WM_COMMAND, MAKEWPARAM(ID_BW_DEST, CBN_SELCHANGE), (LPARAM)g_bwDest); if (g_bwDir.empty()) return; }
+    if (CbSel(g_bwDest) == 2) {  // 원래 이름 그대로: 원본이 있는 폴더에 저장하면 원본을 덮어쓰므로 막음
+        for (auto& b : g_bw) {
+            if (!SameDir(DirOf(b.path), g_bwDir)) continue;
+            MessageBoxW(g_bwWnd, (L"원래 이름 그대로 저장할 때는 원본 파일이 있는 폴더를 저장 위치로 고를 수 없습니다.\n"
+                                  L"(원본 파일을 덮어쓰게 됩니다)\n\n원본 폴더: " + DirOf(b.path) + L"\n\n다른 폴더를 골라 주세요.").c_str(),
+                        L"여러 파일 정리", MB_OK | MB_ICONWARNING);
+            return;
+        }
+    }
     BwJob* j = new BwJob;
     int exist = 0;
     for (auto& b : g_bw) { j->files.push_back(b.path); j->outs.push_back(BwOutPath(b.path)); }
@@ -6055,7 +6122,8 @@ static void BwStart() {
     for (auto& o : j->outs) if (FileExists(o)) exist++;
     bool overwrite = true;
     if (exist) {
-        wstring m = L"정리된 파일(_정리)이 이미 " + std::to_wstring(exist) + L"개 있습니다.\n\n예: 덮어쓰기\n아니요: 이미 있는 파일은 건너뛰기";
+        wstring m = (CbSel(g_bwDest) == 2 ? L"저장할 폴더에 같은 이름의 파일이 이미 " : L"정리된 파일(_정리)이 이미 ") + std::to_wstring(exist) +
+                    L"개 있습니다.\n\n예: 덮어쓰기\n아니요: 이미 있는 파일은 건너뛰기";
         int r = MessageBoxW(g_bwWnd, m.c_str(), L"여러 파일 정리", MB_YESNOCANCEL | MB_ICONQUESTION);
         if (r == IDCANCEL) { delete j; return; }
         overwrite = r == IDYES;
@@ -6064,7 +6132,7 @@ static void BwStart() {
     j->o = ReadOptions();
     for (auto& b : g_bw) if (b.status.compare(0, 5, L"지원 안 함") != 0) b.status = L"대기";
     BwRefresh();
-    g_bwLastDir = CbSel(g_bwDest) == 1 ? g_bwDir : DirOf(g_bw[0].path);
+    g_bwLastDir = CbSel(g_bwDest) >= 1 ? g_bwDir : DirOf(g_bw[0].path);
     g_bwCancel = 0;
     g_bwRunning = true;
     SendMessageW(g_bwProg, PBM_SETRANGE32, 0, (LPARAM)g_bw.size());
@@ -6159,7 +6227,7 @@ static LRESULT CALLBACK BwProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return c;
         };
         g_bwMode = combo(ID_BW_MODE, {L"파일마다 따로 정리해서 저장", L"순서대로 하나로 합쳐서 열기"});
-        g_bwDest = combo(ID_BW_DEST, {L"원본과 같은 폴더에 저장", L"다른 폴더에 저장…"});
+        g_bwDest = combo(ID_BW_DEST, {L"원본과 같은 폴더에 저장", L"다른 폴더에 저장…", L"다른 폴더에 원래 이름으로 저장…"});
         g_bwProg = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 0, 0, 10, 10, h, (HMENU)(INT_PTR)ID_BW_PROG, g_hInst, nullptr);
         DragAcceptFiles(h, TRUE);
         return 0;
@@ -6184,7 +6252,8 @@ static LRESULT CALLBACK BwProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         DrawTxt(dc, CbSel(g_bwMode) == 1 ? L"" : L"저장 위치", l2, g_uiFont, col::label);
         if (CbSel(g_bwMode) == 0) {
             RECT d = {pad + S(80) + S(312), oy + S(36), rc.right - pad, oy + S(62)};
-            wstring dm = CbSel(g_bwDest) == 1 ? g_bwDir : L"이름은 '파일명_정리.txt'";
+            const int dest = CbSel(g_bwDest);
+            wstring dm = dest == 0 ? wstring(L"이름은 '파일명_정리.txt'") : dest == 1 ? g_bwDir + L"  ('파일명_정리.txt')" : g_bwDir + L"  (원래 이름 그대로)";
             DrawTxt(dc, dm, d, g_smallFont, col::faint, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
         } else {
             RECT d = {pad + S(80), oy + S(36), rc.right - pad, oy + S(62)};
@@ -6318,7 +6387,7 @@ static LRESULT CALLBACK BwProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code == CBN_SELCHANGE) BwUpdateButtons();
             return 0;
         case ID_BW_DEST:
-            if ((code == CBN_SELENDOK || code == CBN_SELCHANGE) && CbSel(g_bwDest) == 1 && !g_bwPicking) {
+            if ((code == CBN_SELENDOK || code == CBN_SELCHANGE) && CbSel(g_bwDest) >= 1 && !g_bwPicking) {
                 g_bwPicking = true;
                 BROWSEINFOW bi = {};
                 bi.hwndOwner = h;
@@ -7571,7 +7640,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code == EN_CHANGE && !g_loading) { DmUpdate(g_src); g_srcPending = true; g_docUndo.armed = false; SetTimer(h, TIMER_SRC, 400, nullptr); }
             return 0;
         case ID_DST:
-            if (code == EN_CHANGE && !g_loading) { DmUpdate(g_dst); g_dstDirty = true; ++g_rpTextSerial; g_docUndo.armed = false; if (g_reading) g_editPending = true; }
+            if (code == EN_CHANGE && !g_loading) { DmUpdate(g_dst); g_dstDirty = true; ++g_rpTextSerial; g_docUndo.armed = false; g_editPending = true; }
             return 0;
         }
         break;
