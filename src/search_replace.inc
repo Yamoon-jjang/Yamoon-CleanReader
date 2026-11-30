@@ -667,7 +667,7 @@ static void RpAddRule() {
     RuleItem r; r.kind = rx ? 2 : 0; r.f = f; r.t = t; r.on = true;
     if (!RuleStorable(r)) { RpInfo(L"이 말은 규칙으로 저장할 수 없습니다. (앞뒤 공백, #로 시작하는 말, => 가 든 말)"); return; }
     if (rx) { try { std::wregex re(f, std::regex::ECMAScript); } catch (...) { RpInfo(L"정규식 문법이 맞지 않습니다."); return; } }
-    if (g_dstDirty && !g_text.empty() &&
+    if (!g_text.empty() && ResultOnlyEdits() &&
         MessageBoxW(g_rpWnd, L"규칙으로 저장하면 글을 다시 정리합니다.\n결과 칸에서 직접 고친 내용은 없어집니다. 계속할까요?", L"규칙으로 저장", MB_ICONQUESTION | MB_OKCANCEL) != IDOK)
         return;
     std::vector<wstring> cm;

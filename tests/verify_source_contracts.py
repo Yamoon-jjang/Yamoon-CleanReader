@@ -311,18 +311,32 @@ assert (root / "tests/cases/apostrophe_not_quote/expected.txt").exists()   # '90
 
 # v2.5.7: 결과 칸을 고친 뒤(읽기 모드 수정·목차 삽입·바꾸기·정리 모드에서 직접) 정리 결과와 원본↔결과 위치 표를 함께 맞춤
 ec = body("static void EditCommit() {")
-assert "rt::PatchMap(g_out, g_outToSrc, nt, nm);" in ec and "BuildMaps();" in ec and "++g_chgResGen;" in ec
+assert "CommitResult(nt);" in ec
 assert "if (g_text.empty() || (g_preview && !g_reading)) return;" in ec      # 정리 모드의 큰 글(앞부분만 보임)은 옮기지 않음
+cr = body("static void CommitResult(U32& nt) {")
+assert "BuildMaps();" in cr and "++g_chgResGen;" in cr
+# 읽기 모드에서 고친 글은 원본에도 (정리 모드 원본 칸에 보이고, 다시 정리해도 남음), 정리 모드에서 고친 글은 결과에만
+assert "if (g_reading) {" in cr and "rt::ApplyEdit(g_text, g_out, g_outToSrc, nt, ns, nm, &pos);" in cr
+assert "g_srcEdited = true;" in cr and "g_srcStale = true;" in cr and "g_prevSrcEnd = np(g_prevSrcEnd);" in cr and "b = np(b);" in cr
+assert "if (g_busy) g_again = true;" in cr
+assert "rt::PatchMap(g_out, g_outToSrc, nt, nm);" in cr and "g_resultOnly = true;" in cr
+assert "if (!(g_dstDirty || g_srcEdited) || g_busy || g_text.empty()) return false;" in body("static bool HasUnsavedEdits() {")  # 저장하지 않고 닫으면 물음
+assert "if (!ResultOnlyEdits()) return true;" in body("static bool ConfirmDiscardEdits() {")   # 원본에도 들어간 고친 글은 다시 정리해도 남으므로 묻지 않음
+assert "g_srcEdited = false; g_resultOnly = false;" in body("static void ShowSource() {")
 assert "g_docUndo.armed = false; g_editPending = true; }" in main           # 고친 글은 모드와 상관없이 옮길 글로 표시
 sr = body("static bool SyncReady(bool fromDst = false) {")
 assert "g_dstDirty" not in sr and "SrcHeld()" in sr and "g_outToSrc.size() == g_out.size()" in sr
 assert "if (fromDst && GetKeyState(VK_LBUTTON) >= 0 && GetKeyState(VK_RBUTTON) >= 0) return false;" in sr  # 글을 치는 중에는 훑지 않음
 assert "if (!SyncReady(true)) return;" in body("static void SyncFromDst(")
 ti = body("static void TocInsert() {")
-assert "rt::PatchMap(g_out, g_outToSrc, nt, nm);" in ti and ti.index("CpOf(cur, ob)") < ti.index("g_out.swap(nt);")
+assert "CommitResult(nt);" in ti and ti.index("CpOf(cur, ob)") < ti.index("CommitResult(nt);")
 assert "EditCommit();" in body("static void ShowMarkMenu(") and "EditCommit();" in body("static void AddMark() {")
 fr = body("static void FinishReprocess(ProcJob& j) {")
-assert "const bool dropEdits = g_dstDirty && !g_newDoc;" in fr and "g_lastSaved.clear();" in fr  # 다시 정리로 고친 글이 바뀌면 다음 저장은 덮어쓸지 물음
+assert "const bool dropEdits = g_resultOnly && g_dstDirty && !g_newDoc;" in fr and "g_lastSaved.clear();" in fr
+assert "HasUnsavedEdits()" not in fr  # 다시 정리 중에는 고친 글을 원본으로 옮기지 않음 (새 결과와 어긋나지 않게)
+# v2.5.7: 앞서 저장한 결과(…_정리.txt)를 다시 열어 저장해도 이름이 늘어나지 않음
+op = body("static wstring OutPath(const wstring& p) {")
+assert 'static const wstring tag = L"_정리";' in op and "return stem + L\".txt\";" in op  # 다시 정리로 고친 글이 바뀌면 다음 저장은 덮어쓸지 물음
 assert "if (k == 1 && (g_dstDirty || g_rpWnd)) return false;" in main
 # v2.5.7: 여러 파일 정리 — 다른 폴더에 원래 이름으로 저장 (원본 폴더는 고를 수 없음)
 assert 'L"다른 폴더에 원래 이름으로 저장…"' in main
@@ -331,4 +345,5 @@ assert "if (dest == 2 && !g_bwDir.empty())" in bo and 'return g_bwDir + L"\\\\" 
 bs = body("static void BwStart() {")
 assert "if (!SameDir(DirOf(b.path), g_bwDir)) continue;" in bs and "return;" in bs[bs.index("SameDir"):]
 assert (root / ".github/release-notes/v2.5.7.md").exists()
+assert (root / "tests/check_edit_source.py").exists()
 print("v2.5.7 source contracts (edit commit + position map, original-name batch save): PASS")

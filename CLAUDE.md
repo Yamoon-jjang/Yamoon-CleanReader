@@ -20,7 +20,7 @@
    이 도구는 공백을 뺀 글자가 원문과 결과에서 같은지도 확인합니다.
 5. 나머지 검사도 통과해야 합니다.
    `python3 tests/verify_source_contracts.py` (엔진을 바꾸면 이 파일의 엔진 해시·버전 확인을 함께 고침),
-   `python3 tests/compare_search_242_243.py`, `python3 tests/check_toc_lines.py`, `python3 tests/check_toc_insert.py`, `python3 tests/check_reader_tools.py`
+   `python3 tests/compare_search_242_243.py`, `python3 tests/check_toc_lines.py`, `python3 tests/check_toc_insert.py`, `python3 tests/check_reader_tools.py`, `python3 tests/check_edit_source.py`
    (`reader_tools.h`를 고치면 `check_reader_tools.py`에 사례를 더합니다)
 6. 옵션을 켠 상태에서만 생기는 문제(예: "쪽 번호·광고·HTML 제거")는 사례 폴더에 `options.txt`(예: `--junk`)를 두면
    그 옵션으로 정리해 비교합니다. 이런 사례는 글자 수 확인을 하지 않습니다(줄을 지우는 옵션).

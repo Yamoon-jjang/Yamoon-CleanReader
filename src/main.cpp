@@ -138,6 +138,10 @@ static bool g_loading = false, g_dstDirty = false, g_syncing = false, g_srcPendi
 // g_editPending: 결과 칸 글을 고친 뒤(읽기 모드 수정·정리 모드에서 직접 고침·바꾸기) 아직 정리 결과(g_out)와
 // 원본↔결과 위치 표에 옮기지 않음. EditCommit이 옮김 (v2.5.7: 글 크기와 상관없이, 위치 표도 함께)
 static bool g_readEdit = false, g_editPending = false;
+// g_srcEdited: 원본(g_text)이 연 파일과 달라짐 — 읽기 모드에서 고친 내용을 원본에도 넣었거나(v2.5.7) 원본 칸을 직접 고침.
+//              파일에는 [저장]할 때만 쓰고, 저장하지 않고 닫으면 묻는다 (원본 파일은 언제나 그대로)
+// g_resultOnly: 정리 모드 결과 칸에서 직접 고친 것처럼 결과에만 있고 원본에는 없는 고친 내용 (다시 정리하면 없어짐)
+static bool g_srcEdited = false, g_resultOnly = false;
 // [붙여넣기]·[지우기] 바로 뒤 Ctrl+Z로 되돌릴 앞 글 (DocUndoRestore)
 struct DocUndo { bool armed = false; wstring path; std::vector<wstring> files; U32 text; int enc = 0; };
 static DocUndo g_docUndo;
@@ -1217,12 +1221,15 @@ static wstring FileName(const wstring& p) {
     size_t s = p.find_last_of(L"\\/");
     return s == wstring::npos ? p : p.substr(s + 1);
 }
-// 결과는 원본 확장자(.cap 등)와 상관없이 항상 "이름_정리.txt"
+// 결과는 원본 확장자(.cap 등)와 상관없이 항상 "이름_정리.txt".
+// 이미 "_정리"로 끝나는 파일(앞서 저장한 결과)을 다시 열어 저장하면 같은 이름으로 (v2.5.7: 책_정리_정리.txt처럼 늘어나지 않게)
 static wstring OutPath(const wstring& p) {
     size_t s = p.find_last_of(L"\\/");
     size_t d = p.find_last_of(L'.');
-    if (d == wstring::npos || (s != wstring::npos && d < s)) return p + L"_정리.txt";
-    return p.substr(0, d) + L"_정리.txt";
+    wstring stem = (d == wstring::npos || (s != wstring::npos && d < s)) ? p : p.substr(0, d);
+    static const wstring tag = L"_정리";
+    if (stem.size() > tag.size() && stem.compare(stem.size() - tag.size(), tag.size(), tag) == 0) return stem + L".txt";
+    return stem + L"_정리.txt";
 }
 
 // 텍스트가 아닌 파일(이미지, 실행파일 등)인지 대략 판단
@@ -2095,6 +2102,7 @@ static void ShowSource() {
     AutoStop(nullptr);  // 새 글: 자동 넘김은 멈춤
     g_newDoc = true;
     g_readEdit = false; g_editPending = false;  // 새 글: 수정 모드는 끔 (앞 글의 고친 내용은 이미 묻고 넘어옴)
+    g_srcEdited = false; g_resultOnly = false;
     g_docUndo.armed = false;                    // 새 글: [붙여넣기]·[지우기] 되돌리기는 없어짐 (붙여넣기는 이 뒤에 다시 켬)
     if (g_btnEdit) InvalidateRect(g_btnEdit, nullptr, FALSE);
     g_preview = g_text.size() > kPreviewChars + kPreviewChars / 4;
@@ -2144,13 +2152,16 @@ static bool g_savedValid = false;
 static unsigned long long g_savedHash = 0;
 static void ForgetSaved() { g_savedValid = false; g_savedHash = 0; }
 static bool HasUnsavedEdits();
+static bool SavedIsScreen();  // 마지막으로 저장한 글이 지금 결과 칸 글과 같은가 (고친 글을 옮기지 않고 봄)
 // 저장해 둔 고친 내용이 다시 정리로 화면에서 없어졌을 때 상태줄에 덧붙일 안내 (v2.5.7)
 static wstring g_dropNote;
 static void FinishReprocess(ProcJob& j) {
     long keepTop = g_newDoc ? -1 : GlobalTop(), keepOutLen = (long)g_out.size();
     // 결과 칸에서 고친 글(읽기 모드 수정·목차 삽입·바꾸기)이 새 정리 결과로 바뀜 (저장하지 않은 것은 이미 묻고 넘어옴)
-    const bool dropEdits = g_dstDirty && !g_newDoc;
-    const bool savedEdits = dropEdits && !g_lastSaved.empty() && g_savedValid && !HasUnsavedEdits();  // 고친 글 그대로 저장해 둠
+    // (읽기 모드에서 고친 내용은 원본에도 들어가 있어 새 결과에도 남음: 결과에만 있던 고친 내용만 없어짐)
+    const bool dropEdits = g_resultOnly && g_dstDirty && !g_newDoc;
+    const bool savedEdits = dropEdits && !g_lastSaved.empty() && g_savedValid && SavedIsScreen();  // 고친 글 그대로 저장해 둠
+    g_resultOnly = false;
     g_out.swap(j.out);
     g_outToSrc.swap(j.map);
     g_editPending = false;  // 새 정리 결과가 화면 글을 대신함
@@ -2555,7 +2566,33 @@ static bool HasInvisible(const wstring& w) {
 }
 
 // 저장할 정리 결과 (큰 파일은 화면(앞부분)이 아니라 전체 결과)
-// 결과 칸에서 고친 글을 정리 결과(g_out)에 옮기고, 원본↔결과 위치 표도 고친 만큼만 맞춤 (v2.5.7).
+// 고친 결과 글(nt)을 정리 결과(g_out)로 삼고 원본↔결과 위치 표를 맞춤 (v2.5.7).
+//  - 읽기 모드에서 고친 글(수정 모드·목차 삽입·바꾸기): 원본(g_text)의 같은 자리에도 반영 → 정리 모드의 원본 칸에도 보이고,
+//    옵션을 바꿔 다시 정리해도 남음. 파일에는 [저장]할 때만 씀
+//  - 정리 모드 결과 칸에서 직접 고친 글: 예전처럼 결과에만 (원본 칸은 그대로, 위치 표만 맞춤)
+static void CommitResult(U32& nt) {
+    std::vector<int> nm;
+    if (g_reading) {
+        U32 ns;
+        std::vector<int> pos;  // 원본 위치 → 새 원본 위치
+        rt::ApplyEdit(g_text, g_out, g_outToSrc, nt, ns, nm, &pos);
+        auto np = [&](size_t v) { return (size_t)pos[std::min(v, pos.size() - 1)]; };
+        g_prevSrcEnd = np(g_prevSrcEnd);                  // 큰 글: 원본 칸에 보이는 앞부분의 끝
+        for (size_t& b : g_mergeBounds) b = np(b);       // 합친 글: 파일마다의 시작
+        g_text.swap(ns);
+        g_srcEdited = true;
+        if (!g_srcStale) { SetRichText(g_src, L""); g_srcStale = true; }  // 원본 칸은 정리 모드로 갈 때 새 원본으로 채움
+        if (g_busy) g_again = true;                       // 뒤에서 정리하는 중이면 새 원본으로 다시
+    } else {
+        rt::PatchMap(g_out, g_outToSrc, nt, nm);
+        g_resultOnly = true;
+    }
+    g_out.swap(nt);
+    g_outToSrc.swap(nm);
+    BuildMaps();
+    ++g_chgResGen;  // 바뀐 곳 표시: 새 위치 표
+}
+// 결과 칸에서 고친 글을 정리 결과에 옮김 (위 CommitResult).
 // 이렇게 해야 정리 모드로 돌아갔을 때 원본 클릭 연동·바뀐 곳 표시·책갈피·큰 글 미리보기가 고친 글 기준으로 맞음.
 // 글을 고칠 때마다가 아니라 수정 모드를 끝낼 때·모드를 바꿀 때·저장할 때 등 필요할 때 한 번만 함 (읽기 속도와 무관)
 static void EditCommit() {
@@ -2565,23 +2602,24 @@ static void EditCommit() {
     wstring w = GetRichText(g_dst);
     U32 nt = NormalizeNL(WToU32(w.data(), w.size()));
     if (nt == g_out) return;
-    std::vector<int> nm;
-    rt::PatchMap(g_out, g_outToSrc, nt, nm);
-    g_out.swap(nt);
-    g_outToSrc.swap(nm);
-    BuildMaps();
-    ++g_chgResGen;  // 바뀐 곳 표시: 새 위치 표
+    CommitResult(nt);
 }
+// 다시 정리하면 없어질 고친 내용(결과에만 있는 것)이 있나
+static bool ResultOnlyEdits() { EditCommit(); return g_resultOnly && g_dstDirty; }
 static wstring ResultText() { EditCommit(); return g_preview ? U32ToW(g_out, true) : GetRichText(g_dst); }
 static unsigned long long TextHash(const wstring& w) {
     unsigned long long h = 1469598103934665603ULL;
     for (wchar_t c : w) { h ^= (unsigned)c; h *= 1099511628211ULL; }
     return h ^ (unsigned long long)w.size();
 }
+static bool SavedIsScreen() {
+    if (!g_savedValid) return false;
+    return TextHash(g_preview && !g_editPending ? U32ToW(g_out, true) : GetRichText(g_dst)) == g_savedHash;
+}
 // 결과 창(찾기·바꾸기 포함)에서 직접 고친 내용 중 저장하지 않은 것이 있나.
 // 정리 중이면 그 결과로 바뀔 글이므로 묻지 않음 (이미 바꾸기로 동의한 경우).
 static bool HasUnsavedEdits() {
-    if (!g_dstDirty || g_busy || g_text.empty()) return false;
+    if (!(g_dstDirty || g_srcEdited) || g_busy || g_text.empty()) return false;
     return !(g_savedValid && TextHash(ResultText()) == g_savedHash);
 }
 
@@ -2671,7 +2709,7 @@ static bool DoSave() {
     if (g_path.empty()) return DoSaveAs();
     wstring out = OutPath(g_path);
     if (FileExists(out) && _wcsicmp(out.c_str(), g_lastSaved.c_str()) != 0) {
-        wstring m = L"이미 있는 파일입니다. 덮어쓸까요?\n\n" + out;
+        wstring m = SamePath(out, g_path) ? L"지금 연 파일에 덮어씁니다. 저장할까요?\n\n" + out : L"이미 있는 파일입니다. 덮어쓸까요?\n\n" + out;
         if (MessageBoxW(g_hwnd, m.c_str(), L"야문 클린리더", MB_YESNO | MB_ICONQUESTION) != IDYES) return false;
     }
     int r = SaveTo(out);
@@ -2692,8 +2730,9 @@ static bool AskSaveFirst(HWND owner, const wstring& msg) {
     return true;
 }
 static bool ConfirmDiscardEdits() {
+    if (!ResultOnlyEdits()) return true;  // v2.5.7: 읽기 모드에서 고친 내용은 원본에도 들어가 있어 다시 정리해도 남음
     if (!HasUnsavedEdits()) return true;  // v2.4.6: 이미 저장한 수정은 다시 묻지 않음
-    return AskSaveFirst(g_hwnd, L"결과 창에서 고친 내용(읽기 모드 수정·목차 삽입·바꾸기 포함)을 아직 저장하지 않았습니다.\n"
+    return AskSaveFirst(g_hwnd, L"정리 모드 결과 칸에서 직접 고친 내용(찾기·바꾸기 포함)을 아직 저장하지 않았습니다.\n"
                                 L"새 설정으로 다시 정리하면 이 내용은 없어집니다.\n\n"
                                 L"예: 저장한 뒤 다시 정리\n아니요: 저장하지 않고 다시 정리\n취소: 설정을 되돌리고 그대로 둠");
 }
@@ -4492,14 +4531,7 @@ static void TocInsert() {
     long oldBody = CpOf(cur, ob), newBody = CpOf(nt, nb);
     long delta = newBody - oldBody;
     std::vector<long> marks = LoadMarks();  // 지금 길이 기준으로 읽음 (g_out을 바꾸기 전)
-    {   // 원본↔결과 위치 표도 넣은 목차만큼 맞춤 (v2.5.7: 정리 모드 연동·바뀐 곳 표시·큰 글 미리보기가 어긋나지 않게)
-        std::vector<int> nm;
-        rt::PatchMap(g_out, g_outToSrc, nt, nm);
-        g_out.swap(nt);
-        g_outToSrc.swap(nm);
-        BuildMaps();
-        ++g_chgResGen;
-    }
+    CommitResult(nt);  // 원본 맨 앞에도 넣고 위치 표를 맞춤 (v2.5.7: 정리 모드 원본 칸·연동·다시 정리에도 목차가 남음)
     g_editPending = false;
     g_dstDirty = false;  // 다시 넣을 때 정리 결과(지금 바꾼 글)에서 넣게 함
     // 넣은 목차를 바로 확인하도록 화면과 커서를 목차 머리 줄(── 목차 ──) 앞으로
@@ -6838,7 +6870,7 @@ static LRESULT CALLBACK RulesProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_RL_PRESET: RlPresetMenu(h, GetDlgItem(h, ID_RL_PRESET)); return 0;
         case ID_RL_OK: {
             RlReadChecks();
-            if (g_dstDirty && !g_text.empty() &&
+            if (!g_text.empty() && ResultOnlyEdits() &&
                 MessageBoxW(h, L"저장하면 글을 다시 정리합니다.\n결과 칸에서 직접 고친 내용(바꾸기 포함)은 없어집니다. 계속할까요?", L"바꾸기·지우기 목록", MB_ICONQUESTION | MB_OKCANCEL) != IDOK)
                 return 0;
             if (!SaveRuleItems(g_rlItems, g_rlComments, h)) return 0;
@@ -7273,6 +7305,7 @@ static void ClearAll() {
     g_preview = false;
     g_epub = false;
     g_readEdit = false; g_editPending = false;
+    g_srcEdited = false; g_resultOnly = false;
     if (g_btnEdit) InvalidateRect(g_btnEdit, nullptr, FALSE);
     SendMessageW(g_src, EM_SETREADONLY, FALSE, 0);
     SendMessageW(g_dst, EM_SETREADONLY, g_reading ? TRUE : FALSE, 0);
@@ -7479,13 +7512,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 OptionChanged();
             }
         } else if (wp == TIMER_SRC) {
+            if (g_srcStale) { g_srcPending = false; return 0; }  // 원본 칸을 새 원본으로 다시 채울 참 (지금 칸 글은 쓰지 않음)
+            EditCommit();  // 결과 칸에서 고친 글을 먼저 정리 결과로 (원본 칸 글은 그대로)
             wstring w = GetRichText(g_src);
             g_text = NormalizeNL(WToU32(w.data(), w.size()));
+            g_srcEdited = true;  // 원본 칸을 직접 고침: 저장하지 않고 닫으면 물음
             g_mergeBounds.clear();  // 직접 고치면 파일 경계를 알 수 없으므로 한 글로 정리
             g_srcPending = false;
             // v2.4.6: 원본 칸을 고치면 결과를 다시 정리하므로, 결과 창에서 고친(저장하지 않은) 내용이 있으면 먼저 물음.
             // [취소]하면 결과는 그대로 두고, 원본 칸 수정은 다음 정리(옵션 변경 등) 때 함께 반영됨.
-            if (HasUnsavedEdits()) {
+            if (g_resultOnly && g_dstDirty && HasUnsavedEdits()) {
                 if (g_srcHoldHash != TextHash(ResultText())) {
                     if (MessageBoxW(h, L"원본 칸을 고치면 결과를 다시 정리해, 결과 창에서 직접 고친(저장하지 않은) 내용이 사라집니다.\n계속할까요?\n\n"
                                        L"취소를 누르면 결과 창은 그대로 두고, 원본 칸 수정은 다음에 다시 정리할 때 반영됩니다.",

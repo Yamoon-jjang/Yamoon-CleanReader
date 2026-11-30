@@ -2,6 +2,7 @@
 //  - 바꾸기의 조사 맞춤: 이름을 바꿀 때 뒤에 붙은 조사를 새 이름의 받침에 맞춤 (서윤은 → 유나는)
 //  - 목차의 회차 번호 확인: 빠진 번호·겹친 번호 찾기
 //  - 정리 모드의 바뀐 곳 표시: 결과에서 바뀐 글자, 원본에서 지워진 글자 구간
+//  - 결과 글을 고친 뒤: 위치 표 맞추기, 고친 내용을 원본에도 반영 (PatchMap, ApplyEdit)
 // 정리 엔진(engine.cpp)과는 따로 둠: 여기를 고쳐도 정리 결과는 달라지지 않음.
 // tests/check_reader_tools.py 가 이 파일을 그대로 컴파일해 시험함.
 #pragma once
@@ -271,9 +272,8 @@ inline void DeletedRuns(const std::u32string& src, const std::vector<char>& cov,
 }
 
 // ---------------------------------------------------------------------------
-// 결과 글을 직접 고친 뒤 원본↔결과 위치 표 맞추기 (v2.5.7)
-// 읽기 모드 수정·목차 삽입·바꾸기로 결과 글이 a → b로 바뀌었을 때, a의 위치 표(am: a 글자 → 원본 위치)로
-// b의 위치 표(bm)를 만든다. 그대로 남은 글자는 원래 원본 위치를, 새로 넣은 글자는 그 자리(지운 곳)의 원본 위치를 가리킨다.
+// 결과 글을 직접 고친 뒤 원본↔결과 위치 표 맞추기 · 원본에도 반영 (v2.5.7)
+// 결과 글이 a → b로 바뀌었을 때(읽기 모드 수정·목차 삽입·바꾸기), 두 글을 "같은 부분"과 "바뀐 부분"으로 나눈다.
 // 고친 곳이 여러 군데여도 줄 단위로 맞춰(양쪽에 한 번씩만 나오는 줄을 기준으로) 사이사이 그대로인 부분은 정확히 맞춘다.
 // 다시 정리하지 않으므로 빠름: 글 전체를 한 번 훑고, 바뀐 범위의 줄만 해시로 비교.
 namespace patch_detail {
@@ -292,18 +292,34 @@ inline bool TokEq(const std::u32string& a, const Tok& x, const std::u32string& b
     return x.h == y.h && x.e - x.s == y.e - y.s && a.compare(x.s, x.e - x.s, b, y.s, y.e - y.s) == 0;
 }
 }  // namespace patch_detail
-inline void PatchMap(const std::u32string& a, const std::vector<int>& am, const std::u32string& b, std::vector<int>& bm) {
+// a[as,ae) ↔ b[bs,be): eq면 글자마다 같음, 아니면 바뀐 덩어리 (a 쪽을 지우고 b 쪽을 넣은 것)
+struct DiffSeg { size_t as, ae, bs, be; bool eq; };
+inline void DiffSegs(const std::u32string& a, const std::u32string& b, std::vector<DiffSeg>& out) {
     using namespace patch_detail;
+    out.clear();
     const size_t n1 = a.size(), n2 = b.size();
-    auto M = [&](size_t i) -> int { if (am.empty()) return 0; return am[i < am.size() ? i : am.size() - 1]; };
-    bm.clear();
-    bm.reserve(n2);
+    auto addEq = [&](size_t as, size_t bs, size_t n) {
+        if (!n) return;
+        if (!out.empty() && out.back().eq && out.back().ae == as && out.back().be == bs) { out.back().ae += n; out.back().be += n; return; }
+        out.push_back({as, as + n, bs, bs + n, true});
+    };
+    auto addChg = [&](size_t as, size_t ae, size_t bs, size_t be) {  // 앞뒤 같은 글자는 떼어 eq로
+        size_t x = 0;
+        while (as + x < ae && bs + x < be && a[as + x] == b[bs + x]) ++x;
+        size_t y = 0;
+        while (y < ae - as - x && y < be - bs - x && a[ae - 1 - y] == b[be - 1 - y]) ++y;
+        addEq(as, bs, x);
+        if (ae - as - x - y || be - bs - x - y) {
+            if (!out.empty() && !out.back().eq && out.back().ae == as + x && out.back().be == bs + x) { out.back().ae = ae - y; out.back().be = be - y; }
+            else out.push_back({as + x, ae - y, bs + x, be - y, false});
+        }
+        addEq(ae - y, be - y, y);
+    };
     size_t p = 0;
     while (p < n1 && p < n2 && a[p] == b[p]) ++p;
     size_t q = 0;
     while (q < n1 - p && q < n2 - p && a[n1 - 1 - q] == b[n2 - 1 - q]) ++q;
-    for (size_t i = 0; i < p; ++i) bm.push_back(M(i));
-    // 바뀐 범위 a[p, n1-q) ↔ b[p, n2-q): 줄 단위로 맞춤
+    addEq(0, 0, p);
     std::vector<Tok> ta, tb;
     Tokens(a, p, n1 - q, ta);
     Tokens(b, p, n2 - q, tb);
@@ -353,27 +369,90 @@ inline void PatchMap(const std::u32string& a, const std::vector<int>& am, const 
         work.push_back({pa, r.a1, pb, r.b1});
     }
     std::sort(match.begin(), match.end());
-    // 같은 줄은 글자마다 그대로, 사이의 바뀐 덩어리는 글자 단위로 앞뒤 같은 부분만 맞춤
-    auto block = [&](size_t as, size_t ae, size_t bs, size_t be) {
-        size_t x = 0;
-        while (as + x < ae && bs + x < be && a[as + x] == b[bs + x]) ++x;
-        size_t y = 0;
-        while (y < ae - as - x && y < be - bs - x && a[ae - 1 - y] == b[be - 1 - y]) ++y;
-        for (size_t k = 0; k < x; ++k) bm.push_back(M(as + k));
-        int ins = M(as + x);  // 새로 넣은 글자: 지운 자리(없으면 바로 뒤 글자)의 원본 위치
-        for (size_t k = bs + x; k < be - y; ++k) bm.push_back(ins);
-        for (size_t k = 0; k < y; ++k) bm.push_back(M(ae - y + k));
-    };
-    size_t ca = p, cb = p;  // 지금까지 맞춘 글자 위치
+    size_t ca = p, cb = p;
     for (auto& m : match) {
         const Tok& x = ta[m.first];
         const Tok& y = tb[m.second];
-        block(ca, x.s, cb, y.s);
-        for (size_t k = x.s; k < x.e; ++k) bm.push_back(M(k));
+        addChg(ca, x.s, cb, y.s);
+        addEq(x.s, y.s, x.e - x.s);
         ca = x.e; cb = y.e;
     }
-    block(ca, n1 - q, cb, n2 - q);
-    for (size_t i = n1 - q; i < n1; ++i) bm.push_back(M(i));
+    addChg(ca, n1 - q, cb, n2 - q);
+    addEq(n1 - q, n2 - q, q);
+}
+// 위치 표만 맞춤 (원본은 그대로): 같은 글자는 원래 원본 위치, 새로 넣은 글자는 그 자리(지운 곳·바로 뒤 글자)의 원본 위치
+inline void PatchMap(const std::u32string& a, const std::vector<int>& am, const std::u32string& b, std::vector<int>& bm) {
+    auto M = [&](size_t i) -> int { if (am.empty()) return 0; return am[i < am.size() ? i : am.size() - 1]; };
+    std::vector<DiffSeg> segs;
+    DiffSegs(a, b, segs);
+    bm.clear();
+    bm.reserve(b.size());
+    for (auto& g : segs) {
+        if (g.eq) for (size_t k = 0; k < g.ae - g.as; ++k) bm.push_back(M(g.as + k));
+        else for (size_t k = g.bs; k < g.be; ++k) bm.push_back(M(g.as));
+    }
+}
+// 고친 내용을 원본(src)의 같은 자리에도 반영하고 (newSrc), 고친 결과 b의 위치 표(bm: b 글자 → newSrc 위치)를 정확히 만든다.
+//  - 결과에서 지운 글자: 그 글자가 온 원본 글자를 지움. 단, 남은 결과 글자도 가리키는 원본 글자(합쳐진 빈 줄 등)는 남김
+//  - 결과에 넣은 글: 원본의 그 자리(지운 곳, 또는 바로 뒤 결과 글자가 온 원본 글자 앞)에 그대로 넣음
+//  - 정리하며 이미 빠진 원본 글자(쪽 번호·광고 줄 등)는 지운 범위 안에 있을 때만 함께 지움
+// oldPos: 원본 위치 → 새 원본 위치 (지운 글자는 그 자리 바로 뒤), 크기 src.size()+1
+inline void ApplyEdit(const std::u32string& src, const std::u32string& a, const std::vector<int>& am, const std::u32string& b,
+                      std::u32string& newSrc, std::vector<int>& bm, std::vector<int>* oldPos = nullptr) {
+    const size_t ns = src.size(), n1 = a.size();
+    auto M = [&](size_t i) -> size_t {
+        if (am.empty()) return 0;
+        int v = am[i < am.size() ? i : am.size() - 1];
+        return v < 0 ? 0 : (size_t)v > ns ? ns : (size_t)v;
+    };
+    std::vector<DiffSeg> segs;
+    DiffSegs(a, b, segs);
+    // keep: 남은 결과 글자가 온 원본 글자 (지우면 안 됨). 정리하며 넣은 공백·줄바꿈은 옆 글자를 가리키기도 하므로,
+    // 공백·줄바꿈 결과 글자는 원본의 공백·줄바꿈만 지킴. cov: 어떤 결과 글자든 가리키는 원본 글자
+    auto WS = [](char32_t c) { return c == U' ' || c == U'\n' || c == U'\t' || c == U'\r' || c == 0x3000 || c == 0xA0; };
+    std::vector<char> keep(ns + 1, 0), del(ns + 1, 0), cov(ns + 1, 0);
+    for (size_t k = 0; k < n1; ++k) cov[M(k)] = 1;
+    for (auto& g : segs) if (g.eq) for (size_t k = g.as; k < g.ae; ++k) { size_t v = M(k); if (v < ns && (!WS(a[k]) || WS(src[v]))) keep[v] = 1; }
+    struct Ins { size_t at, order, bs, be; };
+    std::vector<Ins> ins;
+    for (size_t gi = 0; gi < segs.size(); ++gi) {
+        const DiffSeg& g = segs[gi];
+        if (g.eq) continue;
+        size_t at;
+        if (g.ae > g.as) {
+            size_t lo = ns, hi = 0;
+            for (size_t k = g.as; k < g.ae; ++k) { size_t v = M(k); lo = v < lo ? v : lo; hi = v > hi ? v : hi; }
+            // 지운 범위 바로 뒤에 붙은, 어떤 결과 글자도 가리키지 않는 글자(정리하며 합친 자모 등)도 함께 (공백·줄바꿈은 그대로)
+            while (hi + 1 < ns && !cov[hi + 1] && !WS(src[hi + 1])) ++hi;
+            for (size_t s = lo; s <= hi && s < ns; ++s) if (!keep[s]) del[s] = 1;
+            at = lo;
+        } else {
+            at = g.as < n1 ? M(g.as) : ns;
+        }
+        if (g.be > g.bs) ins.push_back({at, gi, g.bs, g.be});
+    }
+    std::stable_sort(ins.begin(), ins.end(), [](const Ins& x, const Ins& y) { return x.at < y.at; });
+    std::vector<int> pos(ns + 1, 0);  // 원본 위치 → 새 원본 위치
+    std::vector<int> insPos(segs.size(), -1);
+    newSrc.clear();
+    newSrc.reserve(ns + b.size() / 8 + 16);
+    size_t ii = 0;
+    for (size_t s = 0; s <= ns; ++s) {
+        for (; ii < ins.size() && ins[ii].at == s; ++ii) {
+            insPos[ins[ii].order] = (int)newSrc.size();
+            newSrc.append(b, ins[ii].bs, ins[ii].be - ins[ii].bs);
+        }
+        pos[s] = (int)newSrc.size();
+        if (s < ns && !del[s]) newSrc += src[s];
+    }
+    bm.clear();
+    bm.reserve(b.size());
+    for (size_t gi = 0; gi < segs.size(); ++gi) {
+        const DiffSeg& g = segs[gi];
+        if (g.eq) { for (size_t k = g.as; k < g.ae; ++k) bm.push_back(pos[M(k)]); }
+        else for (size_t k = 0; k < g.be - g.bs; ++k) bm.push_back(insPos[gi] + (int)k);
+    }
+    if (oldPos) oldPos->swap(pos);
 }
 
 }  // namespace rt

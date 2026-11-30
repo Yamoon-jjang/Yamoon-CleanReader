@@ -38,6 +38,7 @@ jobs:
           python3 tests/check_toc_insert.py
           python3 tests/run_cases.py
           python3 tests/check_reader_tools.py
+          python3 tests/check_edit_source.py
 
   recent-windows:
     runs-on: windows-2022
@@ -83,6 +84,7 @@ jobs:
           python3 tests/check_toc_insert.py
           python3 tests/run_cases.py
           python3 tests/check_reader_tools.py
+          python3 tests/check_edit_source.py
       - name: Build YamoonCleanReader.exe
         working-directory: src
         run: |
