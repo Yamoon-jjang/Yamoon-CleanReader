@@ -130,7 +130,7 @@
 - 인코딩 자동 판별 — UTF-8 · UTF-16(LE/BE, BOM 유무) · CP949/EUC-KR · 조합형(Johab) · Shift-JIS · EUC-JP · GBK/GB2312/GB18030 · Big5 · Windows-1250~1258 · KOI8-R · Windows-874 — 저장할 때도 같은 인코딩으로
 - 확장자가 아니라 **파일 내용으로** 텍스트인지 확인 (옛 `.cap` 파일도 열림)
 - **EPUB 전자책** — 본문 글을 차례대로 꺼내 정리 · 읽기 (DRM이 걸린 책 제외, 추가 프로그램 없이 직접 처리)
-- 최대 100MB, 여러 파일 한꺼번에 변환, 원본은 그대로 두고 `_정리.txt`로 따로 저장
+- 최대 100MB, 여러 파일 한꺼번에 변환, 원본은 그대로 두고 `_정리.txt`로 따로 저장 (여러 파일 정리는 다른 폴더에 원래 이름 그대로 저장도 가능)
 - 원본 칸에서 클릭한 곳이 결과 칸의 같은 위치로 따라가는 연동 보기
 - 찾기 · 바꾸기 — **조사 맞춤**(이름을 바꾸면 은/는 · 이/가 · 을/를 · 과/와 · 아/야 · (으)로 · 이라고 · 이었다 …를 새 이름의 받침에 맞춤), **찾은 곳 목록**(번호 · 위치 % · 회차 · 앞뒤 글, 고르면 이동), 여러 줄 칸으로 빈 줄 개수까지 바꾸기. 같은 조건의 반복 검색 결과 재사용으로 지연을 줄임. **큰 파일의 정리 미리보기에서는 바꾸기 버튼을 누르면 먼저 동의를 받고, 승인 시 검색 조건을 유지한 채 읽기 모드로 전환해 작업을 수행**
 - 최근 파일 20개 — 몇 %까지 읽었는지 함께 표시. 옮겨지거나 지워진 파일은 회색으로 표시(목록에는 남아 있어 드라이브를 다시 연결하면 바로 열림). 켜 두면 프로그램을 켤 때 마지막 글을 읽던 곳에서 이어서 엶
@@ -185,7 +185,7 @@ Instead of blindly removing line breaks, it first analyzes how the whole file br
 - **Encoding auto-detection** — UTF-8, UTF-16, CP949/EUC-KR, Johab, Shift-JIS, EUC-JP, GBK/GB18030, Big5, Windows-1250 to 1258, KOI8-R, Windows-874
 - **Reading mode** — click, Space or the mouse wheel/side buttons to turn pages, timed auto page turning, remembers your reading position and the window position and size, bookmarks, a table of contents that flags missing or duplicated chapter numbers and can be copied or inserted at the top of the text (volumes and chapters indented by level), an edit mode for fixing text right in the reader, 9 color schemes (including an e-ink style), paragraph indent, adjustable font, size, line spacing and margins, full-screen mode, dark theme
 - **Find and replace** — a hit list with position, chapter and context; a Korean particle-aware rename option (changing a name also fixes the attached particles such as 은/는 and 이/가 to match the new name); a view that highlights what the cleanup removed or changed
-- **Files** — EPUB support (DRM-free), batch conversion, files up to 100 MB, saved in the original encoding; originals are never modified. A recent-files list (20 files, with reading progress) and an option to reopen the last file where you left off
+- **Files** — EPUB support (DRM-free), batch conversion (optionally into another folder under the original file names), files up to 100 MB, saved in the original encoding; originals are never modified. A recent-files list (20 files, with reading progress) and an option to reopen the last file where you left off
 
 Native C++17 / Win32, a single ~1.5 MB exe — no installation, no runtime dependencies, no network access. Windows 7 or later (64-bit). Download from [Releases](https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest).
 

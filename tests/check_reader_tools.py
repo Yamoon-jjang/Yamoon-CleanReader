@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""src/reader_tools.h 시험 (조사 맞춤 · 목차 회차 번호 확인 · 바뀐 곳 표시 구간).
+"""src/reader_tools.h 시험 (조사 맞춤 · 목차 회차 번호 확인 · 바뀐 곳 표시 구간 · 고친 뒤 위치 표 맞추기).
 
 헤더를 그대로 g++로 컴파일해 실제 코드로 확인합니다. 정리 엔진과는 관계없습니다.
   python3 tests/check_reader_tools.py
@@ -155,6 +155,59 @@ int main() {
         if (!(runs.size() == 3 && runs[0].first == 9 && runs[1] == make_pair((size_t)11, (size_t)13) && runs[2].first == 14)) { printf("DEL FAIL %%zu\n", runs.size()); return 1; }
         printf("RUNS OK\n");
     }
+    // 결과 글을 고친 뒤 위치 표 맞추기 (PatchMap): 그대로 남은 글자는 원래 원본 위치를 가리켜야 함
+    {
+        // 정해진 사례: 맨 앞 목차 삽입 + 가운데 문장 지우기 + 끝 근처 고치기
+        u32string a = U"1화\n가나다라.\n마바사.\n2화\n아자차.\n카타파.\n3화\n하하하.\n";
+        vector<int> am; for (size_t i = 0; i < a.size(); ++i) am.push_back((int)(i * 2 + 5));
+        u32string b = U"── 목차 ──\n1화\n2화\n3화\n\n1화\n가나다라.\n2화\n아자차.\n카타파!\n3화\n하하하.\n";
+        vector<int> bm; rt::PatchMap(a, am, b, bm);
+        if (bm.size() != b.size()) { printf("PATCH SIZE FAIL\n"); return 1; }
+        auto at = [&](const u32string& t, const u32string& w, size_t from) { return t.find(w, from); };
+        // 본문 "1화\n가나다라." 는 원래 자리
+        size_t ab = at(a, U"1화\n가나", 0), bb = at(b, U"1화\n가나", 0);
+        for (size_t k = 0; k < 7; ++k) if (bm[bb + k] != am[ab + k]) { printf("PATCH KEEP FAIL %%zu\n", k); return 1; }
+        size_t a2 = at(a, U"2화\n아자차.\n카타파", 0), b2 = at(b, U"2화\n아자차.\n카타파", bb);
+        for (size_t k = 0; k < 10; ++k) if (bm[b2 + k] != am[a2 + k]) { printf("PATCH KEEP2 FAIL %%zu\n", k); return 1; }
+        size_t a3 = at(a, U"3화\n하하하", 0), b3 = at(b, U"3화\n하하하", b2);
+        for (size_t k = 0; k < 8; ++k) if (bm[b3 + k] != am[a3 + k]) { printf("PATCH KEEP3 FAIL %%zu\n", k); return 1; }
+        // 무작위로 여러 곳을 고쳐 봄 (글자마다 실제 출처를 따로 들고 비교)
+        unsigned long long seed = 12345;
+        auto rnd = [&](unsigned n) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (unsigned)((seed >> 33) %% n); };
+        int trials = 0, exact = 0, total = 0;
+        for (int t = 0; t < 400; ++t) {
+            u32string s; vector<int> org;
+            int lines = 5 + rnd(300);
+            for (int l = 0; l < lines; ++l) {
+                int len = rnd(40);
+                for (int c = 0; c < len; ++c) s += (char32_t)(0xAC00 + rnd(11000));
+                s += U'\n';
+                if (rnd(6) == 0) s += U'\n';  // 빈 줄 (여러 번 나오는 줄)
+            }
+            vector<int> sm; for (size_t i = 0; i < s.size(); ++i) { sm.push_back((int)i * 3); org.push_back((int)i); }
+            u32string e = s; vector<int> eo = org;
+            int edits = 1 + rnd(8);
+            for (int k = 0; k < edits; ++k) {
+                if (e.empty()) break;
+                size_t pos = rnd((unsigned)e.size());
+                int kind = rnd(3);
+                if (kind != 1) { size_t n = std::min<size_t>(1 + rnd(60), e.size() - pos); e.erase(pos, n); eo.erase(eo.begin() + pos, eo.begin() + pos + n); }
+                if (kind != 0) { u32string ins; int n = 1 + rnd(30); for (int c = 0; c < n; ++c) ins += rnd(10) == 0 ? U'\n' : (char32_t)(0x4E00 + rnd(20000));
+                    e.insert(pos, ins); eo.insert(eo.begin() + pos, ins.size(), -1); }
+            }
+            vector<int> em; rt::PatchMap(s, sm, e, em);
+            ++trials;
+            if (em.size() != e.size()) { printf("PATCH RANDOM SIZE FAIL\n"); return 1; }
+            for (size_t i = 0; i < e.size(); ++i) if (eo[i] >= 0) { ++total; if (em[i] == sm[eo[i]]) ++exact; }
+        }
+        // 고친 곳 바로 옆의 같은 글자는 어느 쪽으로 맞춰도 맞는 답이므로 거의 모두 맞으면 됨
+        if (total == 0 || exact * 1000LL < total * 995LL) { printf("PATCH RANDOM FAIL %%d/%%d\n", exact, total); return 1; }
+        // 바뀌지 않은 글 · 빈 글
+        { vector<int> m2; rt::PatchMap(a, am, a, m2); if (m2 != am) { printf("PATCH SAME FAIL\n"); return 1; } }
+        { vector<int> m3; rt::PatchMap(a, am, U"", m3); if (!m3.empty()) { printf("PATCH EMPTY FAIL\n"); return 1; } }
+        { vector<int> m4; rt::PatchMap(U"", vector<int>(), U"새 글\n", m4); if (m4.size() != 4) { printf("PATCH FROM EMPTY FAIL\n"); return 1; } }
+        printf("PATCH OK %%d/%%d\n", exact, total);
+    }
     return 0;
 }
 """
@@ -180,10 +233,15 @@ def main():
             if g != gaps or d != want_d:
                 fails += 1
                 print(f"[목차 실패] {toc}\n   기대: 빠짐 {gaps!r} 겹침 {want_d!r}\n   결과: 빠짐 {g!r} 겹침 {d!r}")
-        if out[-1] != "RUNS OK":
+        if "RUNS OK" not in out:
             fails += 1
             print("[바뀐 곳 구간 실패]", out[-1])
-        print(f"조사 맞춤 {len(JOSA)}개 · 목차 번호 {len(TOC)}개 · 바뀐 곳 구간 시험: 실패 {fails}개")
+        if not out[-1].startswith("PATCH OK"):
+            fails += 1
+            print("[위치 표 맞추기 실패]", out[-1])
+        else:
+            print("위치 표 맞추기:", out[-1])
+        print(f"조사 맞춤 {len(JOSA)}개 · 목차 번호 {len(TOC)}개 · 바뀐 곳 구간 · 위치 표 맞추기 시험: 실패 {fails}개")
         return 1 if fails else 0
 
 

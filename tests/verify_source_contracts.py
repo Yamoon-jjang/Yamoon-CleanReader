@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.5.6).
+"""Build-time checks for the current release (v2.5.7).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,10 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.5.6"' in main
-assert "FILEVERSION 2,5,6,0" in rc and 'VALUE "ProductVersion", "2.5.6"' in rc
-assert "야문 클린리더 v2.5.6" in manual
+assert 'kVersion = L"2.5.7"' in main
+assert "FILEVERSION 2,5,7,0" in rc and 'VALUE "ProductVersion", "2.5.7"' in rc
+assert "야문 클린리더 v2.5.7" in manual
+assert "27. v2.5.7" in manual and manual.index("26. v2.5.6") < manual.index("27. v2.5.7")
 assert "26. v2.5.6" in manual and manual.index("25. v2.5.5") < manual.index("26. v2.5.6")
 assert "25. v2.5.5" in manual and manual.index("24. v2.5.4") < manual.index("25. v2.5.5")
 assert "24. v2.5.4" in manual and manual.index("23. v2.5.3") < manual.index("24. v2.5.4")
@@ -257,7 +258,7 @@ assert "static wstring ResultText() { EditCommit();" in main   # 저장·확인 
 assert "EditCommit();  // 큰 글을 읽기 모드에서 고친 중이면" in main  # 다시 넣기 전에 옮김 (보기 설정·목차 삽입)
 assert "if (g_reading && g_readEdit) {" in main                # 수정 모드는 쪽 넘김 마우스·키를 쓰지 않음
 assert "bool ro = (g_reading && ed == g_dst) ? !g_readEdit : g_preview;" in main
-assert "g_editPending = true;" in body("static void RpCommit()", search) and "EditCommit();" in body("static void RpCommit()", search)
+assert "g_editPending = true;" in body("static void RpCommit()", search)  # 바꾼 글은 필요할 때 EditCommit이 옮김 (v2.5.7)
 assert "TocBlock blk = FindTocBlock(head);" in search            # 찾기 창 회차 칸도 글 앞 목차를 뺌
 # v2.5.6: 다시 정리 전 확인 — 예(저장 후)/아니요/취소, 취소하면 옵션을 되돌림
 assert "MB_YESNOCANCEL | MB_ICONQUESTION);\n    if (r == IDCANCEL) return false;\n    if (r == IDYES) return DoSave();" in main  # AskSaveFirst
@@ -307,3 +308,27 @@ assert "static std::u32string fixShiftedDirectional(const std::u32string& in, st
 assert "std::u32string w2 = fixShiftedDirectional(s1, perm2);" in eng
 assert (root / "tests/cases/shifted_quote_all_kinds/expected.txt").exists()
 assert (root / "tests/cases/apostrophe_not_quote/expected.txt").exists()   # '90년대 · It's · 5'10" 는 따옴표가 아님
+
+# v2.5.7: 결과 칸을 고친 뒤(읽기 모드 수정·목차 삽입·바꾸기·정리 모드에서 직접) 정리 결과와 원본↔결과 위치 표를 함께 맞춤
+ec = body("static void EditCommit() {")
+assert "rt::PatchMap(g_out, g_outToSrc, nt, nm);" in ec and "BuildMaps();" in ec and "++g_chgResGen;" in ec
+assert "if (g_text.empty() || (g_preview && !g_reading)) return;" in ec      # 정리 모드의 큰 글(앞부분만 보임)은 옮기지 않음
+assert "g_docUndo.armed = false; g_editPending = true; }" in main           # 고친 글은 모드와 상관없이 옮길 글로 표시
+sr = body("static bool SyncReady(bool fromDst = false) {")
+assert "g_dstDirty" not in sr and "SrcHeld()" in sr and "g_outToSrc.size() == g_out.size()" in sr
+assert "if (fromDst && GetKeyState(VK_LBUTTON) >= 0 && GetKeyState(VK_RBUTTON) >= 0) return false;" in sr  # 글을 치는 중에는 훑지 않음
+assert "if (!SyncReady(true)) return;" in body("static void SyncFromDst(")
+ti = body("static void TocInsert() {")
+assert "rt::PatchMap(g_out, g_outToSrc, nt, nm);" in ti and ti.index("CpOf(cur, ob)") < ti.index("g_out.swap(nt);")
+assert "EditCommit();" in body("static void ShowMarkMenu(") and "EditCommit();" in body("static void AddMark() {")
+fr = body("static void FinishReprocess(ProcJob& j) {")
+assert "const bool dropEdits = g_dstDirty && !g_newDoc;" in fr and "g_lastSaved.clear();" in fr  # 다시 정리로 고친 글이 바뀌면 다음 저장은 덮어쓸지 물음
+assert "if (k == 1 && (g_dstDirty || g_rpWnd)) return false;" in main
+# v2.5.7: 여러 파일 정리 — 다른 폴더에 원래 이름으로 저장 (원본 폴더는 고를 수 없음)
+assert 'L"다른 폴더에 원래 이름으로 저장…"' in main
+bo = body("static wstring BwOutPath(const wstring& f) {")
+assert "if (dest == 2 && !g_bwDir.empty())" in bo and 'return g_bwDir + L"\\\\" + n + L".txt";' in bo
+bs = body("static void BwStart() {")
+assert "if (!SameDir(DirOf(b.path), g_bwDir)) continue;" in bs and "return;" in bs[bs.index("SameDir"):]
+assert (root / ".github/release-notes/v2.5.7.md").exists()
+print("v2.5.7 source contracts (edit commit + position map, original-name batch save): PASS")
