@@ -133,7 +133,7 @@ jobs:
           name: YamoonCleanReader-Windows-Portable
           path: out/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 2   # a check copy only: the zip users get is on the Releases page
       - name: Publish GitHub Release (new version on main only)
         # If no release exists yet for kVersion in src/main.cpp and release notes for it
         # exist, create the tag and the release. If the release already exists (same version
