@@ -1573,6 +1573,35 @@ std::vector<TM> splitUnits(const TM& x, int startQ = 0) {
     return units;
 }
 
+// 줄 첫머리의 회차 표시 길이 (v2.5.9): "제N장"(chapterAt), "第N章"·"第三章"(중국어·일본어), "Chapter N"·"Chapter IV"(영어).
+// strong: 중국어·영어 꼴 — 본문 문장이 이렇게 시작하는 일이 거의 없어 한 줄만 있어도 회차 제목으로 봄
+// ("제2장 분량의 원고를…"처럼 한국어는 본문 문장도 이렇게 시작할 수 있어 회차 줄이 여럿일 때만)
+static bool chapLead(const S& v, size_t a, size_t& mlen, bool& strong) {
+    strong = false;
+    if (a >= v.size()) return false;
+    if (v[a] == 0xC81C /*제*/) return chapterAt(v, a, mlen);
+    size_t k = a, n = v.size();
+    if (v[a] == 0x7B2C /*第*/) {
+        ++k; while (k < n && isWS(v[k]) && k - a < 2) ++k;
+        size_t d = k;
+        while (k < n && (isDigit(v[k]) || hanNumVal(v[k]) >= 0 || chapIn(v[k], U"十百千万萬"))) ++k;
+        if (k == d || k - d > 8) return false;
+        while (k < n && isWS(v[k]) && k - d < 12) ++k;
+        if (k >= n || !chapIn(v[k], U"章話话回卷巻节節集幕部篇")) return false;
+        mlen = k + 1 - a; strong = true; return true;
+    }
+    for (const char* w : {"chapter ", "chapter."}) {
+        size_t wl = 8;
+        if (!startsWithCI(v.substr(a, wl), w)) continue;
+        k = a + wl; while (k < n && isWS(v[k])) ++k;
+        size_t d = k;
+        while (k < n && isDigit(v[k])) ++k;
+        if (k == d) while (k < n && chapIn(v[k], U"IVXLCDM") && k - d < 8) ++k;
+        if (k == d || !chapEdge(v, k)) return false;
+        mlen = k - a; strong = true; return true;
+    }
+    return false;
+}
 // 회차 제목 뒤에 본문이 이어진 문단: "제1화 비 오는 밤 비가 내렸다. …" -> 제목 / 본문
 // 제목 끝은 모르므로, 본문 첫 문장의 주어(…이/가/은/는/께서)가 나오기 직전까지를 제목으로 봄
 bool splitTitleHead(const TM& x, TM& title, TM& rest, const std::vector<S>* known = nullptr) {
@@ -2172,16 +2201,21 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         if (!L.head && !L.sym && L.w <= 240) {
             S v = visText(L.t);
             size_t a = 0; while (a < v.size() && isWS(v[a])) ++a;
-            size_t mlen;
-            if (a < v.size() && (v[a] == 0xC81C /*제*/ || v[a] == 0x7B2C /*第*/) && chapterAt(v, a, mlen) && a + mlen + 1 < v.size()) {
+            size_t mlen; bool strong;
+            if (chapLead(v, a, mlen, strong) && a + mlen + 1 < v.size()) {
                 size_t p = a + mlen;
-                bool punct = (v[p] == '.' || v[p] == ':' || v[p] == 0xFF1A) && isWS(v[p + 1]);
-                bool plain = isWS(v[p]);
+                bool punct = (v[p] == '.' || v[p] == ':' || v[p] == 0xFF1A || v[p] == 0x3002) && isWS(v[p + 1]);
+                bool plain = isWS(v[p]) || (strong && isHan(v[p]));  // "第1章周日午后…"처럼 붙여 쓴 중국어 제목
                 if (punct || plain) {
-                    bool inner = false;  // 제목 안에서 문장이 끝나고 다음 글이 이어지면 제목 줄이 아니라 본문이 붙은 줄 (한 줄로 이어진 글 등)
-                    for (size_t k = p + 1; k + 1 < v.size() && !inner; ++k) if (isTermChar(v[k]) && isWS(v[k + 1])) inner = true;
+                    // 제목 안에서 문장이 끝나고 다음 글이 이어지면 제목 줄이 아니라 본문이 붙은 줄 (한 줄로 이어진 글 등).
+                    // 중국어·일본어는 띄어쓰기 없이 이어지므로 。！？ 뒤에 글이 더 있으면 (닫는 따옴표 제외)
+                    bool inner = false;
+                    for (size_t k = p + 1; k + 1 < v.size() && !inner; ++k) {
+                        if (isTermChar(v[k]) && isWS(v[k + 1])) inner = true;
+                        else if ((v[k] == 0x3002 || v[k] == 0xFF01 || v[k] == 0xFF1F) && !isWS(v[k + 1]) && !isCloseQuote(v[k + 1]) && !isTermChar(v[k + 1])) inner = true;
+                    }
                     if (!inner) {
-                        if (punct) L.head = L.chapLong = true;
+                        if (punct || strong) L.head = L.chapLong = true;
                         else { ChapMark cm; if (parseChap(v, cm) && cm.numeric) longCand.push_back({&L, cm.num}); }
                     }
                 }
@@ -3997,10 +4031,10 @@ static int countChapterLines(const std::u32string& in) {
     while (a < n && nums.size() < 100) {
         size_t b = in.find('\n', a); if (b == std::u32string::npos) b = n;
         size_t k = a; while (k < b && (isWS(in[k]) || isInvisible(in[k]))) ++k;
-        if (k < b && (in[k] == 0xC81C || in[k] == 0x7B2C) && b - k <= 300) {
+        if (k < b && in[k] == 0xC81C && b - k <= 300) {
             S v = visText(in.substr(k, b - k));
-            size_t mlen; ChapMark cm;
-            if (chapterAt(v, 0, mlen) && mlen < v.size() && (isWS(v[mlen]) || v[mlen] == '.' || v[mlen] == ':' || v[mlen] == 0xFF1A) &&
+            size_t mlen; ChapMark cm; bool strong;
+            if (chapLead(v, 0, mlen, strong) && mlen < v.size() && (isWS(v[mlen]) || v[mlen] == '.' || v[mlen] == ':' || v[mlen] == 0xFF1A) &&
                 parseChap(v, cm) && cm.numeric && std::find(nums.begin(), nums.end(), cm.num) == nums.end())
                 nums.push_back(cm.num);
         }
