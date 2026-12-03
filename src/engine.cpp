@@ -250,6 +250,7 @@ struct Line {
     bool lj = false;    // 이 줄 둘레에 끊긴 줄이 많음 (글 일부만 끊긴 구간): 글 전체 판정과 상관없이 이음
     int  run = 0;       // 빈 줄 없이 이어진 줄 묶음의 줄 수
     bool subT = false;  // 바로 앞 회차 번호 줄("제2장")의 부제 줄 — 번호 줄과 한 줄로 합침 (v2.5.8)
+    bool chapLong = false;  // 문장으로 쓴 긴 회차 제목 줄 ("제1장. …했다.") (v2.5.8)
 };
 
 // ---------- 문장 나누기 ----------
@@ -1635,6 +1636,8 @@ bool splitTitleHead(const TM& x, TM& title, TM& rest, const std::vector<S>* know
     if (w > 0) {
         size_t pe = ws;
         while (pe > j && isWS(v[pe - 1])) --pe;
+        // 쉼표로 끝나면 제목 끝이 아니라 문장 중간 ("제1장. 일요일 오후, 그는 …" 처럼 문장으로 쓴 긴 제목): 나누지 않음
+        if (pe > j && (v[pe - 1] == ',' || v[pe - 1] == 0xFF0C || v[pe - 1] == 0x3001)) return false;
         if (sentenceTail(v.substr(j, pe - j))) {
             size_t b = j;
             while (b < v.size() && isWS(v[b])) ++b;
@@ -2137,7 +2140,21 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     R.textLines = (int)lines.size();
     if (lines.empty()) { if (rep) *rep = R; if (outMap) outMap->clear(); return S(); }
     const int n = (int)lines.size();
-    for (auto& L : lines) { L.sym = isSymbolLine(L.t); L.head = !L.sym && isHeading(L.t, L.w); }
+    for (auto& L : lines) {
+        L.sym = isSymbolLine(L.t); L.head = !L.sym && isHeading(L.t, L.w);
+        // 문장으로 쓴 긴 회차 제목 한 줄: "제1장. 일요일 오후, 그는 …했다." (번호 바로 뒤에 마침표·쌍점) (v2.5.8)
+        if (!L.head && !L.sym && L.w <= 240) {
+            S v = visText(L.t);
+            size_t a = 0; while (a < v.size() && isWS(v[a])) ++a;
+            size_t mlen;
+            if (a < v.size() && (v[a] == 0xC81C /*제*/ || v[a] == 0x7B2C /*第*/) && chapterAt(v, a, mlen) &&
+                a + mlen + 1 < v.size() && (v[a + mlen] == '.' || v[a + mlen] == ':' || v[a + mlen] == 0xFF1A) && isWS(v[a + mlen + 1])) {
+                bool inner = false;  // 제목 안에서 문장이 끝나고 다음 글이 이어지면 제목 줄이 아니라 본문이 붙은 줄 (한 줄로 이어진 글 등)
+                for (size_t k = a + mlen + 1; k + 1 < v.size() && !inner; ++k) if (isTermChar(v[k]) && isWS(v[k + 1])) inner = true;
+                if (!inner) L.head = L.chapLong = true;
+            }
+        }
+    }
 
     // 목록·기록형 글 (접속 기록, 표처럼 칸을 나눈 줄, 같은 말로 시작하는 줄이 이어지는 목록):
     // 한 줄이 한 항목이므로 줄을 합치거나 문장마다 나누지 않고 원문 줄 그대로 둠
@@ -2419,7 +2436,10 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     };
 
     // 고정폭으로 꽉 찬 줄은 제목이 아니라 잘린 본문
-    if (wrap) for (int i = 0; i + 1 < n; ++i) if (lines[i].head && !brk[i + 1] && atLimit(lines[i], 2)) lines[i].head = false;
+    // (문장으로 쓴 긴 회차 제목이 줄바꿈 폭보다 길면 잘린 줄일 수 없으므로 제목 그대로: v2.5.8)
+    //  문장 끝(…했다.)으로 끝난 제목 줄도 그 뒤에서 끊긴 것이 아니므로 제목 그대로)
+    auto overWidth = [&](const Line& L) { return L.chapLong && (endKind(L.t) == 2 || (CW ? ccOf(L) > CW + 2 : L.rw > W + 2)); };
+    if (wrap) for (int i = 0; i + 1 < n; ++i) if (lines[i].head && !brk[i + 1] && atLimit(lines[i], 2) && !overWidth(lines[i])) lines[i].head = false;
     // 꽉 찬 줄에서 문장이 끝나지 않고 넘어온 줄도 제목이 아니라 문단의 뒷부분
     // ("…like you the best of the" / "party.\"", "…for the observer" / "--excellent for…", "…in the year" / "1887 I …")
     if (wrap)
@@ -2512,7 +2532,10 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             for (C c : b.t) if (!(c == '.' || c == '!' || c == '?' || c == 0x201D || c == 0x2019 || c == '"' || c == 0x300D || c == 0x300F)) allP = false;
             if (allP && !a.sym && !(b.t.size() >= 2 && b.t[0] == '.' && b.t[1] == '.')) return true;
         }
-        if (a.sym && b.sym) return true;  // "* *" / "*" 처럼 쪼개진 구분선
+        if (a.sym && b.sym) {  // "* *" / "*" 처럼 쪼개진 구분선만 이음 (v2.5.8: 온전한 구분선 두 줄 "-----" / "-----"은 따로 둠)
+            auto marks = [](const S& t) { int k = 0; for (C c : t) if (!isWS(c) && !isInvisible(c)) k++; return k; };
+            return marks(a.t) <= 2 || marks(b.t) <= 2;
+        }
         if (a.sym || b.sym || a.head || b.head) return false;
         if (isTableRow(a.t) || isTableRow(b.t)) return false;  // 표 줄은 잇지 않음
         // 새 목록 항목은 앞 줄에 잇지 않음. 숫자 번호("1. ")는 끊긴 문장 속 숫자일 수 있으니
@@ -3016,6 +3039,20 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         return q.kind == 0 && !q.cont && !q.fromLong && visText(q.x.t).size() <= 40 && q.x.t.find(U'\n') == S::npos;
     };
     auto tight = [&](size_t i) { return i < outP.size() && outP[i].gap == 0 && !outP[i].scene; };
+    // 구분선으로 위아래를 감싼 짧은 안내 상자(v2.5.8): "-----" / 짧은 줄 1~6개 / "-----" 가 원문에서 빈 줄 없이 붙어 있으면
+    // 상자 안은 줄만 바꾸고(빈 줄을 넣지 않음), 상자가 잇달아 있으면 상자 사이는 빈 줄로 띄움
+    std::vector<char> inBox(outP.size(), 0), boxEnd(outP.size(), 0);
+    for (size_t i = 0; i < outP.size(); ++i) {
+        if (outP[i].kind != 2) continue;
+        size_t j = i + 1, cnt = 0;
+        while (j < outP.size() && outP[j].kind != 2 && cnt < 6 && outP[j].gap == 0 && !outP[j].scene &&
+               outP[j].x.t.find(U'\n') == S::npos && visText(outP[j].x.t).size() <= 80) { ++j; ++cnt; }
+        if (cnt >= 1 && j < outP.size() && outP[j].kind == 2 && outP[j].gap == 0 && !outP[j].scene) {
+            for (size_t k = i + 1; k <= j; ++k) inBox[k] = 1;
+            boxEnd[j] = 1;
+            i = j;
+        }
+    }
     auto frameLink = [&](size_t i) {  // outP[i-1]과 outP[i] 사이
         if (i == 0 || !tight(i)) return false;
         const Para &a = outP[i - 1], &b = outP[i];
@@ -3070,8 +3107,10 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     for (size_t pi = 0; pi < outP.size(); ++pi) {
         auto& p = outP[pi];
         int f = p.x.first();
-        if (prevKind >= 0 && frameLink(pi)) {
+        if (prevKind >= 0 && (frameLink(pi) || inBox[pi])) {
             out.add(U"\n", f);
+        } else if (prevKind >= 0 && boxEnd[pi - 1] && p.kind == 2) {
+            out.add(U"\n\n", f);  // 안내 상자 다음에 바로 다음 상자
         } else if (prevKind >= 0) {
             // 원문 한 문단을 문장마다 나눈 줄 사이는 줄바꿈만, 원문 문단 사이는 빈 줄
             // 대사 앞뒤는 빈 줄로 띄움
