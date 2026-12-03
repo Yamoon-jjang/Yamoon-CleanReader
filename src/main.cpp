@@ -5052,7 +5052,7 @@ static void CreateUI() {
     g_cbEnc = MkCombo(ID_ENC, {L"원본과 같게", L"UTF-8 (BOM)", L"UTF-8", L"ANSI (CP949)", L"UTF-16"}, IniGet(L"enc", 0));
     g_cbTitle = MkCombo(ID_TITLE, {L"그대로", L"번호 통일 (제1화)", L"위아래 줄 넣기", L"번호 통일 + 위아래 줄", L"【 】로 감싸기", L"번호 통일 + 【 】"},
                         IniGet(L"title", 0));
-    g_chkSync = MkCheck(ID_SYNC, L"클릭한 곳 결과와 연동", IniGet(L"sync", 1) != 0);
+    g_chkSync = MkCheck(ID_SYNC, L"클릭 연동", IniGet(L"sync", 1) != 0);
     g_chkChg = MkCheck(ID_CHG, L"바뀐 곳 표시", IniGet(L"chgmark", 0) != 0);
     g_btnPaste = MkBtn(ID_PASTE, L"붙여넣기");
     g_btnClear = MkBtn(ID_CLEAR, L"지우기");
@@ -5128,6 +5128,7 @@ static void CreateUI() {
         AddTip(g_btnEdit, L"수정 모드", L"켜면 글을 고칠 수 있음 · 끝내기 Esc");
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
+        AddTip(g_chkSync, L"클릭 연동", L"원본에서 누른 곳을 결과의 같은 곳에 보여 줌");
         AddTip(g_btnFull, L"전체 화면", L"F11");
         FullTip();
         AddTip(g_cbVFont, L"글꼴");
@@ -5247,7 +5248,7 @@ static void Layout() {
     int nat[5] = {lwA + cwA, lwB + cwB + S(6) + ewB + S(4) + uwB, lwC + cwC, std::max(chkW1, chk3a + S(14) + chk3b),
                   std::max(lwE + cwE, titleE)};
     // 늘 한 줄: 남는 폭은 선택목록을 넓혀 고르게 채우고(너무 넓어지지는 않게), 모자라면 선택목록만 줄임 (메뉴 자리는 그대로)
-    int rowOf[5] = {0, 0, 0, 0, 0}, rows = 1, extra[5] = {0, 0, 0, 0, 0};
+    int rowOf[5] = {0, 0, 0, 0, 0}, rows = 1, extra[5] = {0, 0, 0, 0, 0}, gapAdd = 0;
     {
         int used = 0;
         for (int i = 0; i < 5; ++i) used += nat[i];
@@ -5255,8 +5256,19 @@ static void Layout() {
         g_panelNeedW = x0 + used + S(12);  // 옵션이 한 줄에 다 들어가는 창 안쪽 폭 (창 최소 폭으로 씀)
         int spare = avail - used;
         if (spare > 0) {
-            int each = std::min(spare / 4, S(90));  // 선택목록이 있는 네 묶음만 넓힘 (체크 칸 묶음은 넓혀도 의미 없음)
-            for (int i = 0; i < 5; ++i) if (i != 3) extra[i] = each;
+            // 남는 폭 (v2.5.8): 선택목록이 있는 네 묶음의 목록 폭을 먼저 고르게 맞추고(좁은 목록부터 채움),
+            // 다 같아진 뒤에는 함께 조금 더 넓히고, 그래도 남으면 묶음 사이를 넓혀 옵션 칸 전체에 고르게 펼침.
+            // (목록마다 폭이 제각각이면 한쪽으로 몰려 보임. 체크 칸 묶음은 넓혀도 의미 없음)
+            int base[5] = {cwA, cwB, cwC, 0, std::max(cwE, nat[4] - lwE)};
+            int mx = 0;
+            for (int i = 0; i < 5; ++i) if (i != 3) mx = std::max(mx, base[i]);
+            int cap = mx + S(20);  // 목록이 너무 넓어지지 않게 (나머지는 묶음 사이로)
+            auto need = [&](int L) { int t = 0; for (int i = 0; i < 5; ++i) if (i != 3) t += std::max(0, L - base[i]); return t; };
+            int lo = 0, hi = cap;  // need(L) <= spare 인 가장 큰 L
+            while (lo < hi) { int mid = (lo + hi + 1) / 2; if (need(mid) <= spare) lo = mid; else hi = mid - 1; }
+            for (int i = 0; i < 5; ++i) if (i != 3) extra[i] = std::max(0, lo - base[i]);
+            int left = spare - need(lo);
+            gapAdd = std::min(left / 4, S(48));  // 묶음 사이 4곳
         } else if (spare < 0) {  // 화면이 좁아 최소 폭보다 작을 때만: 선택목록을 조금씩 줄임 (끝은 …로)
             int need = -spare;
             int room[5] = {cwA - S(64), cwB - S(64), cwC - S(64), 0, std::max(cwE, nat[4] - lwE) - std::max(S(64), titleE - lwE)};  // 파일 묶음은 제목 줄([초기화][접기]) 폭은 남김
@@ -5270,10 +5282,10 @@ static void Layout() {
         int x = x0;
         for (int i = 0; i < 5; ++i) {
             if (i > 0) {
-                x += sepGap;
+                x += sepGap + gapAdd / 2;
                 int gy = toolH + padT;
                 g_groupSep.push_back(RECT{x, gy + S(4), x + 1, gy + blockH - S(2)});
-                x += 1 + sepGap;
+                x += 1 + sepGap + (gapAdd - gapAdd / 2);
             }
             gx[i] = x;
             x += nat[i] + extra[i];
@@ -5451,8 +5463,15 @@ static void Layout() {
         int w1 = headBtnW(g_btnPaste), w2 = headBtnW(g_btnClear);
         put(g_btnPaste, cx, by, w1, bh); cx += w1 + S(2);
         put(g_btnClear, cx, by, w2, bh); cx += w2 + S(10);
-        put(g_chkSync, cx, top + (headH - S(22)) / 2, checkW(g_chkSync), S(22));
-        g_srcMetaLeft = cx + checkW(g_chkSync) + S(8);
+        {   // [클릭 연동]: 칸 머리 오른쪽 정보 글(인코딩·크기·글자 수 등)이 잘리게 되면 이름을 숨기고 네모 칸만 둠 (v2.5.8, 이름은 풍선 도움말)
+            int metaW = MeasureW(g_smallFont, g_metaSrc) + S(8);
+            int full = MeasureW(g_uiFont, L"클릭 연동") + S(26), box = S(22);
+            bool roomy = g_metaSrc.empty() || cx + full + S(8) + metaW <= g_rcSrcHead.right - S(12);
+            setText(g_chkSync, roomy ? L"클릭 연동" : L"");
+            int cw = roomy ? full : box;
+            put(g_chkSync, cx, top + (headH - S(22)) / 2, cw, S(22));
+            g_srcMetaLeft = cx + cw + S(8);
+        }
         int dx = g_rcDstHead.left + S(12) + MeasureW(g_cardFont, L"정리 결과") + S(10);
         int w3 = headBtnW(g_btnCopyAll), w4 = headBtnW(g_btnReplace);
         put(g_btnCopyAll, dx, by, w3, bh);
