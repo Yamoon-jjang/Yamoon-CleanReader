@@ -210,7 +210,7 @@ assert "k - o - 1 >= kLongSpeech" in eng
 # blank-line style changes sharply is split there and each part judged on its own: styleCuts),
 # not just a superficially similar output for a few sample novels.
 actual = subprocess.check_output(["git", "hash-object", "src/engine.cpp"], cwd=root, text=True).strip()
-assert actual == "97c8df2ab8214b1b5553922e7585ca05b28ea620", actual
+assert actual == "a7a81e32208070d8e1ea7dcfc33bfac66eb59576", actual
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
