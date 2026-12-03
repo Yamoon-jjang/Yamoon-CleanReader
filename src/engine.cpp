@@ -1367,6 +1367,9 @@ std::vector<TM> splitChapters(const TM& x, int& count) {
 // 제목 묶음(번호 줄 + 다음 줄 부제)·제목 앞뒤 빈 줄·제목 규격화·제목 표시가 같이 씀.
 // 보이는 글자(visText)로 판단. 번호가 있는 회차는 단위를 한국어 단위 글자로 맞춰 돌려줌
 
+// 글 전체에서 "제N장 …"/"第N章 …"로 시작하는 줄의 서로 다른 번호 수 (TidyProcess가 나눠 정리하기 전에 셈, v2.5.9).
+// 큰 글은 여러 조각으로 나눠 정리하므로, 마침표 없는 긴 회차 줄을 알아볼 때 조각이 아니라 글 전체로 판단하려고 씀
+static thread_local int g_chapDistinct = 0;
 // [제목 규격화]에서 단위 글자 자리에 잠시 넣는 자리표 (글 전체를 본 뒤 TidyProcess가 실제 단위로 바꿈)
 // 글의 언어마다 자리표 묶음이 다름: 한국어 0xF8E0, 중국어 0xF8C0, 일본어 0xF8A0 (+0x10 = 글자가 바뀐 제목, + 단위 번호 0~7)
 static const C kUnitMark = 0xF8E0, kUnitMarkChanged = 0xF8F0;  // 한국어 (단위 번호: 화장회편막권부절 0~7)
@@ -1656,6 +1659,8 @@ bool splitTitleHead(const TM& x, TM& title, TM& rest, const std::vector<S>* know
         while (pe > j && isWS(v[pe - 1])) --pe;
         // 쉼표로 끝나면 제목 끝이 아니라 문장 중간 ("제1장. 일요일 오후, 그는 …" 처럼 문장으로 쓴 긴 제목): 나누지 않음
         if (pe > j && (v[pe - 1] == ',' || v[pe - 1] == 0xFF0C || v[pe - 1] == 0x3001)) return false;
+        // 이어 주는 말(…하고, …하며, …했는데)로 끝나도 문장 중간: "제2장 분량의 원고를 넘겼다고 그는 말했다." (v2.5.9)
+        if (w > 0 && wds[w - 1].conn) return false;
         if (sentenceTail(v.substr(j, pe - j))) {
             size_t b = j;
             while (b < v.size() && isWS(v[b])) ++b;
@@ -2158,20 +2163,37 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     R.textLines = (int)lines.size();
     if (lines.empty()) { if (rep) *rep = R; if (outMap) outMap->clear(); return S(); }
     const int n = (int)lines.size();
+    std::vector<std::pair<Line*, long>> longCand;  // 마침표 없이 쓴 긴 회차 줄 후보 (v2.5.9)
     for (auto& L : lines) {
         L.sym = isSymbolLine(L.t); L.head = !L.sym && isHeading(L.t, L.w);
         // 문장으로 쓴 긴 회차 제목 한 줄: "제1장. 일요일 오후, 그는 …했다." (번호 바로 뒤에 마침표·쌍점) (v2.5.8)
+        // 마침표 없이 "제1장 일요일 오후, …"로 쓴 것은 같은 꼴의 회차 줄이 글에 여럿(서로 다른 번호 2개 이상)일 때만 (v2.5.9)
+        //  — "제2장 분량의 원고를 넘겼다." 같은 본문 한 줄을 제목으로 보지 않게
         if (!L.head && !L.sym && L.w <= 240) {
             S v = visText(L.t);
             size_t a = 0; while (a < v.size() && isWS(v[a])) ++a;
             size_t mlen;
-            if (a < v.size() && (v[a] == 0xC81C /*제*/ || v[a] == 0x7B2C /*第*/) && chapterAt(v, a, mlen) &&
-                a + mlen + 1 < v.size() && (v[a + mlen] == '.' || v[a + mlen] == ':' || v[a + mlen] == 0xFF1A) && isWS(v[a + mlen + 1])) {
-                bool inner = false;  // 제목 안에서 문장이 끝나고 다음 글이 이어지면 제목 줄이 아니라 본문이 붙은 줄 (한 줄로 이어진 글 등)
-                for (size_t k = a + mlen + 1; k + 1 < v.size() && !inner; ++k) if (isTermChar(v[k]) && isWS(v[k + 1])) inner = true;
-                if (!inner) L.head = L.chapLong = true;
+            if (a < v.size() && (v[a] == 0xC81C /*제*/ || v[a] == 0x7B2C /*第*/) && chapterAt(v, a, mlen) && a + mlen + 1 < v.size()) {
+                size_t p = a + mlen;
+                bool punct = (v[p] == '.' || v[p] == ':' || v[p] == 0xFF1A) && isWS(v[p + 1]);
+                bool plain = isWS(v[p]);
+                if (punct || plain) {
+                    bool inner = false;  // 제목 안에서 문장이 끝나고 다음 글이 이어지면 제목 줄이 아니라 본문이 붙은 줄 (한 줄로 이어진 글 등)
+                    for (size_t k = p + 1; k + 1 < v.size() && !inner; ++k) if (isTermChar(v[k]) && isWS(v[k + 1])) inner = true;
+                    if (!inner) {
+                        if (punct) L.head = L.chapLong = true;
+                        else { ChapMark cm; if (parseChap(v, cm) && cm.numeric) longCand.push_back({&L, cm.num}); }
+                    }
+                }
             }
         }
+    }
+    {   // 마침표 없는 긴 회차 줄: 서로 다른 번호가 2개 이상이면 회차 제목들로 봄
+        std::vector<long> nums;
+        for (auto& c : longCand) nums.push_back(c.second);
+        std::sort(nums.begin(), nums.end());
+        nums.erase(std::unique(nums.begin(), nums.end()), nums.end());
+        if (nums.size() >= 2 || g_chapDistinct >= 2) for (auto& c : longCand) c.first->head = c.first->chapLong = true;
     }
 
     // 목록·기록형 글 (접속 기록, 표처럼 칸을 나눈 줄, 같은 말로 시작하는 줄이 이어지는 목록):
@@ -3968,7 +3990,26 @@ static std::u32string normalizeQuotes(const std::u32string& in, std::vector<std:
     conv.erase(std::unique(conv.begin(), conv.end(), [](const std::pair<size_t, C>& a, const std::pair<size_t, C>& b) { return a.first == b.first; }), conv.end());
     return w;
 }
+// 줄 첫머리가 "제N장 "/"第N章 " 꼴인 줄의 서로 다른 번호 수 (100개까지만 셈)
+static int countChapterLines(const std::u32string& in) {
+    std::vector<long> nums;
+    size_t a = 0, n = in.size();
+    while (a < n && nums.size() < 100) {
+        size_t b = in.find('\n', a); if (b == std::u32string::npos) b = n;
+        size_t k = a; while (k < b && (isWS(in[k]) || isInvisible(in[k]))) ++k;
+        if (k < b && (in[k] == 0xC81C || in[k] == 0x7B2C) && b - k <= 300) {
+            S v = visText(in.substr(k, b - k));
+            size_t mlen; ChapMark cm;
+            if (chapterAt(v, 0, mlen) && mlen < v.size() && (isWS(v[mlen]) || v[mlen] == '.' || v[mlen] == ':' || v[mlen] == 0xFF1A) &&
+                parseChap(v, cm) && cm.numeric && std::find(nums.begin(), nums.end(), cm.num) == nums.end())
+                nums.push_back(cm.num);
+        }
+        a = b + 1;
+    }
+    return (int)nums.size();
+}
 std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+    struct ChapCount { int old; ChapCount(int v) : old(g_chapDistinct) { g_chapDistinct = v; } ~ChapCount() { g_chapDistinct = old; } } chapCount{countChapterLines(inRaw)};
     // 곧은 홑따옴표(')의 닫는 것이 다음 줄 첫머리로 밀린 글도 큰따옴표와 같은 규칙으로 먼저 바로잡음
     // (그래야 아래에서 짝을 맞춰 ‘ ’로 보고 큰따옴표 대사처럼 정리함)
     std::vector<int> permQ;
