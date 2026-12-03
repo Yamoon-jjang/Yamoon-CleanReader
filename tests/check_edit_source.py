@@ -74,7 +74,7 @@ int main(int argc, char** argv) {
                         b.insert(p, m); inserted.push_back(m);
                     }
                 } else if (kind == 1) {  // 표식 글 넣기 (문단 사이 새 줄이거나 문장 가운데)
-                    size_t p = R((unsigned)b.size());
+                    size_t p = b.empty() ? 0 : R((unsigned)b.size());  // 짧은 글을 앞에서 다 지웠으면 맨 앞에
                     u32string m = U"《넣은글" + u32string(1, (char32_t)(U'가' + t * 7 + e)) + U"》";
                     if (R(2)) m = U"\n" + m + U"\n";
                     b.insert(p, m); inserted.push_back(NoSp(m));

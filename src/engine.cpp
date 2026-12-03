@@ -1107,17 +1107,30 @@ TM charStyle(const TM& in, const TidyOptions& opt, int& fixes) {
         if (opt.fullToHalf && c >= 0xFF01 && c <= 0xFF5E) {
             r.add(c - 0xFEE0, pos); fixes++; continue;
         }
-        // 따옴표
+        // 따옴표: 1 둥근 “ ” ‘ ’, 2 곧은 " ', 3 낫표 「 」 『 』, 4 꺾쇠 « » ‹ › (v2.5.8: 3·4 추가, 모든 방식이 다른 모양 따옴표도 맞춤)
         if (opt.quoteMode == 2) {
             if (c == 0x201C || c == 0x201D || c == 0x201E || c == 0x00AB || c == 0x00BB || c == 0x300C || c == 0x300D) { r.add(U'"', pos); fixes++; continue; }
-            if (c == 0x2018 || c == 0x2019 || c == 0x201A || c == 0x300E || c == 0x300F) { r.add(U'\'', pos); fixes++; continue; }
-        } else if (opt.quoteMode == 1) {
-            // 낫표 「 」『 』 → “ ” ‘ ’ (번역 소설에 남은 일본·중국식 따옴표) (v2.5.8)
-            if (c == 0x300C || c == 0x300D) { r.add(c == 0x300C ? (C)0x201C : (C)0x201D, pos); fixes++; continue; }
-            if (c == 0x300E || c == 0x300F) { r.add(c == 0x300E ? (C)0x2018 : (C)0x2019, pos); fixes++; continue; }
-            if (c == '"' && dqOK) { r.add(openNext ? (C)0x201C : (C)0x201D, pos); openNext = !openNext; fixes++; continue; }
-            if (c == '\'') {
+            if (c == 0x2018 || c == 0x2019 || c == 0x201A || c == 0x300E || c == 0x300F || c == 0x2039 || c == 0x203A) {
                 C p = i > 0 ? t[i - 1] : 0, nx = i + 1 < n ? t[i + 1] : 0;
+                r.add(U'\'', pos); if (!(c == 0x2019 && isLetterDigit(p) && isLetterDigit(nx))) fixes++; continue;
+            }
+        } else if (opt.quoteMode == 1 || opt.quoteMode == 3 || opt.quoteMode == 4) {
+            static const C kQ[5][4] = {{0, 0, 0, 0}, {0x201C, 0x201D, 0x2018, 0x2019}, {0, 0, 0, 0}, {0x300C, 0x300D, 0x300E, 0x300F}, {0xAB, 0xBB, 0x2039, 0x203A}};
+            const C* q = kQ[opt.quoteMode];
+            C p = i > 0 ? t[i - 1] : 0, nx = i + 1 < n ? t[i + 1] : 0;
+            int role = 0;  // 1 큰 여는, 2 큰 닫는, 3 작은 여는, 4 작은 닫는
+            if (c == 0x201C || c == 0x300C || c == 0xAB) role = 1;
+            else if (c == 0x201D || c == 0x300D || c == 0xBB) role = 2;
+            else if (c == 0x2018 || c == 0x300E || c == 0x2039) role = 3;
+            else if (c == 0x300F || c == 0x203A) role = 4;
+            else if (c == 0x2019) role = (isLetterDigit(p) && isLetterDigit(nx)) ? 0 : 4;  // It’s 같은 줄임표는 그대로
+            if (role) {
+                C to = q[role - 1];
+                if (to != c) fixes++;
+                r.add(to, pos); continue;
+            }
+            if (c == '"' && dqOK) { r.add(openNext ? q[0] : q[1], pos); openNext = !openNext; fixes++; continue; }
+            if (c == '\'' && opt.quoteMode == 1) {  // 짝 없는 곧은 작은따옴표('90년대 등)는 낫표·꺾쇠로 바꾸지 않음
                 if (!(isAsciiAlpha(p) && isAsciiAlpha(nx))) {  // don't 같은 영어 축약은 그대로
                     bool open = !p || p == ' ' || isOpenQuote(p) || p == '(';
                     r.add(open ? (C)0x2018 : (C)0x2019, pos); fixes++; continue;
@@ -1355,7 +1368,12 @@ std::vector<TM> splitChapters(const TM& x, int& count) {
 // 보이는 글자(visText)로 판단. 번호가 있는 회차는 단위를 한국어 단위 글자로 맞춰 돌려줌
 
 // [제목 규격화]에서 단위 글자 자리에 잠시 넣는 자리표 (글 전체를 본 뒤 TidyProcess가 실제 단위로 바꿈)
-static const C kUnitMark = 0xF8E0, kUnitMarkChanged = 0xF8F0;  // + 단위 번호(화장회편막권부절 0~7)
+// 글의 언어마다 자리표 묶음이 다름: 한국어 0xF8E0, 중국어 0xF8C0, 일본어 0xF8A0 (+0x10 = 글자가 바뀐 제목, + 단위 번호 0~7)
+static const C kUnitMark = 0xF8E0, kUnitMarkChanged = 0xF8F0;  // 한국어 (단위 번호: 화장회편막권부절 0~7)
+static const C kUnitMarkCN = 0xF8C0, kUnitMarkJP = 0xF8A0;
+static const char32_t* kUnitsKO = U"화장회편막권부절";
+static const char32_t* kUnitsCN = U"话章回篇幕卷部节";
+static const char32_t* kUnitsJP = U"話章回篇幕巻部節";
 struct ChapMark {
     bool numeric = false;  // 번호가 있는 회차 (프롤로그·외전 등은 false)
     long num = -1;
@@ -3064,6 +3082,19 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     };
     // 회차 제목 (v2.5.8): 앞뒤 본문과는 늘 빈 줄로 띄움, [제목 규격화]·[제목 표시]
     std::vector<char> chap(outP.size(), 0);
+    // [번호 통일]은 글의 언어에 맞는 꼴로: 한국어 "제N화", 중국어 "第N章", 일본어 "第N話", 영어 "Chapter N"
+    int chapScript = 0;  // 0 한국어, 1 중국어, 2 일본어, 3 영어 등 라틴 문자
+    if (opt.chapNorm) {
+        size_t hg = 0, kana = 0, han = 0, lat = 0;
+        for (size_t k = 0; k < in.size(); k += (in.size() > 400000 ? 7 : 1)) {  // 큰 글은 띄엄띄엄 세어도 충분
+            C c = in[k];
+            if (isHangulSyl(c)) hg++; else if (c >= 0x3040 && c <= 0x30FF) kana++; else if (isHan(c)) han++; else if (isAsciiAlpha(c)) lat++;
+        }
+        size_t total = hg + kana + han + lat;
+        if (hg * 3 >= total) chapScript = 0;
+        else if (han + kana >= lat) chapScript = (kana * 20 >= han + kana) ? 2 : 1;
+        else chapScript = 3;
+    }
     for (size_t i = 0; i < outP.size(); ++i) {
         if (outP[i].kind != 1 || outP[i].x.t.size() > 400) continue;
         S v = visText(outP[i].x.t);
@@ -3071,16 +3102,20 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         if (!parseChap(v, cm)) continue;
         chap[i] = 1;
         if (!opt.chapNorm || !cm.numeric || cm.num < 0) continue;
-        // "제" + 번호 + 단위(자리표 글자: 글 전체를 본 뒤 TidyProcess가 단위를 맞춰 넣음) + " " + 부제
-        static const char32_t kUnits[] = U"화장회편막권부절";
-        int ui = 0; while (kUnits[ui] && kUnits[ui] != cm.unit) ++ui;
-        if (!kUnits[ui]) continue;
+        // "제"/"第" + 번호 + 단위(자리표 글자: 글 전체를 본 뒤 TidyProcess가 단위를 맞춰 넣음) + " " + 부제. 영어는 "Chapter N 부제"
+        int ui = 0; while (kUnitsKO[ui] && kUnitsKO[ui] != cm.unit) ++ui;
+        if (!kUnitsKO[ui]) continue;
         S sub = v.substr(cm.sub, cm.subEnd - cm.sub);
-        S want = U"제" + [&] { S d; for (char c : std::to_string(cm.num)) d += (C)c; return d; }() + kUnits[ui] + (sub.empty() ? S() : U" " + sub);
+        S num; for (char c : std::to_string(cm.num)) num += (C)c;
+        static const char32_t* kEnWord[] = {U"Chapter", U"Chapter", U"Chapter", U"Chapter", U"Chapter", U"Volume", U"Part", U"Section"};
+        const char32_t* units = chapScript == 1 ? kUnitsCN : chapScript == 2 ? kUnitsJP : kUnitsKO;
+        S head = chapScript == 3 ? S(kEnWord[ui]) + U" " + num : (chapScript == 0 ? S(U"제") : S(U"第")) + num + units[ui];
+        S want = head + (sub.empty() ? S() : U" " + sub);
         S old = v; { size_t a = 0; while (a < old.size() && isWS(old[a])) ++a; size_t b = old.size(); while (b > a && isWS(old[b - 1])) --b; old = old.substr(a, b - a); }
         bool changed = want != old;
         if (changed) R.titleFixes++;
-        C mark = (changed ? kUnitMarkChanged : kUnitMark) + ui;
+        C base = chapScript == 1 ? kUnitMarkCN : chapScript == 2 ? kUnitMarkJP : kUnitMark;
+        C mark = chapScript == 3 ? 0 : base + (changed ? 0x10 : 0) + ui;  // 영어는 단위 낱말이 따로 없어 맞출 것이 없음
         outP[i].x = visApply(outP[i].x, [&](const TM& x) {
             // x: 보이는 글자만. 번호 부분(앞 꾸밈·괄호 포함)은 새 글자로, 부제는 원래 글자(위치 그대로)로
             S xv = x.t;
@@ -3088,7 +3123,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             int pos = lead < x.m.size() ? x.m[lead] : x.first();
             TM r;
             S pre = want.substr(0, want.size() - sub.size() - (sub.empty() ? 0 : 1));
-            for (size_t k = 0; k < pre.size(); ++k) r.add(k + 1 == pre.size() ? mark : pre[k], pos);
+            for (size_t k = 0; k < pre.size(); ++k) r.add((mark && k + 1 == pre.size()) ? mark : pre[k], pos);
             if (!sub.empty()) {
                 r.add(U' ', x.m[cm.sub]);
                 r.add(x.sub(cm.sub, cm.subEnd - cm.sub));
@@ -3103,7 +3138,12 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         if (i + 1 < outP.size() && outP[i + 1].kind == 2 && tight(i + 1)) return false;
         return true;
     };
-    static const char32_t kTitleRule[] = U"──────────────";
+    // 제목 위아래 점선: 제목 길이에 맞춰 (한글 한 글자 폭 = ┈ 하나, 앞뒤로 한 칸씩 더). 짧은 제목도 6개, 긴 제목도 30개까지만 (한 줄을 넘지 않게)
+    auto titleRule = [&](const TM& x) {
+        int w = widthOf(visText(x.t));
+        int n = std::min(30, std::max(6, (w + 1) / 2 + 2));
+        return S((size_t)n, (C)0x2508);
+    };
     for (size_t pi = 0; pi < outP.size(); ++pi) {
         auto& p = outP[pi];
         int f = p.x.first();
@@ -3138,11 +3178,12 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         bool mark1 = opt.titleMark == 1 && standaloneChap(pi);
         bool mark2 = opt.titleMark == 2 && standaloneChap(pi) && !chapCloseOf(firstVis(p.x.t));  // 이미 괄호로 시작하는 제목은 그대로
         int lastPos = p.x.m.empty() ? f : p.x.m.back();
-        if (mark1) { out.add(kTitleRule, f); out.add(U'\n', f); }
+        S rule = mark1 ? titleRule(p.x) : S();
+        if (mark1) { out.add(rule, f); out.add(U'\n', f); }
         if (mark2) out.add(U"【 ", f);
         out.add(p.x);
         if (mark2) out.add(U" 】", lastPos);
-        if (mark1) { out.add(U'\n', lastPos); out.add(kTitleRule, lastPos); }
+        if (mark1) { out.add(U'\n', lastPos); out.add(rule, lastPos); }
         prevKind = p.kind;
         prevDlg = p.kind == 0 && (isDialogue(p.x.t) || p.speechEnd);
         prevSpecial = pi + 1 < outP.size() && outP[pi + 1].cont && outP[pi + 1].fromLong && special(p);  // 다음 줄이 이어진 줄일 때만 필요
@@ -3963,14 +4004,14 @@ std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, 
     if (opt.chapNorm) {
         // [제목 규격화] 단위 맞추기 (v2.5.8): 글 전체에서 가장 많이 쓴 단위(화·장·회·편·막)로 맞춤.
         // 다른 단위의 번호가 그 단위 번호와 겹치면(1부 1장 … 처럼 층이 다른 단위) 그 단위는 그대로 둠. 권·부·절은 늘 그대로
-        static const char32_t kUnits[] = U"화장회편막권부절";
-        auto isMark = [](C c) { return (c >= kUnitMark && c < kUnitMark + 8) || (c >= kUnitMarkChanged && c < kUnitMarkChanged + 8); };
+        auto isMark = [](C c) { return c >= kUnitMarkJP && c < kUnitMarkJP + 0x60 && (c & 0xF) < 8; };
+        auto unitsOf = [](C c) { return c >= kUnitMark ? kUnitsKO : c >= kUnitMarkCN ? kUnitsCN : kUnitsJP; };
         std::vector<long> nums[8];
         for (size_t k = 1; k < out.size(); ++k) {
             if (!isMark(out[k]) || !isDigit(out[k - 1])) continue;
             size_t d = k; while (d > 0 && out[d - 1] >= '0' && out[d - 1] <= '9') --d;
             long v = 0; for (size_t q = d; q < k && q - d < 9; ++q) v = v * 10 + (out[q] - '0');
-            nums[(out[k] - kUnitMark) & 0xF].push_back(v);
+            nums[out[k] & 0xF].push_back(v);
         }
         int to[8] = {0, 1, 2, 3, 4, 5, 6, 7}, M = -1;
         for (int u = 0; u < 5; ++u) if (!nums[u].empty() && (M < 0 || nums[u].size() > nums[M].size())) M = u;
@@ -3988,9 +4029,9 @@ std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, 
         for (size_t k = 1; k < out.size(); ++k) {
             C c = out[k];
             if (!isMark(c) || !isDigit(out[k - 1])) continue;
-            int u = (c - kUnitMark) & 0xF;
-            if (c < kUnitMarkChanged && to[u] != u) extra++;
-            out[k] = kUnits[to[u]];
+            int u = c & 0xF;
+            if (!(c & 0x10) && to[u] != u) extra++;
+            out[k] = unitsOf(c)[to[u]];
         }
         if (rep) rep->titleFixes += extra;
     }

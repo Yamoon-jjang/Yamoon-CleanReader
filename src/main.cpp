@@ -91,7 +91,7 @@ static HWND g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_edLong, g_chkSync, g_cb
 static HWND g_btnPaste, g_btnClear, g_btnCopyAll, g_btnReplace;  // 글 칸 머리의 작은 단추
 static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글이 시작할 수 있는 곳
 static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_chkHalf, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset;
-static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 줄·【 】 (v2.5.8)
+static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
 static const wchar_t* kVersion = L"2.5.8";
 static const wchar_t* kDate = L"2026년 12월 2일";
@@ -1315,7 +1315,7 @@ static TidyOptions ReadOptions() {
     o.ellipsisMode = CbSel(g_cbEll);
     o.stripHanja = Checked(g_chkHanja);
     o.fullToHalf = Checked(g_chkHalf);
-    {   // 회차 제목: 0 그대로, 1 번호 통일, 2 위아래 줄, 3 번호 통일 + 위아래 줄, 4 【 】, 5 번호 통일 + 【 】
+    {   // 회차 제목: 0 그대로, 1 번호 통일, 2 위아래 점선, 3 번호 통일 + 위아래 점선, 4 【 】, 5 번호 통일 + 【 】
         int t = CbSel(g_cbTitle);
         o.chapNorm = t == 1 || t == 3 || t == 5;
         o.titleMark = (t == 2 || t == 3) ? 1 : (t == 4 || t == 5) ? 2 : 0;
@@ -5034,7 +5034,7 @@ static void CreateUI() {
     g_cbScene = MkCombo(ID_SCENE, {L"빈 줄 하나 더", L"* * * 넣기", L"구분 안 함"}, IniGet(L"scene", 0));
 
     g_cbIndent = MkCombo(ID_INDENT, {L"없음", L"공백 1칸", L"공백 2칸", L"전각 공백"}, IniGet(L"indent", 0));
-    g_cbQuote = MkCombo(ID_QUOTE, {L"그대로", L"둥근 “ ” ‘ ’", L"곧은 \" '"}, IniGet(L"quote", 0));
+    g_cbQuote = MkCombo(ID_QUOTE, {L"그대로", L"둥근 “ ” ‘ ’", L"곧은 \" '", L"낫표 「 」 『 』", L"꺾쇠 « » ‹ ›"}, IniGet(L"quote", 0));
     g_cbEll = MkCombo(ID_ELLIPSIS, {L"그대로", L"…", L"……", L"..."}, IniGet(L"ellipsis", 0));
 
     g_chkCollapse = MkCheck(ID_COLLAPSE, L"공백·문장부호 다듬기", IniGet(L"collapse", 1) != 0);
@@ -5050,7 +5050,7 @@ static void CreateUI() {
                           ReadEncIndexOf(IniGet(L"readenc2", IniGet(L"readenc", 0))));
     g_forceEnc = ReadEncForceOf(CbSel(g_cbReadEnc));
     g_cbEnc = MkCombo(ID_ENC, {L"원본과 같게", L"UTF-8 (BOM)", L"UTF-8", L"ANSI (CP949)", L"UTF-16"}, IniGet(L"enc", 0));
-    g_cbTitle = MkCombo(ID_TITLE, {L"그대로", L"번호 통일 (제1화)", L"위아래 줄 넣기", L"번호 통일 + 위아래 줄", L"【 】로 감싸기", L"번호 통일 + 【 】"},
+    g_cbTitle = MkCombo(ID_TITLE, {L"그대로", L"번호 통일 (제1화)", L"위아래 점선 넣기", L"번호 통일 + 위아래 점선", L"【 】로 감싸기", L"번호 통일 + 【 】"},
                         IniGet(L"title", 0));
     g_chkSync = MkCheck(ID_SYNC, L"클릭 연동", IniGet(L"sync", 1) != 0);
     g_chkChg = MkCheck(ID_CHG, L"바뀐 곳 표시", IniGet(L"chgmark", 0) != 0);
