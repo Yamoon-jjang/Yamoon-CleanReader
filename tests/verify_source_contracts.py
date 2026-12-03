@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.5.8).
+"""Build-time checks for the current release (v2.5.9).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,10 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.5.8"' in main
-assert "FILEVERSION 2,5,8,0" in rc and 'VALUE "ProductVersion", "2.5.8"' in rc
-assert "야문 클린리더 v2.5.8" in manual
+assert 'kVersion = L"2.5.9"' in main
+assert "FILEVERSION 2,5,9,0" in rc and 'VALUE "ProductVersion", "2.5.9"' in rc
+assert "야문 클린리더 v2.5.9" in manual
+assert "29. v2.5.9" in manual and manual.index("28. v2.5.8") < manual.index("29. v2.5.9")
 assert "28. v2.5.8" in manual and manual.index("27. v2.5.7") < manual.index("28. v2.5.8")
 assert "27. v2.5.7" in manual and manual.index("26. v2.5.6") < manual.index("27. v2.5.7")
 assert "26. v2.5.6" in manual and manual.index("25. v2.5.5") < manual.index("26. v2.5.6")
@@ -368,3 +369,9 @@ assert "j->srcChars = CountChars(*j->text);" in main and "Thousands(j.outChars)"
 assert (root / ".github/release-notes/v2.5.8.md").exists()
 print("v2.5.7 source contracts (edit commit + position map, original-name batch save): PASS")
 print("v2.5.8 source contracts (chapter titles, title options, reading-mode title emphasis): PASS")
+# v2.5.9: 번호 통일은 글의 언어에 맞게, 제목 점선은 제목 길이에 맞게, 따옴표 낫표·꺾쇠
+assert "int chapScript = 0;" in eng and 'static const char32_t* kUnitsCN = U"话章回篇幕卷部节";' in eng
+assert "auto titleRule = [&](const TM& x)" in eng and "std::min(30, std::max(6," in eng
+assert 'L"낫표 「 」 『 』", L"꺾쇠 « » ‹ ›"' in main
+assert (root / ".github/release-notes/v2.5.9.md").exists()
+print("v2.5.9 source contracts (language-aware numbering, sized dotted rules, quote styles): PASS")
