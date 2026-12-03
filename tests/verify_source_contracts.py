@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.5.7).
+"""Build-time checks for the current release (v2.5.8).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,10 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.5.7"' in main
-assert "FILEVERSION 2,5,7,0" in rc and 'VALUE "ProductVersion", "2.5.7"' in rc
-assert "야문 클린리더 v2.5.7" in manual
+assert 'kVersion = L"2.5.8"' in main
+assert "FILEVERSION 2,5,8,0" in rc and 'VALUE "ProductVersion", "2.5.8"' in rc
+assert "야문 클린리더 v2.5.8" in manual
+assert "28. v2.5.8" in manual and manual.index("27. v2.5.7") < manual.index("28. v2.5.8")
 assert "27. v2.5.7" in manual and manual.index("26. v2.5.6") < manual.index("27. v2.5.7")
 assert "26. v2.5.6" in manual and manual.index("25. v2.5.5") < manual.index("26. v2.5.6")
 assert "25. v2.5.5" in manual and manual.index("24. v2.5.4") < manual.index("25. v2.5.5")
@@ -209,7 +210,7 @@ assert "k - o - 1 >= kLongSpeech" in eng
 # blank-line style changes sharply is split there and each part judged on its own: styleCuts),
 # not just a superficially similar output for a few sample novels.
 actual = subprocess.check_output(["git", "hash-object", "src/engine.cpp"], cwd=root, text=True).strip()
-assert actual == "dfc8f4f441a62f4b78a5fa3e7e9f1d7133aa366d", actual
+assert actual == "97c8df2ab8214b1b5553922e7585ca05b28ea620", actual
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -346,4 +347,24 @@ bs = body("static void BwStart() {")
 assert "if (!SameDir(DirOf(b.path), g_bwDir)) continue;" in bs and "return;" in bs[bs.index("SameDir"):]
 assert (root / ".github/release-notes/v2.5.7.md").exists()
 assert (root / "tests/check_edit_source.py").exists()
+# v2.5.8: 회차 제목 — 번호 줄 다음 줄의 부제 합치기, 제목과 본문 사이 늘 빈 줄, 번호 통일·위아래 줄·【 】 (정리 결과는 tests/run_cases.py가 확인)
+assert "bool parseChap(const S& v, ChapMark& cm)" in eng and "lines[i + 1].subT = true;" in eng
+assert "if ((chap[pi] && prevKind == 0) || (chap[pi - 1] && p.kind == 0)) blank = true;" in eng
+assert "kUnitMarkChanged" in eng and "if (opt.chapNorm) {" in eng  # 단위 맞추기는 글 전체를 본 뒤 (TidyProcess)
+assert "bool chapNorm" in head and "int  titleMark" in head and "int  titleFixes" in head and "int  mdFixes" in head
+assert "TM stripBold(const TM& in, int& fixes)" in eng and "if (opt.removeJunk && p.kind != 2) p.x = stripBold(p.x, R.mdFixes);" in eng
+ro = body("static TidyOptions ReadOptions() {")
+assert "o.chapNorm = t == 1 || t == 3 || t == 5;" in ro and "o.titleMark = (t == 2 || t == 3) ? 1 : (t == 4 || t == 5) ? 2 : 0;" in ro
+assert 'IniSet(L"title", CbSel(g_cbTitle));' in main and "sel(g_cbTitle, 0);" in main
+assert "case ID_ELLIPSIS: case ID_TITLE:" in main
+assert "sum.titleFixes += r.titleFixes; sum.mdFixes += r.mdFixes;" in main and "sum.titleFixes += r.titleFixes; sum.mdFixes += r.mdFixes;" in eng
+# 읽기 모드 회차 제목 강조: 보이는 부분만, 수정 모드에서는 지움, 글자 크기는 그대로(줄 나눔·쪽 넘김 위치 그대로)
+ce = body("static void ChapEmphTick() {")
+assert "if (fresh && g_ce.lo >= 0 && first >= g_ce.lo && last <= g_ce.hi) return;" in ce and "!g_readEdit" in ce
+assert "            ChapEmphTick();  // 회차 제목 강조 (v2.5.8: 보이는 부분만)" in main  # 읽기 모드 타이머(읽은 곳 %)와 함께
+assert "SetSize" not in body("static void ChapEmphSet(")
+# 칸 머리 글자 수 (뒤에서 정리할 때는 정리 스레드에서 셈)
+assert "j->srcChars = CountChars(*j->text);" in main and "Thousands(j.outChars)" in main
+assert (root / ".github/release-notes/v2.5.8.md").exists()
 print("v2.5.7 source contracts (edit commit + position map, original-name batch save): PASS")
+print("v2.5.8 source contracts (chapter titles, title options, reading-mode title emphasis): PASS")

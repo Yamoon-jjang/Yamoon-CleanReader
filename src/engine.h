@@ -13,9 +13,12 @@ struct TidyOptions {
     int  sceneMode   = 0;    // 장면 전환(원문에서 드물게 더 넓힌 문단 간격): 0 빈 줄 하나 더, 1 "* * *" 넣기, 2 구분 안 함
     int  indent      = 0;    // 0 없음, 1 공백 1칸, 2 공백 2칸, 3 전각 공백
     bool collapseSp  = true; // 공백·문장부호 다듬기 (연속 공백, 문장부호 앞 공백, 마침표 뒤 공백 누락 등)
-    bool removeJunk  = false; // 쪽 번호 줄, HTML 찌꺼기(&nbsp; <br>), 주소만 있는 줄, 반복 머리글 줄 제거
+    bool removeJunk  = false; // 쪽 번호 줄, HTML 찌꺼기(&nbsp; <br>), 마크다운 굵게 표시(**글**), 주소만 있는 줄, 반복 머리글 줄 제거
+    // 회차 제목 (v2.5.8)
+    bool chapNorm    = false; // 회차 표시를 "제N화"/"제N장" 꼴로 맞춤 (1화, [제2화], 第三章, Chapter 4 …). 부제는 그대로
+    int  titleMark   = 0;     // 회차 제목 표시: 0 없음(앞뒤 빈 줄만), 1 위아래 줄(──), 2 【 】로 감싸기
     // 특수문자
-    int  quoteMode   = 0;    // 따옴표: 0 그대로, 1 둥근 “ ” ‘ ’, 2 곧은 " '
+    int  quoteMode   = 0;    // 따옴표: 0 그대로, 1 둥근 “ ” ‘ ’, 2 곧은 " ' (1·2는 낫표 「」『』도 바꿈)
     int  ellipsisMode = 0;   // 말줄임표: 0 그대로, 1 …, 2 ……, 3 ...
     bool stripHanja  = false; // 괄호 속 한자 지우기: 학교(學校) -> 학교, 學校(학교) -> 학교
     bool fullToHalf  = false; // 전각 영문·숫자·기호 -> 반각 (ＡＢＣ１２３！ -> ABC123!)
@@ -49,6 +52,8 @@ struct TidyReport {
     int  replaceHits  = 0;   // 사용자 치환 적용 수 (정규식 포함)
     int  jamoFixes    = 0;   // 자모가 분리된 한글을 합친 수
     int  chapterBreaks = 0;  // 이어진 글 속에서 회차 제목 앞을 나눈 수
+    int  titleFixes   = 0;   // 규격화한 회차 제목 수 (v2.5.8)
+    int  mdFixes      = 0;   // 지운 마크다운 굵게 표시(**) 수 (v2.5.8)
     int  sceneBreaks  = 0;   // 장면 전환으로 보고 간격을 유지한 곳 수
     bool unevenGaps   = false; // 문단 간격이 제각각이라 하나로 통일함
     bool listLike     = false; // 목록·기록형 글: 줄 그대로 둠
