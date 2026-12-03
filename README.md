@@ -115,6 +115,8 @@
 - 글자 단위로 잘린 줄(`익 / 숙한`)은 붙이고, 단어 단위로 잘린 줄은 띄어서 합치기
 - 서술 중간에 박힌 대사를 새 줄로 떼기, 대사 뒤 같은 줄의 서술은 붙여 두기
 - 회차 · 장 제목 인식 — `제1화`, `[2화]`, `【3장】`, `<외전>`, `《프롤로그》` — 수량 표현(`2장 분량의`)과는 구별
+- 회차 제목 정리 — 다음 줄로 떨어진 부제는 제목에 합치고(`제2장` / `두번째 이야기` → `제2장 두번째 이야기`), 제목과 본문 사이는 늘 빈 줄로. 한 소설 안에서 제목 쓰는 방식이 섞여 있어도 같은 모양으로. 경계가 애매하면 부제를 자르지 않고 원문 그대로
+- 회차 제목 옵션 — **번호 통일**(`1화` · `[제2화]` · `第三章` · `Chapter 4` → `제N화` · `제N장`, 층이 다른 단위는 섞지 않음), 제목 위아래 줄(`──────────────`), `【 】`로 감싸기
 - 꾸밈 제목(`──────` / 제목 / `──────`), 장면 구분선, 가운데 정렬 머리말 보존
 - 글 끝 덧붙임(`PS:`, `작가의 말`, `후기:`) 앞에서 문단 나누기
 - 다국어 정리 — 문단마다 언어를 판단해 그 언어의 문장 · 대사 규칙으로 정리 ([여러 나라 글도 그 언어답게](#여러-나라-글도-그-언어답게))
@@ -123,7 +125,8 @@
 - 연속 공백 · 전각 공백 · 탭 · 한글 채움 문자 정리, 문장부호 앞 공백 제거, 빠진 공백 넣기
 - `ㅋㅋ` · `ㅎㅎ` · `ㅠㅠ`처럼 문장 끝에 붙인 말은 앞 문장에 붙여 두기
 - 분리된 자모 결합, 글자마다 띄어 쓴 글 복원, 괄호 속 한자 삭제, 전각 → 반각
-- 쪽 번호 · 반복 머리글 · 광고 · 주소 줄 · HTML 찌꺼기 제거(웹 주소가 든 홍보 줄, 되풀이되는 "선작·추천 부탁" 줄 포함), 사용자 규칙(정규식 포함)
+- 쪽 번호 · 반복 머리글 · 광고 · 주소 줄 · HTML 찌꺼기 제거(웹 주소가 든 홍보 줄, 되풀이되는 "선작·추천 부탁" 줄, AI·번역기가 남긴 마크다운 굵게 표시 `**글**` 포함), 사용자 규칙(정규식 포함)
+- 따옴표 모양 통일 — 둥근 `“ ”` 또는 곧은 `" "`로 (번역 소설에 남은 낫표 `「 」` `『 』`도 함께)
 - **바뀐 곳 표시** — 정리하며 지운 글자는 원본 칸에 분홍, 원문과 달라진 글자는 결과 칸에 연두로 (화면에 보이는 부분만 칠해 큰 글도 빠름)
 
 **파일**
@@ -131,13 +134,13 @@
 - 확장자가 아니라 **파일 내용으로** 텍스트인지 확인 (옛 `.cap` 파일도 열림)
 - **EPUB 전자책** — 본문 글을 차례대로 꺼내 정리 · 읽기 (DRM이 걸린 책 제외, 추가 프로그램 없이 직접 처리)
 - 최대 100MB, 여러 파일 한꺼번에 변환, 원본은 그대로 두고 `_정리.txt`로 따로 저장 (여러 파일 정리는 다른 폴더에 원래 이름 그대로 저장도 가능)
-- 원본 칸에서 클릭한 곳이 결과 칸의 같은 위치로 따라가는 연동 보기
+- 원본 칸에서 클릭한 곳이 결과 칸의 같은 위치로 따라가는 연동 보기, 두 칸 머리에 글자 수(띄어쓰기 제외) 표시
 - 찾기 · 바꾸기 — **조사 맞춤**(이름을 바꾸면 은/는 · 이/가 · 을/를 · 과/와 · 아/야 · (으)로 · 이라고 · 이었다 …를 새 이름의 받침에 맞춤), **찾은 곳 목록**(번호 · 위치 % · 회차 · 앞뒤 글, 고르면 이동), 여러 줄 칸으로 빈 줄 개수까지 바꾸기. 같은 조건의 반복 검색 결과 재사용으로 지연을 줄임. **큰 파일의 정리 미리보기에서는 바꾸기 버튼을 누르면 먼저 동의를 받고, 승인 시 검색 조건을 유지한 채 읽기 모드로 전환해 작업을 수행**
 - 최근 파일 20개 — 몇 %까지 읽었는지 함께 표시. 옮겨지거나 지워진 파일은 회색으로 표시(목록에는 남아 있어 드라이브를 다시 연결하면 바로 열림). 켜 두면 프로그램을 켤 때 마지막 글을 읽던 곳에서 이어서 엶
 
 **읽기**
 - 글꼴 · 크기(9~28) · 굵게 · 문단 들여쓰기 · 줄 간격(좁게~아주 넓게) · 여백, 배색 9가지(아이보리 · 세피아 · 보호 녹색 · 저녁 앰버 · 어두운 화면 · 전자잉크 …) + 사용자 지정 색
-- 클릭 · Space · 마우스 휠 단추 · 옆 단추 쪽 넘김, 자동 넘김, 읽던 위치 기억, 목차(빠진 · 겹친 회차 번호 알림, 목차 복사 · 글 앞에 목차 넣기), 읽기 화면에서 바로 고치는 수정 모드, 파일별 책갈피, 전체 화면, Ctrl+휠 글자 크기. 일반 휠은 Windows의 스크롤 줄 수 설정을 따르면서 즉시 이동하여 고속 휠의 잔여 스크롤 문제를 개선
+- 클릭 · Space · 마우스 휠 단추 · 옆 단추 쪽 넘김, 자동 넘김, 읽던 위치 기억, 목차(빠진 · 겹친 회차 번호 알림, 목차 복사 · 글 앞에 목차 넣기), 읽기 화면에서 바로 고치는 수정 모드, 회차 제목 강조(배색에 맞춘 색 · 짧은 제목은 굵게, 화면에서만), 파일별 책갈피, 전체 화면, Ctrl+휠 글자 크기. 일반 휠은 Windows의 스크롤 줄 수 설정을 따르면서 즉시 이동하여 고속 휠의 잔여 스크롤 문제를 개선
 - 밝은 · 어두운 테마(시스템 설정 따라가기 포함), 고해상도(DPI) 화면 대응
 - 창 위치 · 크기 기억 — 다시 켜면 마지막에 놓아둔 자리에 그대로 열림 (보조 모니터 포함)
 
@@ -179,8 +182,9 @@ Instead of blindly removing line breaks, it first analyzes how the whole file br
 
 - **Paragraph restoration** — detects blank-line, hard-wrapped, fixed-width (old mobile TXT), single-line and list-style text; keeps multi-line dialogue together and leaves poems, lyrics and letters intact
 - **Chapter detection** — finds chapter titles even when buried inside a single long line, and builds a table of contents
+- **Chapter titles** — joins a subtitle that fell onto the next line, always separates titles from the text with a blank line, and can optionally unify chapter numbering (`1화`, `[제2화]`, `第三章`, `Chapter 4` → `제N화`/`제N장`) and frame titles with rules or `【 】`; titles are highlighted in reading mode
 - **Korean-specific fixes** — joins decomposed jamo (NFD text from macOS), restores text spaced out letter by letter, removes Hanja in parentheses, converts full-width to half-width
-- **Web text cleanup** — removes page numbers, repeated headers, ads and HTML leftovers (`&nbsp;`, `<br>`), plus custom regex rules
+- **Web text cleanup** — removes page numbers, repeated headers, ads, HTML leftovers (`&nbsp;`, `<br>`) and Markdown bold markers (`**text**`), plus custom regex rules
 - **Multilingual** — the script of each paragraph is detected first, then the matching rules are applied: Chinese and Japanese sentences without spaces (`。！？`), abbreviations in English and European languages (`Mr.`, `p. m.`, `Np.`, `т.е.`), quotes such as `« »`, `„ “`, `»…«` and dash dialogue (`— Да! — сказал он.`), plus Greek `;`, Arabic `؟`, Hindi `।` and Burmese `။`; Thai line breaks are kept. Mixed-language files work, and Korean results are unaffected
 - **Encoding auto-detection** — UTF-8, UTF-16, CP949/EUC-KR, Johab, Shift-JIS, EUC-JP, GBK/GB18030, Big5, Windows-1250 to 1258, KOI8-R, Windows-874
 - **Reading mode** — click, Space or the mouse wheel/side buttons to turn pages, timed auto page turning, remembers your reading position and the window position and size, bookmarks, a table of contents that flags missing or duplicated chapter numbers and can be copied or inserted at the top of the text (volumes and chapters indented by level), an edit mode for fixing text right in the reader, 9 color schemes (including an e-ink style), paragraph indent, adjustable font, size, line spacing and margins, full-screen mode, dark theme

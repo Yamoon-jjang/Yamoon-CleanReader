@@ -249,6 +249,7 @@ struct Line {
     bool dz = false;    // 이 줄 뒤의 빈 줄 1개는 문단 구분이 아니라 끊긴 줄 사이 (글 일부만 "줄마다 빈 줄"인 구간)
     bool lj = false;    // 이 줄 둘레에 끊긴 줄이 많음 (글 일부만 끊긴 구간): 글 전체 판정과 상관없이 이음
     int  run = 0;       // 빈 줄 없이 이어진 줄 묶음의 줄 수
+    bool subT = false;  // 바로 앞 회차 번호 줄("제2장")의 부제 줄 — 번호 줄과 한 줄로 합침 (v2.5.8)
 };
 
 // ---------- 문장 나누기 ----------
@@ -1107,9 +1108,12 @@ TM charStyle(const TM& in, const TidyOptions& opt, int& fixes) {
         }
         // 따옴표
         if (opt.quoteMode == 2) {
-            if (c == 0x201C || c == 0x201D || c == 0x201E || c == 0x00AB || c == 0x00BB) { r.add(U'"', pos); fixes++; continue; }
-            if (c == 0x2018 || c == 0x2019 || c == 0x201A) { r.add(U'\'', pos); fixes++; continue; }
+            if (c == 0x201C || c == 0x201D || c == 0x201E || c == 0x00AB || c == 0x00BB || c == 0x300C || c == 0x300D) { r.add(U'"', pos); fixes++; continue; }
+            if (c == 0x2018 || c == 0x2019 || c == 0x201A || c == 0x300E || c == 0x300F) { r.add(U'\'', pos); fixes++; continue; }
         } else if (opt.quoteMode == 1) {
+            // 낫표 「 」『 』 → “ ” ‘ ’ (번역 소설에 남은 일본·중국식 따옴표) (v2.5.8)
+            if (c == 0x300C || c == 0x300D) { r.add(c == 0x300C ? (C)0x201C : (C)0x201D, pos); fixes++; continue; }
+            if (c == 0x300E || c == 0x300F) { r.add(c == 0x300E ? (C)0x2018 : (C)0x2019, pos); fixes++; continue; }
             if (c == '"' && dqOK) { r.add(openNext ? (C)0x201C : (C)0x201D, pos); openNext = !openNext; fixes++; continue; }
             if (c == '\'') {
                 C p = i > 0 ? t[i - 1] : 0, nx = i + 1 < n ? t[i + 1] : 0;
@@ -1122,6 +1126,39 @@ TM charStyle(const TM& in, const TidyOptions& opt, int& fixes) {
         r.add(c, pos);
     }
     (void)lc; (void)rc;
+    return r;
+}
+
+// 마크다운 굵게 표시: "**글**" -> "글" (v2.5.8, [쪽 번호·광고·HTML 제거]를 켰을 때). 문단 안에서 짝이 맞는 것만
+// (여는 ** 뒤·닫는 ** 앞은 글자, 사이 300자 안). 별표가 셋 이상 이어진 곳(*** 구분선, ****)은 건드리지 않음
+TM stripBold(const TM& in, int& fixes) {
+    const S& t = in.t;
+    if (t.size() < 5 || t.find(U"**") == S::npos) return in;
+    std::vector<size_t> at;  // 정확히 별표 두 개인 자리
+    for (size_t k = 0; k + 1 < t.size(); ++k) {
+        if (t[k] != '*' || t[k + 1] != '*') continue;
+        if ((k > 0 && t[k - 1] == '*') || (k + 2 < t.size() && t[k + 2] == '*')) { while (k + 1 < t.size() && t[k + 1] == '*') ++k; continue; }
+        at.push_back(k); ++k;
+    }
+    auto solid = [&](size_t k) { return k < t.size() && !isWS(t[k]) && !isInvisible(t[k]); };
+    std::vector<char> del;
+    int pairs = 0;
+    auto canOpen = [&](size_t a) {  // 여는 **: 앞이 줄 처음·띄어쓰기·문장부호 (글자·숫자 바로 뒤는 "2**3", "글씨**다"처럼 여는 것이 아님)
+        size_t k = a; while (k > 0 && isInvisible(t[k - 1])) --k;
+        return solid(a + 2) && (k == 0 || !isLetterDigit(t[k - 1]));
+    };
+    for (size_t q = 0; q + 1 < at.size();) {
+        size_t a = at[q], b = at[q + 1];
+        if (canOpen(a) && b > a + 2 && b - a <= 300 && solid(b - 1)) {
+            if (del.empty()) del.assign(t.size(), 0);
+            del[a] = del[a + 1] = del[b] = del[b + 1] = 1;
+            pairs++; q += 2;
+        } else ++q;
+    }
+    if (!pairs) return in;
+    TM r; r.t.reserve(t.size()); r.m.reserve(t.size());
+    for (size_t k = 0; k < t.size(); ++k) if (!del[k]) r.add(t[k], in.m[k]);
+    fixes += pairs;
     return r;
 }
 
@@ -1312,11 +1349,188 @@ std::vector<TM> splitChapters(const TM& x, int& count) {
     return out;
 }
 
+// ---------- 회차 제목 줄 알아보기 (v2.5.8) ----------
+// 제목 묶음(번호 줄 + 다음 줄 부제)·제목 앞뒤 빈 줄·제목 규격화·제목 표시가 같이 씀.
+// 보이는 글자(visText)로 판단. 번호가 있는 회차는 단위를 한국어 단위 글자로 맞춰 돌려줌
+
+// [제목 규격화]에서 단위 글자 자리에 잠시 넣는 자리표 (글 전체를 본 뒤 TidyProcess가 실제 단위로 바꿈)
+static const C kUnitMark = 0xF8E0, kUnitMarkChanged = 0xF8F0;  // + 단위 번호(화장회편막권부절 0~7)
+struct ChapMark {
+    bool numeric = false;  // 번호가 있는 회차 (프롤로그·외전 등은 false)
+    long num = -1;
+    C unit = 0;            // 화 장 권 부 회 편 막 절 (번호 회차만)
+    size_t sub = 0;        // 부제가 시작하는 곳 (없으면 subEnd와 같음)
+    size_t subEnd = 0;     // 부제가 끝나는 곳 (제목 전체를 감싼 괄호의 닫는 괄호 앞)
+};
+static bool chapIn(C c, const char32_t* set) { for (; *set; ++set) if (*set == c) return true; return false; }
+static int hanNumVal(C c) {
+    static const char32_t* d = U"零一二三四五六七八九";
+    for (int k = 0; d[k]; ++k) if (d[k] == c) return k;
+    if (c == 0x3007 /*〇*/ || c == 0x25CB) return 0;
+    if (c == 0x4E24 /*两*/ || c == 0x5169 /*兩*/) return 2;
+    return -1;
+}
+// 한자 숫자 (第一百零三章 → 103). 못 읽으면 -1
+static long hanNumber(const S& v, size_t a, size_t b) {
+    long total = 0, sec = 0, cur = 0;
+    bool any = false;
+    for (size_t k = a; k < b; ++k) {
+        C c = v[k];
+        int d = hanNumVal(c);
+        if (d >= 0) { cur = d; any = true; continue; }
+        long mul = c == 0x5341 /*十*/ ? 10 : c == 0x767E /*百*/ ? 100 : c == 0x5343 /*千*/ ? 1000 : 0;
+        if (mul) { sec += (cur ? cur : 1) * mul; cur = 0; any = true; continue; }
+        if (c == 0x4E07 /*万*/ || c == 0x842C /*萬*/) { total += (sec + cur) * 10000; sec = cur = 0; any = true; continue; }
+        return -1;
+    }
+    return any ? total + sec + cur : -1;
+}
+static long romanNumber(const S& v, size_t a, size_t b) {
+    long r = 0, prev = 0;
+    for (size_t k = b; k > a; --k) {
+        C c = v[k - 1];
+        long x = c == 'I' ? 1 : c == 'V' ? 5 : c == 'X' ? 10 : c == 'L' ? 50 : c == 'C' ? 100 : c == 'D' ? 500 : c == 'M' ? 1000 : 0;
+        if (!x) return -1;
+        if (x < prev) r -= x; else { r += x; prev = x; }
+    }
+    return r > 0 ? r : -1;
+}
+// 회차 표시 뒤: 줄 끝, 띄어쓰기, 구두점, 닫는 괄호
+static bool chapEdge(const S& v, size_t j) {
+    if (j >= v.size()) return true;
+    C c = v[j];
+    return isWS(c) || chapIn(c, U".:：．。、,，-–—―~～·・!！?？)）]］】>＞〉》」』〕|/");
+}
+static C chapCloseOf(C c) {
+    switch (c) {
+        case '[': return ']'; case 0xFF3B: return 0xFF3D; case 0x3010: return 0x3011; case '<': return '>';
+        case 0x3008: return 0x3009; case 0x300A: return 0x300B; case 0xFF1C: return 0xFF1E; case 0x3014: return 0x3015;
+        default: return 0;
+    }
+}
+// v(보이는 글자) 맨 앞이 회차 표시인가. 번호 회차: 제1화 · 1화 · 第一章 · 第3話 · Chapter 4 · Ch. IV · EP 3 · Part 2 · [제1화] · 【3화】 …
+// 번호 없는 회차: 프롤로그 · 에필로그 · 외전 · 서장 · 종장 · 序章 · Prologue …
+bool parseChap(const S& v, ChapMark& cm) {
+    size_t n = v.size(), i = 0;
+    while (i < n && isWS(v[i])) ++i;
+    if (i >= n) return false;
+    C open = 0, close = chapCloseOf(v[i]);
+    if (close) { open = v[i]; ++i; while (i < n && isWS(v[i])) ++i; }
+    size_t j = i;
+    bool ok = false;
+    auto korUnit = [](C u) -> C {
+        switch (u) {
+            case 0xD654: case 0x8A71: case 0x8BDD: case 0x56DE: case 0x96C6: return 0xD654;  // 화 話 话 回 集
+            case 0xC7A5: case 0x7AE0: return 0xC7A5;                                        // 장 章
+            case 0xAD8C: case 0x5377: case 0x5DFB: return 0xAD8C;                           // 권 卷 巻
+            case 0xBD80: case 0x90E8: return 0xBD80;                                        // 부 部
+            case 0xD68C: return 0xD68C;                                                     // 회
+            case 0xD3B8: case 0x7BC7: return 0xD3B8;                                        // 편 篇
+            case 0xB9C9: case 0x5E55: return 0xB9C9;                                        // 막 幕
+            case 0xC808: case 0x8282: case 0x7BC0: return 0xC808;                           // 절 节 節
+            default: return 0;
+        }
+    };
+    // 1) 제/第 + 숫자 + 단위, 또는 숫자 + 단위
+    if (j < n && (v[j] == 0xC81C /*제*/ || v[j] == 0x7B2C /*第*/ || isDigit(v[j]))) {
+        bool je = !isDigit(v[j]);
+        bool di = je && v[j] == 0x7B2C;
+        size_t k = je ? j + 1 : j;
+        while (je && k < n && isWS(v[k])) ++k;
+        size_t d = k;
+        long num = 0;
+        while (k < n && isDigit(v[k]) && k - d < 6) { num = num * 10 + (v[k] <= '9' ? v[k] - '0' : v[k] - 0xFF10); ++k; }
+        bool han = false;
+        if (k == d && je) {
+            while (k < n && (hanNumVal(v[k]) >= 0 || chapIn(v[k], U"十百千万萬"))) ++k;
+            num = k > d ? hanNumber(v, d, k) : -1;
+            han = num >= 0;
+        }
+        if (k > d && num >= 0 && !(k < n && isDigit(v[k]))) {
+            size_t u = k;
+            while (u < n && isWS(v[u]) && u - k < 2) ++u;
+            C ku = u < n ? korUnit(v[u]) : 0;
+            bool cjkUnit = u < n && v[u] >= 0x4E00 && v[u] <= 0x9FFF;
+            if (ku && (!han || cjkUnit)) {
+                // 제 없이 "3장", "2부"는 수량 표현("3장 분량")과 헷갈리므로 화·話·回·章만 (제목 줄 안에서만 부르지만 한 번 더 막음)
+                bool unitOk = je || chapIn(v[u], U"화話话回章장");
+                // 第一章我… 처럼 단위 뒤에 바로 붙여 쓴 제목은 한자 단위만 허용
+                bool edge = chapEdge(v, u + 1) || (di && cjkUnit);
+                if (unitOk && edge) { cm.numeric = true; cm.num = num; cm.unit = ku; j = u + 1; ok = true; }
+            }
+        }
+    }
+    // 2) Chapter / Ch. / Episode / EP / Part / Volume / Vol. / Book + 숫자·로마 숫자
+    if (!ok && j < n && isAsciiAlpha(v[j])) {
+        static const char* kw[] = {"chapter", "chap.", "ch.", "episode", "ep.", "ep", "part", "volume", "vol.", "book", nullptr};
+        static const C ku[] = {0xC7A5, 0xC7A5, 0xC7A5, 0xD654, 0xD654, 0xD654, 0xBD80, 0xAD8C, 0xAD8C, 0xAD8C};
+        for (int q = 0; kw[q] && !ok; ++q) {
+            size_t kl = 0; while (kw[q][kl]) ++kl;
+            if (!startsWithCI(v.substr(j, kl), kw[q])) continue;
+            size_t k = j + kl;
+            bool dot = kw[q][kl - 1] == '.';
+            if (!dot && k < n && !isWS(v[k]) && !isDigit(v[k]) && v[k] != '.' && v[k] != '#') continue;  // party, chapters, epic
+            while (k < n && (isWS(v[k]) || v[k] == '.' || v[k] == '#')) ++k;
+            size_t d = k;
+            long num = 0;
+            while (k < n && isDigit(v[k]) && k - d < 6) { num = num * 10 + (v[k] <= '9' ? v[k] - '0' : v[k] - 0xFF10); ++k; }
+            if (k == d) { while (k < n && chapIn(v[k], U"IVXLCDM") && k - d < 8) ++k; num = k > d ? romanNumber(v, d, k) : -1; }
+            if (k == d || num < 0 || !chapEdge(v, k)) continue;
+            cm.numeric = true; cm.num = num; cm.unit = ku[q]; j = k; ok = true;
+        }
+    }
+    // 3) 번호 없는 회차 낱말
+    if (!ok) {
+        for (const char32_t* w : {U"프롤로그", U"에필로그", U"외전", U"서장", U"종장", U"서막", U"번외", U"序章", U"楔子", U"尾声", U"尾聲",
+                                  U"番外", U"终章", U"終章", U"プロローグ", U"エピローグ"}) {
+            size_t wl = std::char_traits<char32_t>::length(w);
+            if (j + wl <= n && v.compare(j, wl, w) == 0 && (chapEdge(v, j + wl) || isDigit(v[j + wl]))) { j += wl; ok = true; break; }
+        }
+        if (!ok) for (const char* w : {"prologue", "epilogue", "interlude"}) {
+            size_t wl = 0; while (w[wl]) ++wl;
+            if (startsWithCI(v.substr(j, wl), w) && chapEdge(v, j + wl)) { j += wl; ok = true; break; }
+        }
+        if (ok) { while (j < n && isDigit(v[j])) ++j; }  // 외전1
+    }
+    if (!ok) return false;
+    size_t end = n;
+    while (end > j && isWS(v[end - 1])) --end;
+    if (open) {
+        size_t k = j;
+        while (k < n && isWS(v[k])) ++k;
+        if (k < n && v[k] == close) j = k + 1;               // [제1화] 각성
+        else if (end > j && v[end - 1] == close) --end;      // 【제1화 각성】
+        else return false;
+    }
+    while (j < end && (isWS(v[j]) || chapIn(v[j], U".:：．-–—―~～|·・)）"))) ++j;  // 번호 뒤 구분 부호
+    while (end > j && isWS(v[end - 1])) --end;
+    cm.sub = j; cm.subEnd = end;
+    return true;
+}
+// 받침 ㅆ + 다(했다·였다·갔다), 니다(합니다): 마침표가 빠진 본문 문장 끝으로 봄 (제목 끝으로 보지 않음)
+static bool sentenceTail(const S& t) {
+    size_t k = t.size();
+    while (k > 0 && (isWS(t[k - 1]) || isInvisible(t[k - 1]))) --k;
+    if (k < 2 || t[k - 1] != 0xB2E4 /*다*/) return false;
+    C p = t[k - 2];
+    return (isHangulSyl(p) && (p - 0xAC00) % 28 == 20) || p == 0xB2C8 /*니*/;
+}
+
 // 문장 조각 나누기: 보이는 글자로 판단하고, 조각 사이의 보이지 않는 글자는 앞 조각 끝에 붙여 보존
 std::vector<TM> splitUnits(const TM& x, int startQ = 0) {
     S v; std::vector<size_t> idx;
     visProject(x.t, v, idx);
     std::vector<Range> rs = splitSentences(v, startQ);
+    // "제2장. 두번째 이야기 …"처럼 회차 번호 뒤의 마침표·쌍점은 문장 끝이 아님 (제목과 본문의 경계를 모를 때 번호만 떨어지지 않게) (v2.5.8)
+    if (rs.size() >= 2) {
+        S first = v.substr(rs[0].a, rs[0].len);
+        C e = lastVis(first);
+        ChapMark cm;
+        if ((e == '.' || e == ':' || e == 0xFF1A || e == 0xFF0E) && parseChap(first, cm) && cm.sub >= cm.subEnd) {
+            rs[0].len = rs[1].a + rs[1].len - rs[0].a;
+            rs.erase(rs.begin() + 1);
+        }
+    }
     std::vector<TM> units;
     if (rs.empty()) { units.push_back(x); return units; }
     size_t prevEnd = 0;
@@ -1339,7 +1553,7 @@ std::vector<TM> splitUnits(const TM& x, int startQ = 0) {
 
 // 회차 제목 뒤에 본문이 이어진 문단: "제1화 비 오는 밤 비가 내렸다. …" -> 제목 / 본문
 // 제목 끝은 모르므로, 본문 첫 문장의 주어(…이/가/은/는/께서)가 나오기 직전까지를 제목으로 봄
-bool splitTitleHead(const TM& x, TM& title, TM& rest) {
+bool splitTitleHead(const TM& x, TM& title, TM& rest, const std::vector<S>* known = nullptr) {
     S v; std::vector<size_t> idx;
     visProject(x.t, v, idx);
     size_t i = 0;
@@ -1348,7 +1562,23 @@ bool splitTitleHead(const TM& x, TM& title, TM& rest) {
     if (i >= v.size() || !chapterAt(v, i, mlen, true)) return false;  // "2장 분량의…" 같은 수량 표현은 제외
     S head = v.substr(i, std::min<size_t>(mlen, 4));
     if (head[0] == 'P' || head[0] == 'p' || head[0] == 0xCD94 /*추*/ || head[0] == 0xC791 /*작*/ || head[0] == 0xD6C4 /*후*/) return false;  // 덧붙임 글
+    // 같은 글의 다른 곳(글 앞 목차, 자기 줄에 따로 쓴 회차 제목)에 이 제목이 그대로 있으면 그 끝이 제목 끝 (v2.5.8)
+    if (known) {
+        for (const S& k : *known) {
+            if (k.size() + i >= v.size() || v.compare(i, k.size(), k) != 0 || !isWS(v[i + k.size()])) continue;
+            size_t b = i + k.size();
+            while (b < v.size() && isWS(v[b])) ++b;
+            if (b >= v.size()) continue;
+            size_t cut = idx[b];
+            title = x.sub(0, cut);
+            rest = x.sub(cut, x.t.size() - cut);
+            trimTailWS(title);
+            return !visText(title.t).empty() && !rest.t.empty();
+        }
+    }
     size_t j = i + mlen;
+    // "제1장. 이것은…" "제1화: 시작…" 처럼 번호 바로 뒤의 마침표·쌍점은 문장 끝이 아니라 제목의 일부 (v2.5.8)
+    while (j < v.size() && (v[j] == '.' || v[j] == ':' || v[j] == 0xFF1A || v[j] == 0xFF0E)) ++j;
     // 첫 문장 끝
     size_t end = j;
     while (end < v.size() && !isTermChar(v[end])) ++end;
@@ -1395,11 +1625,22 @@ bool splitTitleHead(const TM& x, TM& title, TM& rest) {
     for (int want = 2; want <= 4 && ws == SIZE_MAX; ++want) {
         bool dirty = false;  // 앞에 이어 주는 말이나 목적어가 있었나
         for (size_t q = 0; q < wds.size(); ++q) {
-            if (wds[q].kind == want && !dirty) { ws = wds[q].ws; w = (int)q; break; }
+            // 목적격·부사격(…을/를/에/에서/으로)은 부제 안에도 흔해("낯선 곳에서 눈을 뜨다") 번호 바로 뒤 낱말일 때만 본문 시작으로 봄 (v2.5.8)
+            if (wds[q].kind == want && !dirty && (want != 3 || q == 0)) { ws = wds[q].ws; w = (int)q; break; }
             if (wds[q].conn || wds[q].kind == 3) dirty = true;
         }
     }
     if (ws == SIZE_MAX || w > 6) return false;
+    // 제목이 될 부분이 "…했다", "…합니다"로 끝나면 부제가 아니라 마침표가 빠진 본문 첫 문장: 번호만 제목 (v2.5.8)
+    if (w > 0) {
+        size_t pe = ws;
+        while (pe > j && isWS(v[pe - 1])) --pe;
+        if (sentenceTail(v.substr(j, pe - j))) {
+            size_t b = j;
+            while (b < v.size() && isWS(v[b])) ++b;
+            ws = b; w = 0;
+        }
+    }
     size_t cut = idx[ws];  // 원래 글에서 본문 시작 위치
     title = x.sub(0, cut);
     rest = x.sub(cut, x.t.size() - cut);
@@ -2191,6 +2432,34 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         !isOpenQuote(firstVis(lines[0].t)) && lastVis(lines[0].t) != ',' && lastVis(lines[0].t) != 0xFF0C &&  // 대사 첫 줄·쉼표로 끝난 줄은 제목 아님
         !(wrap && isFull(lines[0], &lines[1])) && (lines[0].w <= 30 || lines[1].gap >= 1))
         lines[0].head = true;
+    // 회차 번호만 있는 줄("제2장", "3화", "[Chapter 4]") 다음 줄의 짧은 부제: 본문에 이어 붙이지 않고 제목으로 묶음 (v2.5.8)
+    // 부제로 보는 줄: 짧고(30자 안), 문장부호로 끝나지 않고, 대사·목록·조사로 끝난 줄·"…했다"로 끝난 줄이 아님.
+    // 번호 줄과 빈 줄 없이 붙어 있거나(줄마다 빈 줄인 글 포함), 빈 줄을 사이에 두고 그 뒤도 빈 줄로 떨어져 있어야 함
+    if (!listLike) {
+        static const S contEnd = U"게서로를을이가은는의와과고며면도만께에한인된던할및든나랑";
+        for (int i = 0; i + 1 < n; ++i) {
+            const Line &a = lines[i], &b = lines[i + 1];
+            if (!a.head || a.sym || b.sym || a.subT) continue;
+            S av = visText(a.t);
+            ChapMark ca;
+            if (!parseChap(av, ca) || ca.sub < ca.subEnd) continue;  // 번호(와 괄호·부호)만 있는 줄
+            S bv = visText(b.t);
+            ChapMark cb;
+            if (parseChap(bv, cb)) continue;                          // 다음 줄도 회차 (목차)
+            size_t vis = 0;
+            for (C c : bv) if (!isWS(c)) vis++;
+            C x = lastVis(bv);
+            bool apart = i + 2 >= n || lines[i + 2].gap >= 1;  // 부제 줄 뒤가 빈 줄: 문장이 이어지는 줄이 아님 ("낯선 곳에서" 같은 부제도 됨)
+            if (vis == 0 || vis > 30 || b.w > 60 || endKind(bv) != 0 || isOpenQuote(firstVis(bv)) || x == ',' || x == 0xFF0C ||
+                (!apart && isHangulSyl(x) && contEnd.find(x) != S::npos) || sentenceTail(bv) || isListItemStart(b.t) || isTableRow(b.t))
+                continue;
+            bool near = !brk[i + 1] || (b.gap == 1 && (i + 2 >= n || lines[i + 2].gap >= 1));
+            if (!near) continue;
+            if (wrap && (atLimit(b, 2) || (i + 2 < n && !brk[i + 2] && isFull(b, &lines[i + 2])))) continue;  // 고정폭으로 잘린 본문
+            lines[i + 1].head = true;
+            lines[i + 1].subT = true;
+        }
+    }
 
     // 4) 들여쓰기 = 문단 시작?
     int indentMin = cut ? 2 : 1, ci = 0;
@@ -2359,7 +2628,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         }
     }
     // 6) 문단 만들기
-    struct Para { TM x; int kind; int gap = 0; bool scene = false; bool noScene = false; bool cont = false; bool soft = false; int startQ = 0; bool fromLong = false; bool inQuote = false; bool speechCont = false; bool speechEnd = false; bool fromBlock = false; };  // fromBlock: 빈 줄 없이 길게 이어진 문장 줄 덩어리에서 문단으로 뗀 줄 (원문 간격 0 — 장면 전환 판정에서 뺌)  // speechCont/End: 긴 대사를 나눈 둘째 줄부터 / 마지막 줄  // inQuote: 문단 전체가 대사 속(닫는 따옴표는 뒤 문단에)  // fromLong: 원래 400자가 넘던 문단(한 줄 글 등)에서 나온 조각  // soft: 빈 줄로 문단을 나눈 글의 문단 안 줄바꿈  // cont: 앞 조각과 같은 원문 문단(문장마다 나눈 것)  // kind: 0 본문, 1 제목, 2 구분선
+    struct Para { TM x; int kind; int gap = 0; bool scene = false; bool noScene = false; bool cont = false; bool soft = false; int startQ = 0; bool fromLong = false; bool inQuote = false; bool speechCont = false; bool speechEnd = false; bool fromBlock = false; bool subT = false; };  // fromBlock: 빈 줄 없이 길게 이어진 문장 줄 덩어리에서 문단으로 뗀 줄 (원문 간격 0 — 장면 전환 판정에서 뺌)  // speechCont/End: 긴 대사를 나눈 둘째 줄부터 / 마지막 줄  // inQuote: 문단 전체가 대사 속(닫는 따옴표는 뒤 문단에)  // fromLong: 원래 400자가 넘던 문단(한 줄 글 등)에서 나온 조각  // soft: 빈 줄로 문단을 나눈 글의 문단 안 줄바꿈  // cont: 앞 조각과 같은 원문 문단(문장마다 나눈 것)  // kind: 0 본문, 1 제목, 2 구분선
     auto lineTM = [&](const Line& L) { TM r; r.t = L.t; r.m = L.m; return r; };
     std::vector<Para> paras;
     {
@@ -2378,11 +2647,27 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
                 cur.soft = (listLike || (blockStyle && !longBlock[i])) && lines[i].gap == 0;
                 cur.fromBlock = blockStyle && longBlock[i] && lines[i].gap == 0;
                 cur.noScene = lines[i].afterJunk;
+                cur.subT = lines[i].subT;
                 parts = 1;
             }
         }
         if (parts > 1) cur.kind = 0;
         paras.push_back(std::move(cur));
+    }
+    // 회차 번호 줄 + 부제 줄 → 한 줄 ("제2장" / "두번째 이야기" → "제2장 두번째 이야기") (v2.5.8)
+    {
+        std::vector<Para> tmp;
+        tmp.reserve(paras.size());
+        for (auto& p : paras) {
+            if (p.subT && p.kind == 1 && !tmp.empty() && tmp.back().kind == 1) {
+                tmp.back().x.add(U' ', p.x.first());
+                tmp.back().x.add(p.x);
+                continue;
+            }
+            p.subT = false;
+            tmp.push_back(std::move(p));
+        }
+        paras.swap(tmp);
     }
     std::vector<Line>().swap(lines);  // 큰 파일 메모리 절약: 줄 정보는 더 쓰지 않음
 
@@ -2428,6 +2713,21 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
 
     // 두 칸 공백 문단 나누기 (긴 문단만)
     {
+        // 자기 줄에 따로 쓴 회차 제목(글 앞 목차 포함): 본문과 한 줄에 붙은 같은 제목의 끝을 정확히 찾는 데 씀 (v2.5.8)
+        std::vector<S> known;
+        for (auto& p : paras) {
+            if (p.kind != 1 || known.size() >= 4000) continue;
+            S v = visText(p.x.t);
+            size_t a = 0; while (a < v.size() && isWS(v[a])) ++a;
+            size_t b = v.size(); while (b > a && isWS(v[b - 1])) --b;
+            if (b - a > 80) continue;
+            v = v.substr(a, b - a);
+            ChapMark cm;
+            if (parseChap(v, cm) && cm.sub < cm.subEnd) known.push_back(v);
+        }
+        std::sort(known.begin(), known.end(), [](const S& x, const S& y) { return x.size() != y.size() ? x.size() > y.size() : x < y; });
+        known.erase(std::unique(known.begin(), known.end()), known.end());
+        const std::vector<S>* kp = known.empty() ? nullptr : &known;
         std::vector<Para> tmp;
         for (auto& p : paras) {
             if (p.kind == 0 && !listLike && (int)p.x.t.size() > 30) {
@@ -2445,7 +2745,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
                         np.startQ = first ? p.startQ : 0;
                         first = false;
                         TM tt, rr;
-                        if (splitTitleHead(np.x, tt, rr)) {  // 제목과 본문을 나눔
+                        if (splitTitleHead(np.x, tt, rr, kp)) {  // 제목과 본문을 나눔
                             Para tp = np; tp.x = tt; tp.kind = 1;
                             tmp.push_back(tp);
                             Para bp{rr, 0, 0};
@@ -2457,7 +2757,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
                 }
             } else {
                 TM tt, rr;
-                if (p.kind == 0 && splitTitleHead(p.x, tt, rr)) {  // 짧은 문단도 "제2화 만남 아침이 밝았다." 이면 제목과 본문을 나눔
+                if (p.kind == 0 && splitTitleHead(p.x, tt, rr, kp)) {  // 짧은 문단도 "제2화 만남 아침이 밝았다." 이면 제목과 본문을 나눔
                     Para tp = p; tp.x = tt; tp.kind = 1;
                     Para bp{rr, 0, 0};
                     tmp.push_back(tp);
@@ -2617,6 +2917,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         if (opt.collapseSp)
             p.x = (p.kind == 0) ? visApply(p.x, [&](const TM& v) { return fixSpacing(v, R.spaceFixes, R.letterSpaced, p.startQ); })
                                 : visApply(p.x, [](const TM& v) { return collapseSpaces(v); });
+        if (opt.removeJunk && p.kind != 2) p.x = stripBold(p.x, R.mdFixes);
         if (opt.quoteMode || opt.ellipsisMode || opt.stripHanja || opt.fullToHalf) p.x = charStyle(p.x, opt, R.charFixes);
         if (!opt.replaces.empty()) p.x = visApply(p.x, [&](const TM& v) { return applyReplaces(v, opt, R.replaceHits); });
         if (!rx.empty()) p.x = visApply(p.x, [&](const TM& v) { return applyRegexTM(v, rx, R.replaceHits); });
@@ -2724,6 +3025,48 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             return a.kind == 1 || (i >= 2 && outP[i - 2].kind == 2 && tight(i - 1));
         return false;
     };
+    // 회차 제목 (v2.5.8): 앞뒤 본문과는 늘 빈 줄로 띄움, [제목 규격화]·[제목 표시]
+    std::vector<char> chap(outP.size(), 0);
+    for (size_t i = 0; i < outP.size(); ++i) {
+        if (outP[i].kind != 1 || outP[i].x.t.size() > 400) continue;
+        S v = visText(outP[i].x.t);
+        ChapMark cm;
+        if (!parseChap(v, cm)) continue;
+        chap[i] = 1;
+        if (!opt.chapNorm || !cm.numeric || cm.num < 0) continue;
+        // "제" + 번호 + 단위(자리표 글자: 글 전체를 본 뒤 TidyProcess가 단위를 맞춰 넣음) + " " + 부제
+        static const char32_t kUnits[] = U"화장회편막권부절";
+        int ui = 0; while (kUnits[ui] && kUnits[ui] != cm.unit) ++ui;
+        if (!kUnits[ui]) continue;
+        S sub = v.substr(cm.sub, cm.subEnd - cm.sub);
+        S want = U"제" + [&] { S d; for (char c : std::to_string(cm.num)) d += (C)c; return d; }() + kUnits[ui] + (sub.empty() ? S() : U" " + sub);
+        S old = v; { size_t a = 0; while (a < old.size() && isWS(old[a])) ++a; size_t b = old.size(); while (b > a && isWS(old[b - 1])) --b; old = old.substr(a, b - a); }
+        bool changed = want != old;
+        if (changed) R.titleFixes++;
+        C mark = (changed ? kUnitMarkChanged : kUnitMark) + ui;
+        outP[i].x = visApply(outP[i].x, [&](const TM& x) {
+            // x: 보이는 글자만. 번호 부분(앞 꾸밈·괄호 포함)은 새 글자로, 부제는 원래 글자(위치 그대로)로
+            S xv = x.t;
+            size_t lead = 0; while (lead < xv.size() && isWS(xv[lead])) ++lead;
+            int pos = lead < x.m.size() ? x.m[lead] : x.first();
+            TM r;
+            S pre = want.substr(0, want.size() - sub.size() - (sub.empty() ? 0 : 1));
+            for (size_t k = 0; k < pre.size(); ++k) r.add(k + 1 == pre.size() ? mark : pre[k], pos);
+            if (!sub.empty()) {
+                r.add(U' ', x.m[cm.sub]);
+                r.add(x.sub(cm.sub, cm.subEnd - cm.sub));
+            }
+            return r;
+        });
+    }
+    auto standaloneChap = [&](size_t i) {  // 목차처럼 회차 제목이 잇달아 있지 않고, 원문에서 이미 구분선으로 꾸민 제목도 아님
+        if (!chap[i]) return false;
+        if ((i > 0 && chap[i - 1]) || (i + 1 < outP.size() && chap[i + 1])) return false;
+        if (i > 0 && outP[i - 1].kind == 2 && tight(i)) return false;
+        if (i + 1 < outP.size() && outP[i + 1].kind == 2 && tight(i + 1)) return false;
+        return true;
+    };
+    static const char32_t kTitleRule[] = U"──────────────";
     for (size_t pi = 0; pi < outP.size(); ++pi) {
         auto& p = outP[pi];
         int f = p.x.first();
@@ -2740,6 +3083,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             bool joinLine = p.soft || p.speechCont || (p.cont && !dlgNear && !extra);
             // 제목·구분선 앞뒤는 빈 줄로 띄우되, 원문에서 빈 줄 없이 붙여 쓴 곳(soft)은 원문대로 줄만 바꿈
             bool blank = (opt.paraSep == 0 && !joinLine) || ((p.kind != 0 || prevKind != 0) && !p.soft);
+            if ((chap[pi] && prevKind == 0) || (chap[pi - 1] && p.kind == 0)) blank = true;  // 회차 제목과 본문 사이는 늘 빈 줄 (v2.5.8)
             if (p.scene && opt.sceneMode == 1) {
                 out.add(U"\n\n* * *\n\n", f);  // 장면 전환 표시
             } else {
@@ -2752,7 +3096,14 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             else if (opt.indent == 2) out.add(U"  ", f);
             else if (opt.indent == 3) out.add(U"　", f);
         }
+        bool mark1 = opt.titleMark == 1 && standaloneChap(pi);
+        bool mark2 = opt.titleMark == 2 && standaloneChap(pi) && !chapCloseOf(firstVis(p.x.t));  // 이미 괄호로 시작하는 제목은 그대로
+        int lastPos = p.x.m.empty() ? f : p.x.m.back();
+        if (mark1) { out.add(kTitleRule, f); out.add(U'\n', f); }
+        if (mark2) out.add(U"【 ", f);
         out.add(p.x);
+        if (mark2) out.add(U" 】", lastPos);
+        if (mark1) { out.add(U'\n', lastPos); out.add(kTitleRule, lastPos); }
         prevKind = p.kind;
         prevDlg = p.kind == 0 && (isDialogue(p.x.t) || p.speechEnd);
         prevSpecial = pi + 1 < outP.size() && outP[pi + 1].cont && outP[pi + 1].fromLong && special(p);  // 다음 줄이 이어진 줄일 때만 필요
@@ -3570,6 +3921,40 @@ std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, 
             if (it != conv.end() && it->first == (size_t)m[k]) out[k] = it->second;
         }
     }
+    if (opt.chapNorm) {
+        // [제목 규격화] 단위 맞추기 (v2.5.8): 글 전체에서 가장 많이 쓴 단위(화·장·회·편·막)로 맞춤.
+        // 다른 단위의 번호가 그 단위 번호와 겹치면(1부 1장 … 처럼 층이 다른 단위) 그 단위는 그대로 둠. 권·부·절은 늘 그대로
+        static const char32_t kUnits[] = U"화장회편막권부절";
+        auto isMark = [](C c) { return (c >= kUnitMark && c < kUnitMark + 8) || (c >= kUnitMarkChanged && c < kUnitMarkChanged + 8); };
+        std::vector<long> nums[8];
+        for (size_t k = 1; k < out.size(); ++k) {
+            if (!isMark(out[k]) || !isDigit(out[k - 1])) continue;
+            size_t d = k; while (d > 0 && out[d - 1] >= '0' && out[d - 1] <= '9') --d;
+            long v = 0; for (size_t q = d; q < k && q - d < 9; ++q) v = v * 10 + (out[q] - '0');
+            nums[(out[k] - kUnitMark) & 0xF].push_back(v);
+        }
+        int to[8] = {0, 1, 2, 3, 4, 5, 6, 7}, M = -1;
+        for (int u = 0; u < 5; ++u) if (!nums[u].empty() && (M < 0 || nums[u].size() > nums[M].size())) M = u;
+        if (M >= 0) {
+            std::vector<long> mm = nums[M];
+            std::sort(mm.begin(), mm.end());
+            for (int u = 0; u < 5; ++u) {
+                if (u == M || nums[u].empty()) continue;
+                bool overlap = false;
+                for (long v : nums[u]) if (std::binary_search(mm.begin(), mm.end(), v)) { overlap = true; break; }
+                if (!overlap) to[u] = M;
+            }
+        }
+        int extra = 0;
+        for (size_t k = 1; k < out.size(); ++k) {
+            C c = out[k];
+            if (!isMark(c) || !isDigit(out[k - 1])) continue;
+            int u = (c - kUnitMark) & 0xF;
+            if (c < kUnitMarkChanged && to[u] != u) extra++;
+            out[k] = kUnits[to[u]];
+        }
+        if (rep) rep->titleFixes += extra;
+    }
     if (outMap) {
         if (!permQ.empty()) for (int& v : m) if (v >= 0 && (size_t)v < permQ.size()) v = permQ[v];
         outMap->swap(m);
@@ -3603,7 +3988,7 @@ static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt
         sum.indentMarks |= r.indentMarks; sum.joined |= r.joined; sum.longestLine = std::max(sum.longestLine, r.longestLine);
         sum.spaceFixes += r.spaceFixes; sum.pageNumLines += r.pageNumLines; sum.htmlFixes += r.htmlFixes; sum.letterSpaced |= r.letterSpaced;
         sum.wideGapBreaks += r.wideGapBreaks; sum.junkLines += r.junkLines; sum.charFixes += r.charFixes; sum.replaceHits += r.replaceHits;
-        sum.jamoFixes += r.jamoFixes; sum.chapterBreaks += r.chapterBreaks; sum.sceneBreaks += r.sceneBreaks; sum.unevenGaps |= r.unevenGaps;
+        sum.jamoFixes += r.jamoFixes; sum.chapterBreaks += r.chapterBreaks; sum.titleFixes += r.titleFixes; sum.mdFixes += r.mdFixes; sum.sceneBreaks += r.sceneBreaks; sum.unevenGaps |= r.unevenGaps;
     }
     out += '\n';
     map.push_back((int)in.size());
