@@ -5512,21 +5512,19 @@ static void Layout() {
         g_panelNeedW = x0 + used + S(12);  // 옵션이 한 줄에 다 들어가는 창 안쪽 폭 (창 최소 폭으로 씀)
         int spare = avail - used;
         if (spare > 0) {
-            // 남는 폭 (v2.5.8): 선택목록이 있는 네 묶음의 목록 폭을 먼저 고르게 맞추고(좁은 목록부터 채움),
-            // 다 같아진 뒤에는 함께 조금 더 넓히고, 그래도 남으면 묶음 사이를 넓혀 옵션 칸 전체에 고르게 펼침.
-            // (목록마다 폭이 제각각이면 한쪽으로 몰려 보임. 체크 칸 묶음은 넓혀도 의미 없음)
-            int base[5] = {cwA, cwB, cwC, 0, std::max(cwE, nat[4] - lwE)};
+            // 남는 폭 (v2.6.0): 다섯 묶음의 폭을 같게 맞춤 (좁은 묶음부터 채움). 선택목록 묶음은 목록이 넓어지고,
+            // 체크 칸 묶음([다듬기])은 오른쪽에 여유가 생겨 좁고 빽빽해 보이지 않음. 원래 더 넓은 묶음은 그 폭 그대로.
+            // 아주 넓은 화면에서는 묶음이 너무 넓어지지 않게 하고, 남는 폭은 묶음 사이로.
+            int room = spare;
+            for (int i = 0; i < 5; ++i) room += nat[i];  // 묶음들이 나눠 쓸 수 있는 폭
             int mx = 0;
-            for (int i = 0; i < 5; ++i) if (i != 3) mx = std::max(mx, base[i]);
-            int cap = mx + S(20);  // 목록이 너무 넓어지지 않게 (나머지는 묶음 사이로)
-            auto need = [&](int L) { int t = 0; for (int i = 0; i < 5; ++i) if (i != 3) t += std::max(0, L - base[i]); return t; };
-            int lo = 0, hi = cap;  // need(L) <= spare 인 가장 큰 L
-            while (lo < hi) { int mid = (lo + hi + 1) / 2; if (need(mid) <= spare) lo = mid; else hi = mid - 1; }
-            for (int i = 0; i < 5; ++i) if (i != 3) extra[i] = std::max(0, lo - base[i]);
-            int left = spare - need(lo);
-            int fileMore = std::min(left / 2, S(28));  // v2.6.0: 제목 줄에 단추가 셋인 파일 묶음에 먼저 조금 더 (좁아 보이지 않게)
-            extra[4] += fileMore;
-            left -= fileMore;
+            for (int i = 0; i < 5; ++i) mx = std::max(mx, nat[i]);
+            int cap = std::max(mx + S(60), S(460));
+            auto total = [&](int T) { int t = 0; for (int i = 0; i < 5; ++i) t += std::max(nat[i], T); return t; };
+            int lo = 0, hi = cap;  // total(T) <= room 인 가장 큰 T
+            while (lo < hi) { int mid = (lo + hi + 1) / 2; if (total(mid) <= room) lo = mid; else hi = mid - 1; }
+            for (int i = 0; i < 5; ++i) extra[i] = std::max(0, lo - nat[i]);
+            int left = room - total(lo);
             gapAdd = std::min(left / 4, S(48));  // 묶음 사이 4곳
         } else if (spare < 0) {  // 화면이 좁아 최소 폭보다 작을 때만: 선택목록을 조금씩 줄임 (끝은 …로)
             int need = -spare;
