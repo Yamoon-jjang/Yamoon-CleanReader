@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
     TidyOptions opt;
     // 사례 폴더의 options.txt에 적은 옵션 (없으면 기본 옵션): --junk = "쪽 번호·광고·HTML 제거" 켬
     //   --chapnorm = 제목 규격화, --mark1 / --mark2 = 제목 표시(위아래 줄 / 【 】), --quote1 / --quote2 / --quote3 / --quote4 = 따옴표 둥근 / 곧은 / 낫표 / 꺾쇠,
-    //   --parasep1 = 문단 사이 줄바꿈만
+    //   --parasep1 = 문단 사이 줄바꿈만, --scene1 = 장면 전환 표시 넣기, --scenemark=글자, --rulelen=칸 수 (고급 설정)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--junk") opt.removeJunk = true;
@@ -47,6 +47,9 @@ int main(int argc, char** argv) {
         else if (a == "--quote3") opt.quoteMode = 3;
         else if (a == "--quote4") opt.quoteMode = 4;
         else if (a == "--parasep1") opt.paraSep = 1;
+        else if (a == "--scene1") opt.sceneMode = 1;                                  // 장면 전환: 표시 넣기
+        else if (a.rfind("--scenemark=", 0) == 0) opt.sceneMark = Dec(a.substr(12));   // 장면 전환 표시 (고급 설정)
+        else if (a.rfind("--rulelen=", 0) == 0) opt.ruleLen = std::stoi(a.substr(10)); // 제목 점선 칸 수 (고급 설정)
     }
     TidyReport rep;
     std::cout << Enc(TidyProcess(Dec(in), opt, &rep));
