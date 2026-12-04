@@ -124,7 +124,7 @@
 **다듬기**
 - 연속 공백 · 전각 공백 · 탭 · 한글 채움 문자 정리, 문장부호 앞 공백 제거, 빠진 공백 넣기
 - `ㅋㅋ` · `ㅎㅎ` · `ㅠㅠ`처럼 문장 끝에 붙인 말은 앞 문장에 붙여 두기
-- 분리된 자모 결합, 글자마다 띄어 쓴 글 복원, 괄호 속 한자 삭제, 전각 → 반각
+- 분리된 자모 결합, 글자마다 띄어 쓴 글 복원, 괄호 속 한자 삭제, 전각 → 반각(고급 설정)
 - 쪽 번호 · 반복 머리글 · 광고 · 주소 줄 · HTML 찌꺼기 제거(웹 주소가 든 홍보 줄, 되풀이되는 "선작·추천 부탁" 줄, AI·번역기가 남긴 마크다운 굵게 표시 `**글**` 포함), 사용자 규칙(정규식 포함)
 - 따옴표 모양 통일 — 둥근 `“ ”` · 곧은 `" "` · 낫표 `「 」` · 꺾쇠 `« »` 가운데 하나로 (다른 모양의 따옴표도 함께 맞춤)
 - **바뀐 곳 표시** — 정리하며 지운 글자는 원본 칸에 분홍, 원문과 달라진 글자는 결과 칸에 연두로 (화면에 보이는 부분만 칠해 큰 글도 빠름)
@@ -136,6 +136,7 @@
 - 최대 100MB, 여러 파일 한꺼번에 변환, 원본은 그대로 두고 `_정리.txt`로 따로 저장 (여러 파일 정리는 다른 폴더에 원래 이름 그대로 저장도 가능)
 - 원본 칸에서 클릭한 곳이 결과 칸의 같은 위치로 따라가는 연동 보기, 두 칸 머리에 글자 수(띄어쓰기 제외) 표시
 - 찾기 · 바꾸기 — **조사 맞춤**(이름을 바꾸면 은/는 · 이/가 · 을/를 · 과/와 · 아/야 · (으)로 · 이라고 · 이었다 …를 새 이름의 받침에 맞춤), **찾은 곳 목록**(번호 · 위치 % · 회차 · 앞뒤 글, 고르면 이동), 여러 줄 칸으로 빈 줄 개수까지 바꾸기. 같은 조건의 반복 검색 결과 재사용으로 지연을 줄임. **큰 파일의 정리 미리보기에서는 바꾸기 버튼을 누르면 먼저 동의를 받고, 승인 시 검색 조건을 유지한 채 읽기 모드로 전환해 작업을 수행**
+- **고급 설정** — 화면에 두지 않은 설정(긴 문단 기준 글자 수, 제목 점선 길이, 장면 전환 표시 `* * *` → `~~~` · `◇ ◇ ◇` 등, 전각 → 반각, 최근 파일 수, 읽던 곳 기억 수, 자동 넘김 간격 추가)은 옵션 칸의 **[설정]** 단추로 여는 `YamoonCleanReader_고급설정.ini`에서 바꿈. 항목마다 설명이 붙어 있고, 다시 켜면 적용. [초기화]에서 옵션만 또는 고급 설정까지 되돌리기
 - 최근 파일 20개 — 몇 %까지 읽었는지 함께 표시. 옮겨지거나 지워진 파일은 회색으로 표시(목록에는 남아 있어 드라이브를 다시 연결하면 바로 열림). 켜 두면 프로그램을 켤 때 마지막 글을 읽던 곳에서 이어서 엶
 
 **읽기**
@@ -164,7 +165,7 @@
 
 자세한 사용법은 함께 들어 있는 `README.txt`, 바로 시험해 볼 수 있는 예제는 `samples` 폴더에 있습니다.
 
-> **새 버전으로 바꿀 때** — 설정(창 위치 · 크기, 옵션, 보기 설정, 최근 파일, 읽던 곳)은 exe 옆 `YamoonCleanReader.ini`에 저장됩니다. 새 버전을 다른 폴더에 풀었다면 예전 폴더의 이 파일을 새 폴더로 복사해 두세요. 예전 폴더를 그냥 지우면 설정이 처음 상태로 돌아갑니다.
+> **새 버전으로 바꿀 때** — 설정(창 위치 · 크기, 옵션, 보기 설정, 최근 파일, 읽던 곳)은 exe 옆 `YamoonCleanReader.ini`에 저장됩니다. 새 버전을 다른 폴더에 풀었다면 예전 폴더의 이 파일(고급 설정을 바꿔 썼다면 `YamoonCleanReader_고급설정.ini`도)을 새 폴더로 복사해 두세요. 예전 폴더를 그냥 지우면 설정이 처음 상태로 돌아갑니다.
 
 ## 소스에서 빌드하기
 
@@ -183,13 +184,14 @@ Instead of blindly removing line breaks, it first analyzes how the whole file br
 - **Paragraph restoration** — detects blank-line, hard-wrapped, fixed-width (old mobile TXT), single-line and list-style text; keeps multi-line dialogue together and leaves poems, lyrics and letters intact
 - **Chapter detection** — finds chapter titles even when buried inside a single long line, and builds a table of contents
 - **Chapter titles** — joins a subtitle that fell onto the next line, always separates titles from the text with a blank line, and can optionally unify chapter numbering in the text's own language (`제N화` for Korean, `第N章`/`第N話` for Chinese/Japanese, `Chapter N` for English) and frame titles with fixed-length dotted rules that fit on a phone screen or `【 】`; titles are highlighted in reading mode
-- **Korean-specific fixes** — joins decomposed jamo (NFD text from macOS), restores text spaced out letter by letter, removes Hanja in parentheses, converts full-width to half-width
+- **Korean-specific fixes** — joins decomposed jamo (NFD text from macOS), restores text spaced out letter by letter, removes Hanja in parentheses, converts full-width to half-width (advanced setting)
 - **Web text cleanup** — unifies quotation marks (curly, straight, corner brackets 「」 or guillemets « »), removes page numbers, repeated headers, ads, HTML leftovers (`&nbsp;`, `<br>`) and Markdown bold markers (`**text**`), plus custom regex rules
 - **Multilingual** — the script of each paragraph is detected first, then the matching rules are applied: Chinese and Japanese sentences without spaces (`。！？`), abbreviations in English and European languages (`Mr.`, `p. m.`, `Np.`, `т.е.`), quotes such as `« »`, `„ “`, `»…«` and dash dialogue (`— Да! — сказал он.`), plus Greek `;`, Arabic `؟`, Hindi `।` and Burmese `။`; Thai line breaks are kept. Mixed-language files work, and Korean results are unaffected
 - **Encoding auto-detection** — UTF-8, UTF-16, CP949/EUC-KR, Johab, Shift-JIS, EUC-JP, GBK/GB18030, Big5, Windows-1250 to 1258, KOI8-R, Windows-874
 - **Reading mode** — click, Space or the mouse wheel/side buttons to turn pages, timed auto page turning, remembers your reading position and the window position and size, bookmarks, a table of contents that flags missing or duplicated chapter numbers and can be copied or inserted at the top of the text (volumes and chapters indented by level), an edit mode for fixing text right in the reader, 9 color schemes (including an e-ink style), paragraph indent, adjustable font, size, line spacing and margins, full-screen mode, dark theme
 - **Find and replace** — a hit list with position, chapter and context; a Korean particle-aware rename option (changing a name also fixes the attached particles such as 은/는 and 이/가 to match the new name); a view that highlights what the cleanup removed or changed
 - **Files** — EPUB support (DRM-free), batch conversion (optionally into another folder under the original file names), files up to 100 MB, saved in the original encoding; originals are never modified. A recent-files list (20 files, with reading progress) and an option to reopen the last file where you left off
+- **Advanced settings** — rarely changed settings (long-paragraph threshold, title rule length, scene-break mark such as `~~~` or `◇ ◇ ◇`, full-width to half-width, recent-file count, remembered reading positions, an extra auto page-turn interval) live in `YamoonCleanReader_고급설정.ini`, opened with the **Settings** button; every item is explained in the file and applies on the next start. Reset can restore the on-screen options only, or the advanced settings too
 
 Native C++17 / Win32, a single ~1.5 MB exe — no installation, no runtime dependencies, no network access. Windows 7 or later (64-bit). Download from [Releases](https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest).
 

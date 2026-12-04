@@ -64,6 +64,7 @@ enum {
     ID_CHG, ID_RAUTO, ID_VINDENT, ID_RESUME, ID_ABOUT_UPDATE, ID_AUTO_OFF,
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
+    ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
     TIMER_LONG = 1, TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -90,7 +91,7 @@ namespace col { extern COLORREF editText, editBg; }
 static HWND g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_chkSync, g_cbParaSep, g_cbIndent, g_chkCollapse, g_chkJunk, g_cbEnc;
 static HWND g_btnPaste, g_btnClear, g_btnCopyAll, g_btnReplace;  // 글 칸 머리의 작은 단추
 static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글이 시작할 수 있는 곳
-static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_chkHalf, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset;
+static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset, g_btnSet;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
 static const wchar_t* kVersion = L"2.6.0";
@@ -1266,6 +1267,247 @@ static bool ReadTextOf(const wstring& path, const std::string& bytes, U32& text,
 static int IniGet(const wchar_t* k, int def) { return GetPrivateProfileIntW(L"opt", k, def, g_ini.c_str()); }
 static void IniSet(const wchar_t* k, int v) { WritePrivateProfileStringW(L"opt", k, std::to_wstring(v).c_str(), g_ini.c_str()); }
 
+// ---------------------------------------------------------------------------
+// ==== 고급 설정 시작 (tests/check_advanced_windows.py가 이 구간을 그대로 컴파일해 시험함) ====
+// 고급 설정 (v2.6.0): 화면에 두지 않은 설정을 프로그램 폴더의 "YamoonCleanReader_고급설정.ini"에 둠.
+// - 이 파일은 사용자가 메모장으로 고치는 파일이라, 프로그램은 (1) 없을 때 기본값으로 만들고 (2) 빠진 항목이 있을 때만
+//   설명과 함께 다시 쓰고 (3) [옵션 초기화]에서 "고급 설정까지"를 골랐을 때만 기본값으로 씀. 그 밖에는 읽기만 함.
+//   (앱이 늘 기록하는 YamoonCleanReader.ini와 나눠 둔 까닭: 메모장이 열린 채 저장되면 읽던 곳·최근 파일이 덮어써지지 않게)
+// - 프로그램을 켤 때 한 번 읽음. 값이 범위를 벗어나거나 잘못되면 그 항목만 기본값으로 쓰고 상태줄에 알림.
+// - 기본값일 때 동작은 이 설정이 없던 때와 똑같음.
+struct AdvSettings {
+    int longLen = 400;        // [긴 문단만 나누기] 기준 글자 수
+    int ruleLen = 12;         // 제목 위아래 점선 칸 수
+    wstring sceneMark = L"* * *";  // 장면 전환 표시
+    int recentMax = 20;       // 최근 파일 수
+    int autoExtra = 0;        // 자동 넘김 메뉴에 더할 간격(초), 0 = 없음
+    int posMax = 150;         // 읽던 곳을 기억할 파일 수
+    int fullHalf = 0;         // 전각→반각 (1 켬)
+};
+static AdvSettings g_adv;
+static wstring g_advPath;
+static wstring g_advWarn;     // 켤 때 잘못된 값이 있었으면 상태줄에 보일 글
+static const wchar_t* const kAdvFileName = L"YamoonCleanReader_고급설정.ini";
+
+// 장면 전환 표시로 쓸 수 있는 글자인지: 글자·숫자가 없는 기호 줄이어야 다시 정리해도 구분선으로 남음.
+// 따옴표·괄호(대사·괄호 판단), 마침표·말줄임표(문장 끝·말줄임표 옵션)는 뺌. 여러 칸 띄움은 한 칸으로.
+static bool AdvSceneMarkOk(wstring& v) {
+    wstring o;
+    for (wchar_t c : v) {
+        if (c == L'\t' || c == 0x3000) c = L' ';
+        if (c == L' ' && (o.empty() || o.back() == L' ')) continue;
+        o += c;
+    }
+    while (!o.empty() && o.back() == L' ') o.pop_back();
+    if (o.empty() || o.size() > 20) return false;
+    static const wchar_t* bad = L"\"'`“”‘’„‚«»‹›「」『』()[]{}<>（）［］｛｝〈〉《》【】〔〕〖〗⟪⟫.。．…‥·・,，、:;：；";
+    for (wchar_t c : o) {
+        if (iswalnum(c) || IsCharAlphaNumericW(c)) return false;
+        if (c < 0x20 || (c >= 0x200B && c <= 0x200F) || c == 0x2060 || c == 0xFEFF) return false;
+        if (wcschr(bad, c)) return false;
+    }
+    v = o;
+    return true;
+}
+struct AdvItem { const wchar_t* key; const wchar_t* name; const wchar_t* help; };
+static const AdvItem kAdvItems[] = {
+    {L"longlen", L"긴 문단 기준",
+     L"; ■ 긴 문단 기준 글자 수   (기본 400 · 30~100000)\r\n"
+     L";   [문단 → 나누기]를 \"긴 문단만 나누기\"로 골랐을 때, 이 글자 수보다 긴 문단만 나눕니다.\r\n"
+     L";   나눈 조각은 이 값의 60% 안팎 길이가 됩니다. (400이면 약 240자씩)\r\n"
+     L";   값을 줄이면 더 많은 문단이 나뉘고, 늘리면 아주 긴 문단만 나뉩니다.\r\n"},
+    {L"rulelen", L"제목 점선 길이",
+     L"; ■ 제목 위아래 점선 칸 수   (기본 12 · 4~30)\r\n"
+     L";   [파일 → 제목]에서 \"위아래 점선\"을 골랐을 때 제목 위아래에 넣는 점선(┈)의 칸 수입니다.\r\n"
+     L";   휴대폰에서도 읽는다면 12 안팎이 알맞습니다. 너무 길면 좁은 화면에서 두 줄로 꺾여 보입니다.\r\n"},
+    {L"scenemark", L"장면 전환 표시",
+     L"; ■ 장면 전환 표시   (기본 * * *)\r\n"
+     L";   [문단 → 장면 전환]을 \"… 넣기\"로 골랐을 때 장면이 바뀌는 곳에 넣는 글자입니다.\r\n"
+     L";   여기서 바꾸면 옵션 목록의 이름도 그 글자로 바뀝니다. (예: ~~~ 로 바꾸면 \"~~~ 넣기\")\r\n"
+     L";   예) * * *   ***   ~~~   ~ ~ ~   ---   ===   ◇ ◇ ◇   ◆ ◆ ◆   ☆ ☆ ☆   ※ ※ ※\r\n"
+     L";   기호만 20자까지 쓸 수 있습니다. 글자·숫자, 따옴표·괄호, 마침표·말줄임표(. …)는 쓸 수 없습니다.\r\n"
+     L";   (다시 정리해도 구분선으로 알아보게 하기 위해서입니다. 두 칸 이상 띄운 곳은 한 칸으로 줄입니다)\r\n"},
+    {L"fullhalf", L"전각→반각",
+     L"; ■ 전각→반각   (기본 0 · 0 끔, 1 켬)\r\n"
+     L";   1이면 정리할 때 ＡＢＣ１２３！ 같은 전각 영문·숫자·기호를 ABC123! 처럼 반각으로 바꿉니다.\r\n"
+     L";   한국어 글에 섞인 전각 글자를 맞출 때 쓰고, 중국어·일본어 원문에는 켜지 마세요.\r\n"
+     L";   (원문의 ， （ ） 같은 부호까지 반각으로 바뀝니다)\r\n"},
+    {L"recentmax", L"최근 파일 수",
+     L"; ■ 최근 파일 목록에 남길 파일 수   (기본 20 · 5~50)\r\n"
+     L";   줄이면 다음에 파일을 열 때 넘치는 오래된 항목부터 목록에서 빠집니다.\r\n"},
+    {L"posmax", L"읽던 곳 기억 수",
+     L"; ■ 읽던 곳을 기억할 파일 수   (기본 150 · 50~1000)\r\n"
+     L";   기억한 파일이 이 수보다 50개 넘게 쌓이면, 오래 열지 않은 파일의 읽던 곳부터 지웁니다.\r\n"
+     L";   여러 파일을 오가며 읽는다면 늘려 두세요.\r\n"},
+    {L"autoextra", L"자동 넘김 간격 추가",
+     L"; ■ 자동 넘김 메뉴에 더할 간격(초)   (기본 0 · 0 또는 3~300)\r\n"
+     L";   읽기 모드 [자동 넘김] 메뉴(5·8·10·15·20·30·45·60초)에 없는 간격을 하나 더합니다.\r\n"
+     L";   예) 12 로 적으면 메뉴에 \"12초마다\"가 생깁니다. 0이면 더하지 않습니다.\r\n"},
+};
+static wstring AdvValueOf(const AdvSettings& a, const wchar_t* key) {
+    wstring k = key;
+    if (k == L"longlen") return std::to_wstring(a.longLen);
+    if (k == L"rulelen") return std::to_wstring(a.ruleLen);
+    if (k == L"scenemark") return a.sceneMark;
+    if (k == L"fullhalf") return std::to_wstring(a.fullHalf);
+    if (k == L"recentmax") return std::to_wstring(a.recentMax);
+    if (k == L"posmax") return std::to_wstring(a.posMax);
+    if (k == L"autoextra") return std::to_wstring(a.autoExtra);
+    return L"";
+}
+static wstring AdvDefault(const wchar_t* key) { return AdvValueOf(AdvSettings(), key); }
+// 파일 읽기: 메모장이 어떤 인코딩으로 저장해도 읽음 (UTF-16 LE/BE, UTF-8(BOM 있음·없음), ANSI)
+static bool AdvReadFile(const wstring& path, std::vector<std::pair<wstring, wstring>>& kv) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz = {};
+    std::string b;
+    if (GetFileSizeEx(h, &sz) && sz.QuadPart > 0 && sz.QuadPart < 1024 * 1024) {
+        b.resize((size_t)sz.QuadPart);
+        DWORD got = 0;
+        if (!ReadFile(h, &b[0], (DWORD)b.size(), &got, nullptr)) got = 0;
+        b.resize(got);
+    }
+    CloseHandle(h);
+    wstring w;
+    auto mb = [&](UINT cp, const char* p, int n, DWORD fl) {
+        int m = MultiByteToWideChar(cp, fl, p, n, nullptr, 0);
+        if (m <= 0) return false;
+        w.assign((size_t)m, L'\0');
+        MultiByteToWideChar(cp, fl, p, n, &w[0], m);
+        return true;
+    };
+    if (b.size() >= 2 && (unsigned char)b[0] == 0xFF && (unsigned char)b[1] == 0xFE) {
+        w.assign((const wchar_t*)(b.data() + 2), (b.size() - 2) / 2);
+    } else if (b.size() >= 2 && (unsigned char)b[0] == 0xFE && (unsigned char)b[1] == 0xFF) {
+        for (size_t i = 2; i + 1 < b.size(); i += 2) w += (wchar_t)(((unsigned char)b[i] << 8) | (unsigned char)b[i + 1]);
+    } else if (b.size() >= 3 && (unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF) {
+        mb(CP_UTF8, b.data() + 3, (int)b.size() - 3, 0);
+    } else if (!b.empty() && !mb(CP_UTF8, b.data(), (int)b.size(), MB_ERR_INVALID_CHARS)) {
+        mb(CP_ACP, b.data(), (int)b.size(), 0);
+    }
+    size_t i = 0;
+    while (i < w.size()) {
+        size_t e = w.find(L'\n', i);
+        if (e == wstring::npos) e = w.size();
+        wstring line = w.substr(i, e - i);
+        i = e + 1;
+        while (!line.empty() && (line.back() == L'\r' || line.back() == L' ' || line.back() == L'\t')) line.pop_back();
+        size_t a = 0;
+        while (a < line.size() && (line[a] == L' ' || line[a] == L'\t' || line[a] == 0xFEFF)) ++a;
+        line = line.substr(a);
+        if (line.empty() || line[0] == L';' || line[0] == L'#' || line[0] == L'[') continue;
+        size_t eq = line.find(L'=');
+        if (eq == wstring::npos) continue;
+        wstring k = line.substr(0, eq), v = line.substr(eq + 1);
+        while (!k.empty() && (k.back() == L' ' || k.back() == L'\t')) k.pop_back();
+        size_t vb = 0;
+        while (vb < v.size() && (v[vb] == L' ' || v[vb] == L'\t')) ++vb;
+        v = v.substr(vb);
+        for (auto& c : k) c = (wchar_t)towlower(c);
+        kv.push_back({k, v});
+    }
+    return true;
+}
+// 설명과 함께 파일 전체를 씀 (UTF-16 LE: 메모장에서 그대로 열고 저장해도 ◇ 같은 기호가 깨지지 않음)
+static bool AdvWriteFile(const wstring& path, const std::vector<std::pair<wstring, wstring>>& vals) {
+    wstring t = L"\xFEFF";
+    t += L"; ==============================================================\r\n"
+         L";  야문 클린리더 고급 설정\r\n"
+         L"; ==============================================================\r\n"
+         L";  화면의 옵션에는 없는, 자주 바꿀 일이 없는 설정입니다.\r\n"
+         L";\r\n"
+         L";  · 고치는 법: '=' 오른쪽 값만 고쳐 저장한 뒤, 프로그램을 껐다가 다시 켜면 적용됩니다.\r\n"
+         L";  · 기본값으로: 값을 기본값으로 고치거나 그 줄을 지우세요. (다음에 켤 때 기본값으로 다시 채웁니다)\r\n"
+         L";    또는 [옵션 초기화]에서 \"고급 설정까지 초기화\"를 고르면 모두 기본값으로 돌아갑니다.\r\n"
+         L";  · 범위를 벗어나거나 잘못 적은 값은 기본값으로 쓰고, 켤 때 아래 상태줄에 알려 줍니다.\r\n"
+         L";  · ';'로 시작하는 줄은 설명입니다. 고쳐도 아무 일도 일어나지 않습니다.\r\n"
+         L";  · 이 파일을 지우면 다음에 켤 때 기본값으로 새로 만듭니다.\r\n"
+         L"; ==============================================================\r\n"
+         L"\r\n[advanced]\r\n";
+    for (auto& it : kAdvItems) {
+        wstring v = AdvDefault(it.key);
+        for (auto& p : vals) if (p.first == it.key) v = p.second;  // 여러 번 있으면 마지막
+        t += L"\r\n";
+        t += it.help;
+        t += it.key; t += L"="; t += v; t += L"\r\n";
+    }
+    wstring tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0, want = (DWORD)(t.size() * sizeof(wchar_t));
+    bool ok = WriteFile(h, t.data(), want, &n, nullptr) && n == want;
+    CloseHandle(h);
+    if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { DeleteFileW(tmp.c_str()); return false; }
+    return true;
+}
+// 값 하나를 범위 안의 수로 (잘못되면 false)
+static bool AdvInt(const wstring& v, int lo, int hi, int& out, bool zeroOk = false) {
+    if (v.empty() || v.size() > 7) return false;
+    for (wchar_t c : v) if (c < L'0' || c > L'9') return false;
+    int x = _wtoi(v.c_str());
+    if (zeroOk && x == 0) { out = 0; return true; }
+    if (x < lo || x > hi) return false;
+    out = x;
+    return true;
+}
+// 켤 때: 파일이 없으면 만들고(전각→반각은 예전 옵션 값을 이어받음), 빠진 항목이 있으면 채운 뒤 읽음
+static void AdvLoad() {
+    g_adv = AdvSettings();
+    g_advWarn.clear();
+    std::vector<std::pair<wstring, wstring>> kv;
+    bool exists = AdvReadFile(g_advPath, kv);
+    if (!exists) {
+        // 예전 판에서 [다듬기 → 전각→반각]을 켜 두었으면 그대로 이어짐 (화면 옵션이 고급 설정으로 옮겨짐)
+        if (GetPrivateProfileIntW(L"opt", L"half", 0, g_ini.c_str()) != 0) kv.push_back({L"fullhalf", L"1"});
+        AdvWriteFile(g_advPath, kv);
+    } else {
+        bool missing = false;
+        for (auto& it : kAdvItems) {
+            bool has = false;
+            for (auto& p : kv) if (p.first == it.key) has = true;
+            if (!has) missing = true;
+        }
+        if (missing) {  // 사용자가 지운 줄·새로 생긴 항목: 고친 값은 그대로 두고 빠진 것만 기본값으로 (설명도 다시)
+            AdvWriteFile(g_advPath, kv);  // 같은 항목이 여러 줄이면 마지막 줄 값 (읽을 때와 같게), 모르는 줄은 버림
+        }
+    }
+    std::vector<wstring> bad;
+    for (auto& it : kAdvItems) {
+        const wstring* v = nullptr;
+        for (auto& p : kv) if (p.first == it.key) v = &p.second;  // 같은 항목이 여러 번 있으면 마지막 줄
+        if (!v) continue;
+        wstring k = it.key, s = *v;
+        bool ok = true;
+        if (k == L"longlen") ok = AdvInt(s, 30, 100000, g_adv.longLen);
+        else if (k == L"rulelen") ok = AdvInt(s, 4, 30, g_adv.ruleLen);
+        else if (k == L"scenemark") { ok = AdvSceneMarkOk(s); if (ok) g_adv.sceneMark = s; }
+        else if (k == L"fullhalf") ok = AdvInt(s, 0, 1, g_adv.fullHalf);
+        else if (k == L"recentmax") ok = AdvInt(s, 5, 50, g_adv.recentMax);
+        else if (k == L"posmax") ok = AdvInt(s, 50, 1000, g_adv.posMax);
+        else if (k == L"autoextra") ok = AdvInt(s, 3, 300, g_adv.autoExtra, true);
+        if (!ok) bad.push_back(it.name);
+    }
+    if (!bad.empty()) {
+        g_advWarn = L"고급 설정에서 맞지 않는 값이 있어 기본값을 씁니다: ";
+        for (size_t i = 0; i < bad.size(); ++i) g_advWarn += (i ? L", " : L"") + wstring(bad[i]);
+    }
+}
+// 기본값과 다른 고급 설정 이름들 (정보 창·초기화 확인 창에 보임)
+static std::vector<wstring> AdvChanged(bool withValues) {
+    std::vector<wstring> r;
+    AdvSettings d;
+    for (auto& it : kAdvItems) {
+        wstring now = AdvValueOf(g_adv, it.key), def = AdvValueOf(d, it.key);
+        if (now == def) continue;
+        if (it.key == wstring(L"fullhalf")) { now = g_adv.fullHalf ? L"켬" : L"끔"; def = L"끔"; }
+        if (it.key == wstring(L"autoextra")) { now += L"초"; def = L"없음"; }
+        r.push_back(withValues ? wstring(it.name) + L": " + now + L"  (기본 " + def + L")" : wstring(it.name));
+    }
+    return r;
+}
+// ==== 고급 설정 끝 ====
+
 static int CbSel(HWND h) { int i = (int)SendMessageW(h, CB_GETCURSEL, 0, 0); return i < 0 ? 0 : i; }
 // 선택 목록에서 지금 정리에 쓰인 항목 (다시 정리를 [취소]하면 그 항목으로 되돌려 화면 설정과 결과가 어긋나지 않게)
 static void CbRemember(HWND h) { SetPropW(h, L"YmApplied", (HANDLE)(INT_PTR)(CbSel(h) + 1)); }
@@ -1297,7 +1539,7 @@ static TidyOptions ReadOptions() {
     o.joinMode = CbSel(g_cbJoin);
     o.spaceMode = CbSel(g_cbSpace);
     o.splitMode = SplitMode();
-    o.longLen = 400;  // [긴 문단만 나누기] 기준 글자 수는 400자로 고정 (v2.6.0: 옵션 칸에서 뺌)
+    o.longLen = g_adv.longLen;  // [긴 문단만 나누기] 기준 글자 수: 화면 칸 없이 고급 설정(기본 400)
     o.paraSep = CbSel(g_cbParaSep);
     o.sceneMode = CbSel(g_cbScene);
     o.indent = CbSel(g_cbIndent);
@@ -1306,7 +1548,9 @@ static TidyOptions ReadOptions() {
     o.quoteMode = CbSel(g_cbQuote);
     o.ellipsisMode = CbSel(g_cbEll);
     o.stripHanja = Checked(g_chkHanja);
-    o.fullToHalf = Checked(g_chkHalf);
+    o.fullToHalf = g_adv.fullHalf != 0;  // 전각→반각: 고급 설정 (v2.6.0, 화면 옵션에서 옮김)
+    o.ruleLen = g_adv.ruleLen;            // 제목 위아래 점선 칸 수 (고급 설정)
+    o.sceneMark = WToU32(g_adv.sceneMark.data(), g_adv.sceneMark.size());  // 장면 전환 표시 (고급 설정)
     {   // 회차 제목: 0 그대로, 1 번호 통일, 2 위아래 점선, 3 번호 통일 + 위아래 점선, 4 【 】, 5 번호 통일 + 【 】
         int t = CbSel(g_cbTitle);
         o.chapNorm = t == 1 || t == 3 || t == 5;
@@ -2439,7 +2683,6 @@ static void ForgetSaved();
 // system code page. Unrepresentable CJK characters become literal '?' and paths
 // can no longer be opened. Use an ASCII-only lossless UTF-16 hex representation.
 // Keep other INI sections, reading positions, and older Unicode/ANSI entries as-is.
-static const int kMaxRecent = 20;
 static wstring RecentEncodePath(const wstring& path) {
     static const wchar_t* hex = L"0123456789ABCDEF";
     wstring out = L"u16:";
@@ -2485,7 +2728,7 @@ static wstring RecentIniValue(int index) {
 }
 static std::vector<wstring> LoadRecent() {
     std::vector<wstring> v;
-    for (int i = 0; i < kMaxRecent; ++i) {
+    for (int i = 0; i < g_adv.recentMax; ++i) {
         wstring stored = RecentIniValue(i), path;
         if (!stored.empty() && RecentDecodePath(stored, path) && !path.empty()) v.push_back(path);
     }
@@ -2495,7 +2738,7 @@ static void SaveRecent(const std::vector<wstring>& v) {
     // Only this section is rewritten. Do not change the legacy INI encoding or
     // other settings in place: a global file conversion would be much riskier.
     WritePrivateProfileStringW(L"recent", nullptr, nullptr, g_ini.c_str());
-    for (size_t i = 0; i < v.size() && i < (size_t)kMaxRecent; ++i) {
+    for (size_t i = 0; i < v.size() && i < (size_t)g_adv.recentMax; ++i) {
         const wstring encoded = RecentEncodePath(v[i]);
         WritePrivateProfileStringW(L"recent", (L"r" + std::to_wstring(i)).c_str(), encoded.c_str(), g_ini.c_str());
     }
@@ -2534,7 +2777,7 @@ static void AddRecent(const wstring& path) {
     std::vector<wstring> v = LoadRecent(), o;
     o.push_back(path);
     for (auto& x : v) if (lstrcmpiW(x.c_str(), path.c_str()) != 0) o.push_back(x);
-    if (o.size() > (size_t)kMaxRecent) o.resize(kMaxRecent);
+    if (o.size() > (size_t)g_adv.recentMax) o.resize(g_adv.recentMax);
     SaveRecent(o);
 }
 static bool LoadFile(const wstring& path) {
@@ -3153,7 +3396,7 @@ static std::vector<RECT> g_chipRc;
 static std::vector<int> g_chipIdx;
 
 static bool IsCheck(int id) {
-    return id == ID_COLLAPSE || id == ID_JUNK || id == ID_SYNC || id == ID_HANJA || id == ID_HALF || id == ID_RP_CASE || id == ID_RP_WORD ||
+    return id == ID_COLLAPSE || id == ID_JUNK || id == ID_SYNC || id == ID_HANJA || id == ID_RP_CASE || id == ID_RP_WORD ||
            id == ID_RP_UP || id == ID_RP_REGEX || id == ID_RP_JOSA || id == ID_RL_REGEX || id == ID_RL_LINE || id == ID_CHG;
 }
 
@@ -3431,9 +3674,9 @@ static void SaveReadPos() {
         if (eq) swscanf(eq + 1, L"%ld,%ld,%ld", &a, &b, &st);
         es.push_back({q, st});
     }
-    if (es.size() <= 200) return;
+    if (es.size() <= (size_t)g_adv.posMax + 50) return;  // 고급 설정 posmax(기본 150)보다 50개 넘게 쌓이면 정리
     std::sort(es.begin(), es.end(), [](const E& x, const E& y) { return x.stamp > y.stamp; });
-    es.resize(150);
+    es.resize((size_t)g_adv.posMax);
     wstring sec;
     for (auto& e : es) { sec += e.line; sec += L'\0'; }
     sec += L'\0';
@@ -4515,7 +4758,8 @@ static std::vector<wstring> IniSection(const wchar_t* sect) {
 // (최근에 읽은) 파일과 지금 파일의 책갈피만 남김. 읽던 곳 기록도 150개만 남기는 규칙과 맞춤.
 static void PruneMarks() {
     std::vector<wstring> marks = IniSection(L"mark");
-    if (marks.size() <= 200) return;
+    const size_t cap = std::max<size_t>(200, (size_t)g_adv.posMax + 50);  // 읽던 곳 기록을 늘려 두었으면 책갈피도 그만큼
+    if (marks.size() <= cap) return;
     std::vector<wstring> pos = IniSection(L"pos");
     const wstring me = g_posPath.empty() ? wstring() : PosKey(g_posPath);
     auto keyOf = [](const wstring& line) { size_t e = line.find(L'='); return e == wstring::npos ? line : line.substr(0, e); };
@@ -4526,7 +4770,7 @@ static void PruneMarks() {
         for (auto& pl : pos) if (!live && keyOf(pl) == k) live = true;
         if (live) keep.push_back(m);
     }
-    if (keep.size() > 200) keep.resize(200);
+    if (keep.size() > cap) keep.resize(cap);
     wstring sec;
     for (auto& e : keep) { sec += e; sec += L'\0'; }
     sec += L'\0';
@@ -4988,16 +5232,21 @@ static void ShowAutoMenu(HWND anchor) {
     HideTip();
     if (g_autoSec > 0) { AutoStop(L"자동 넘김을 멈췄습니다."); return; }  // 넘기는 중이면 한 번 눌러 바로 멈춤
     int last = IniGet(L"autosec", 15);
+    std::vector<int> secs(kAutoSecs, kAutoSecs + sizeof(kAutoSecs) / sizeof(*kAutoSecs));
+    if (g_adv.autoExtra > 0 && std::find(secs.begin(), secs.end(), g_adv.autoExtra) == secs.end()) {  // 고급 설정의 간격을 차례에 맞춰 더함
+        secs.push_back(g_adv.autoExtra);
+        std::sort(secs.begin(), secs.end());
+    }
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"다음 쪽으로 넘기는 간격");
-    for (size_t k = 0; k < sizeof(kAutoSecs) / sizeof(*kAutoSecs); ++k) {
-        wstring t = L"   " + std::to_wstring(kAutoSecs[k]) + L"초마다";
-        AppendMenuW(m, MF_STRING | (kAutoSecs[k] == last ? MF_CHECKED : 0), ID_AUTO_BASE + (UINT)k, t.c_str());
+    for (size_t k = 0; k < secs.size(); ++k) {
+        wstring t = L"   " + std::to_wstring(secs[k]) + L"초마다";
+        AppendMenuW(m, MF_STRING | (secs[k] == last ? MF_CHECKED : 0), ID_AUTO_BASE + (UINT)k, t.c_str());
     }
     RECT r; GetWindowRect(anchor, &r);
     int cmd = TrackBtnMenu(m, anchor, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom);
     DestroyMenu(m);
-    if (cmd >= ID_AUTO_BASE && cmd < ID_AUTO_BASE + (int)(sizeof(kAutoSecs) / sizeof(*kAutoSecs))) AutoStart(kAutoSecs[cmd - ID_AUTO_BASE]);
+    if (cmd >= ID_AUTO_BASE && cmd < ID_AUTO_BASE + (int)secs.size()) AutoStart(secs[cmd - ID_AUTO_BASE]);
     else SetFocus(g_dst);
 }
 
@@ -5005,6 +5254,7 @@ static void CreateUI() {
     g_btnAbout = MkBtn(ID_ABOUT, L"정보");
     g_btnFold = MkBtn(ID_FOLD, L"옵션 접기");
     g_btnReset = MkBtn(ID_RESET, L"옵션 초기화");
+    g_btnSet = MkBtn(ID_SETTINGS, L"설정");
     g_btnOpen = MkBtn(ID_OPEN, L"열기");
     g_btnRecent = MkBtn(ID_RECENT, L"");
     g_btnTheme = MkBtn(ID_THEME, L"");
@@ -5019,7 +5269,7 @@ static void CreateUI() {
     g_cbSplit = MkCombo(ID_SPLIT, {L"문장마다 줄바꿈", L"긴 문단만 나누기", L"나누지 않음"},
                          SplitMap(IniGet(L"optver", 1) >= 2 ? IniGet(L"split", 1) : 1));  // ini에는 엔진 값 저장. 옵션판 2부터 기본: 문장마다 줄바꿈
     g_cbParaSep = MkCombo(ID_PARASEP, {L"빈 줄 넣기", L"줄바꿈만"}, IniGet(L"parasep", 0));
-    g_cbScene = MkCombo(ID_SCENE, {L"빈 줄 하나 더", L"* * * 넣기", L"구분 안 함"}, IniGet(L"scene", 0));
+    g_cbScene = MkCombo(ID_SCENE, {L"빈 줄 하나 더", (g_adv.sceneMark + L" 넣기").c_str(), L"구분 안 함"}, IniGet(L"scene", 0));  // 표시 글자는 고급 설정
 
     g_cbIndent = MkCombo(ID_INDENT, {L"없음", L"공백 1칸", L"공백 2칸", L"전각 공백"}, IniGet(L"indent", 0));
     g_cbQuote = MkCombo(ID_QUOTE, {L"그대로", L"둥근 “ ” ‘ ’", L"곧은 \" '", L"낫표 「 」 『 』", L"꺾쇠 « » ‹ ›"}, IniGet(L"quote", 0));
@@ -5028,7 +5278,6 @@ static void CreateUI() {
     g_chkCollapse = MkCheck(ID_COLLAPSE, L"공백·문장부호 다듬기", IniGet(L"collapse", 1) != 0);
     g_chkJunk = MkCheck(ID_JUNK, L"쪽 번호·광고·HTML 제거", IniGet(L"junk", 0) != 0);
     g_chkHanja = MkCheck(ID_HANJA, L"괄호 한자 삭제", IniGet(L"hanja", 0) != 0);
-    g_chkHalf = MkCheck(ID_HALF, L"전각→반각", IniGet(L"half", 0) != 0);
 
     g_cbReadEnc = MkCombo(ID_READENC, {L"자동 판별", L"UTF-8", L"ANSI (CP949)", L"UTF-16", L"일본어 (Shift-JIS)", L"일본어 (EUC-JP)",
                                        L"중국어 간체 (GBK·GB18030)", L"중국어 번체 (Big5)", L"서유럽 (Windows-1252)", L"한글 조합형 (Johab)",
@@ -5098,6 +5347,7 @@ static void CreateUI() {
     g_fold = IniGet(L"fold", 0) != 0;
     SetWindowTextW(g_btnFold, g_fold ? L"옵션 펼치기" : L"접기");
     SetWindowTextW(g_btnReset, L"초기화");
+    SetWindowTextW(g_btnSet, L"설정");
     {   // 아이콘 단추·선택목록에 풍선 도움말 (마우스를 올리면 이름 표시)
         CreateTipWindow();
         AddTip(g_btnOpen, L"열기  ·  TXT, EPUB", L"Ctrl+O");
@@ -5108,6 +5358,7 @@ static void CreateUI() {
         AddTip(g_btnTheme, L"화면 테마", L"밝게 · 어둡게");
         AddTip(g_btnAbout, L"정보 · 사용법", L"F1");
         AddTip(g_btnReset, L"모든 옵션을 처음 상태로");
+        AddTip(g_btnSet, L"고급 설정 파일 열기", L"고친 뒤 다시 켜면 적용");
         AddTip(g_btnFold, L"옵션 칸 접기 · 펼치기");
         AddTip(g_btnToc, L"목차");
         AddTip(g_btnFind, L"찾기 · 바꾸기", L"Ctrl+F");
@@ -5193,7 +5444,7 @@ static void Layout() {
     g_items.clear();
     g_groupSep.clear();
     int x0 = S(12), avail = W - S(12) - x0, sepGap = S(8);
-    int lwA = 0, cwA = 0, lwB = 0, cwB = 0, lwC = 0, cwC = 0, lwE = 0, cwE = 0, chkW1 = 0, chk3a = 0, chk3b = 0;
+    int lwA = 0, cwA = 0, lwB = 0, cwB = 0, lwC = 0, cwC = 0, lwE = 0, cwE = 0, chkW1 = 0;
     auto combosW = [&](std::initializer_list<HWND> hs) {
         int mx = 0;
         for (HWND h : hs) {
@@ -5225,14 +5476,16 @@ static void Layout() {
     lwA = labelsW({L"빈 줄", L"끊긴 줄", L"띄어쓰기"}); cwA = combosW({g_cbBlank, g_cbJoin, g_cbSpace});
     lwB = labelsW({L"나누기", L"장면 전환", L"문단 사이"}); cwB = combosW({g_cbSplit, g_cbScene, g_cbParaSep});
     lwC = labelsW({L"들여쓰기", L"따옴표", L"말줄임표"}); cwC = combosW({g_cbIndent, g_cbQuote, g_cbEll});
-    chkW1 = std::max(checkW(g_chkCollapse), checkW(g_chkJunk)); chk3a = checkW(g_chkHanja); chk3b = checkW(g_chkHalf);
+    chkW1 = std::max({checkW(g_chkCollapse), checkW(g_chkJunk), checkW(g_chkHanja)});
     lwE = labelsW({L"읽기", L"저장", L"제목"});
     cwE = combosW({g_cbReadEnc, g_cbEnc, g_cbTitle});  // 어떤 항목을 골라도 닫힌 칸에서 잘리지 않게
     int miniFold = MeasureW(g_smallFont, L"접기") + S(13) + S(4) + S(14);
     int miniReset = MeasureW(g_smallFont, L"초기화") + S(13) + S(4) + S(14);
-    int titleE = MeasureW(g_sectFont, L"파일") + S(10) + miniReset + S(2) + miniFold;
+    int miniSet = MeasureW(g_smallFont, L"설정") + S(13) + S(4) + S(14);
+    // 파일 묶음 제목 줄: "파일" ··· [설정] [초기화] [접기]. 제목과 단추 사이를 넉넉히 두어 좁아 보이지 않게 (v2.6.0)
+    int titleE = MeasureW(g_sectFont, L"파일") + S(30) + miniSet + S(2) + miniReset + S(2) + miniFold;
     // 그룹의 기본 폭 (내용에 꼭 맞는 폭)
-    int nat[5] = {lwA + cwA, lwB + cwB, lwC + cwC, std::max(chkW1, chk3a + S(14) + chk3b),
+    int nat[5] = {lwA + cwA, lwB + cwB, lwC + cwC, chkW1,
                   std::max(lwE + cwE, titleE)};
     // 늘 한 줄: 남는 폭은 선택목록을 넓혀 고르게 채우고(너무 넓어지지는 않게), 모자라면 선택목록만 줄임 (메뉴 자리는 그대로)
     int rowOf[5] = {0, 0, 0, 0, 0}, rows = 1, extra[5] = {0, 0, 0, 0, 0}, gapAdd = 0;
@@ -5255,6 +5508,9 @@ static void Layout() {
             while (lo < hi) { int mid = (lo + hi + 1) / 2; if (need(mid) <= spare) lo = mid; else hi = mid - 1; }
             for (int i = 0; i < 5; ++i) if (i != 3) extra[i] = std::max(0, lo - base[i]);
             int left = spare - need(lo);
+            int fileMore = std::min(left / 2, S(28));  // v2.6.0: 제목 줄에 단추가 셋인 파일 묶음에 먼저 조금 더 (좁아 보이지 않게)
+            extra[4] += fileMore;
+            left -= fileMore;
             gapAdd = std::min(left / 4, S(48));  // 묶음 사이 4곳
         } else if (spare < 0) {  // 화면이 좁아 최소 폭보다 작을 때만: 선택목록을 조금씩 줄임 (끝은 …로)
             int need = -spare;
@@ -5316,10 +5572,9 @@ static void Layout() {
         title(3, L"다듬기");
         ctrl(3, g_chkCollapse, 0, gx[3], chkW1, false);
         ctrl(3, g_chkJunk, 1, gx[3], chkW1, false);
-        ctrl(3, g_chkHanja, 2, gx[3], chk3a, false);
-        ctrl(3, g_chkHalf, 2, gx[3] + chk3a + S(14), chk3b, false);
+        ctrl(3, g_chkHanja, 2, gx[3], chkW1, false);
     }
-    {   // 파일 (제목 줄 오른쪽에 [초기화] [접기])
+    {   // 파일 (제목 줄 오른쪽에 [설정] [초기화] [접기])
         int cw = std::max(cwE, nat[4] - lwE) + extra[4];
         title(4, L"파일");
         label(4, 0, L"읽기", lwE); ctrl(4, g_cbReadEnc, 0, gx[4] + lwE, cw, true);
@@ -5330,6 +5585,7 @@ static void Layout() {
             setText(g_btnFold, L"접기");
             put(g_btnFold, right - miniFold, my, miniFold, S(22));
             put(g_btnReset, right - miniFold - S(2) - miniReset, my, miniReset, S(22));
+            put(g_btnSet, right - miniFold - S(2) - miniReset - S(2) - miniSet, my, miniSet, S(22));
         }
     }
     int panelH = 0;
@@ -5340,8 +5596,9 @@ static void Layout() {
         int fw = MeasureW(g_smallFont, L"옵션 펼치기") + S(13) + S(4) + S(16);
         put(g_btnFold, x0 - S(4), toolH + (panelH - S(24)) / 2 - S(2), fw, S(24));
         put(g_btnReset, 0, 0, 0, 0, false);
+        put(g_btnSet, 0, 0, 0, 0, false);
     }
-    if (g_reading || g_fullscreen) for (HWND hb : {g_btnFold, g_btnReset}) put(hb, 0, 0, 0, 0, false);
+    if (g_reading || g_fullscreen) for (HWND hb : {g_btnFold, g_btnReset, g_btnSet}) put(hb, 0, 0, 0, 0, false);
 
     // 읽기 모드: 보기 설정 줄 하나에 읽기 도구까지 (글 칸 머리 줄을 따로 두지 않음)
     // [목차 찾기 책갈피] | 글꼴 [글꼴][크기][B] | [배색][글자색][바탕색] | 줄 간격 [ ] 여백 [ ] [↺] ........ [전체 화면]
@@ -5667,6 +5924,17 @@ static void DrawToolIcon(Graphics& g, int id, REAL ox, REAL oy, REAL u, COLORREF
         else { PointF pts[] = {P(3, 5.5f), P(8, 10.5f), P(13, 5.5f)}; g.DrawLines(&pen, pts, 3); }
         break;
     }
+    case ID_SETTINGS: {  // 톱니바퀴 (고급 설정)
+        const REAL cx = 8, cy = 8;
+        for (int k = 0; k < 8; ++k) {  // 톱니 8개
+            REAL a = (REAL)(k * 3.14159265 / 4);
+            REAL c = (REAL)cos(a), sn = (REAL)sin(a);
+            g.DrawLine(&pen, P(cx + c * 4.6f, cy + sn * 4.6f), P(cx + c * 6.6f, cy + sn * 6.6f));
+        }
+        g.DrawEllipse(&pen, ox + 3.6f * u, oy + 3.6f * u, 8.8f * u, 8.8f * u);
+        g.DrawEllipse(&pen, ox + 6.2f * u, oy + 6.2f * u, 3.6f * u, 3.6f * u);
+        break;
+    }
     case ID_RESET: case ID_VRESET: {  // 되돌리기 화살표
         g.DrawArc(&pen, ox + 2.5f * u, oy + 2.5f * u, 11 * u, 11 * u, 40, 290);
         PointF pts[] = {P(9.8f, 1.8f), P(12.9f, 3.6f), P(11.2f, 6.8f)};
@@ -5813,9 +6081,9 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
     bool inPanel = (id >= ID_RP_FIND && id < ID_REPLACE);  // 찾기·바꾸기 창, 목록 창 (옅은 바탕)
     bool headBtn = id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
     bool headGhost = id == ID_PASTE || id == ID_CLEAR || id == ID_COPYALL || id == ID_REPLACE || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
-    bool mini = id == ID_FOLD || id == ID_RESET || id == ID_VRESET;  // 옵션·보기 줄의 작은 글자 단추
+    bool mini = id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS || id == ID_VRESET;  // 옵션·보기 줄의 작은 글자 단추
     bool onHead = id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT || mini ||
-                  id == ID_COLLAPSE || id == ID_JUNK || id == ID_HANJA || id == ID_HALF || id == ID_VFG || id == ID_VBG || id == ID_VBOLD || id == ID_VINDENT || id == ID_MODE_TIDY || id == ID_READ;
+                  id == ID_COLLAPSE || id == ID_JUNK || id == ID_HANJA || id == ID_VFG || id == ID_VBG || id == ID_VBOLD || id == ID_VINDENT || id == ID_MODE_TIDY || id == ID_READ;
     COLORREF bg = (headBtn && g_reading && !g_fullscreen) ? col::head : (id == ID_SYNC || id == ID_CHG || headGhost || headBtn) ? col::paneHead : inPanel ? col::panel : onHead ? col::head : col::win;  // 주 창 메뉴 영역은 head 바탕
     FillRect2(dc, r, bg);
     bool hover = (GetWindowLongPtrW(h, GWLP_USERDATA) & 1) != 0;
@@ -6685,7 +6953,6 @@ static void SaveSettings() {
     IniSet(L"collapse", Checked(g_chkCollapse));
     IniSet(L"junk", Checked(g_chkJunk));
     IniSet(L"hanja", Checked(g_chkHanja));
-    IniSet(L"half", Checked(g_chkHalf));
     IniSet(L"readenc2", ReadEncForceOf(CbSel(g_cbReadEnc)));
     IniSet(L"enc", CbSel(g_cbEnc));
     IniSet(L"title", CbSel(g_cbTitle));
@@ -6718,7 +6985,6 @@ static void ResetOptions() {
     SetToggle(g_chkCollapse, true);
     SetToggle(g_chkJunk, false);
     SetToggle(g_chkHanja, false);
-    SetToggle(g_chkHalf, false);
     SetToggle(g_chkSync, true);
     bool encChanged = CbSel(g_cbReadEnc) != 0;
     sel(g_cbReadEnc, 0);
@@ -6732,6 +6998,78 @@ static void ResetOptions() {
 static void OptionChanged() {
     if (g_text.empty()) return;
     Reprocess();
+}
+
+// [설정]: 고급 설정 파일을 메모장 등(.ini를 여는 프로그램)으로 엶. 파일이 지워졌으면 지금 쓰는 값으로 다시 만듦
+static void OpenAdvSettings() {
+    if (g_advPath.empty()) return;
+    if (GetFileAttributesW(g_advPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::vector<std::pair<wstring, wstring>> cur;
+        for (auto& it : kAdvItems) cur.push_back({it.key, AdvValueOf(g_adv, it.key)});
+        if (!AdvWriteFile(g_advPath, cur)) {
+            MessageBoxW(g_hwnd, (L"고급 설정 파일을 만들 수 없습니다.\n\n" + g_advPath + L"\n\n프로그램 폴더에 쓸 수 있는지 확인해 주세요.").c_str(),
+                        L"고급 설정", MB_OK | MB_ICONWARNING);
+            return;
+        }
+    }
+    HINSTANCE r = ShellExecuteW(g_hwnd, L"open", g_advPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if ((INT_PTR)r <= 32) r = ShellExecuteW(g_hwnd, L"open", L"notepad.exe", (L"\"" + g_advPath + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    if ((INT_PTR)r <= 32) { SetStatus(L"고급 설정 파일을 열 수 없습니다: " + g_advPath); return; }
+    SetStatus(L"고급 설정 파일을 열었습니다. 값을 고쳐 저장한 뒤 프로그램을 다시 켜면 적용됩니다.");
+}
+// 장면 전환 목록의 "… 넣기" 이름을 지금 고급 설정 글자로 (고른 항목은 그대로)
+static void UpdateSceneLabel() {
+    int sel = CbSel(g_cbScene);
+    SendMessageW(g_cbScene, CB_DELETESTRING, 1, 0);
+    SendMessageW(g_cbScene, CB_INSERTSTRING, 1, (LPARAM)(g_adv.sceneMark + L" 넣기").c_str());
+    SendMessageW(g_cbScene, CB_SETCURSEL, sel, 0);
+}
+// [옵션 초기화]: 고급 설정이 모두 기본값이면 예전처럼 한 번만 묻고,
+// 바꾼 고급 설정이 있으면 [옵션만 초기화] / [고급 설정까지 초기화] / [취소] 중에서 고름 (기본 단추: 옵션만)
+// 돌려줌: 0 취소, 1 옵션만, 2 고급 설정까지
+static int AskResetScope(HWND owner) {
+    std::vector<wstring> changed = AdvChanged(true);
+    if (changed.empty()) {
+        return MessageBoxW(owner, L"모든 옵션을 처음 설치했을 때의 상태로 되돌릴까요?\n(바꾸기·지우기 목록은 그대로 둡니다)",
+                           L"옵션 초기화", MB_OKCANCEL | MB_ICONQUESTION) == IDOK ? 1 : 0;
+    }
+    wstring body = L"고급 설정 파일에서 바꾼 값이 있습니다.\n";
+    for (auto& c : changed) body += L"\n  · " + c;
+    body += L"\n\n[옵션만 초기화]는 화면의 옵션만 처음 상태로 되돌리고, 고급 설정은 그대로 둡니다."
+            L"\n[고급 설정까지 초기화]는 고급 설정 파일도 모두 기본값으로 되돌립니다.";
+    if (g_adv.recentMax > AdvSettings().recentMax || g_adv.posMax > AdvSettings().posMax)
+        body += L"\n(기본 개수보다 많이 쌓인 최근 파일·읽던 곳 기록은 다음에 쓸 때 기본 개수만 남습니다)";
+    body += L"\n\n바꾸기·지우기 목록은 어느 쪽이든 그대로 둡니다.";
+    TASKDIALOG_BUTTON btns[] = {{1001, L"옵션만 초기화"}, {1002, L"고급 설정까지 초기화"}, {IDCANCEL, L"취소"}};
+    TASKDIALOGCONFIG tc = {};
+    tc.cbSize = sizeof(tc);
+    tc.hwndParent = owner;
+    tc.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
+    tc.pszWindowTitle = L"옵션 초기화";
+    tc.pszMainIcon = TD_INFORMATION_ICON;
+    tc.pszMainInstruction = L"모든 옵션을 처음 설치했을 때의 상태로 되돌릴까요?";
+    tc.pszContent = body.c_str();
+    tc.cButtons = 3;
+    tc.pButtons = btns;
+    tc.nDefaultButton = 1001;  // Enter로 고급 설정까지 지우는 실수를 막음
+    int pressed = 0;
+    // 정적으로 가져오지 않고 찾아 씀: 혹시 없는 환경에서도 프로그램이 뜨지 못하는 일이 없게 (없으면 두 번 물음)
+    typedef HRESULT(WINAPI * TaskDlgFn)(const TASKDIALOGCONFIG*, int*, int*, BOOL*);
+    HMODULE cc = GetModuleHandleW(L"comctl32.dll");
+    TaskDlgFn td = cc ? (TaskDlgFn)(void*)GetProcAddress(cc, "TaskDialogIndirect") : nullptr;
+    if (!td || FAILED(td(&tc, &pressed, nullptr, nullptr))) {
+        if (MessageBoxW(owner, (L"모든 옵션을 처음 설치했을 때의 상태로 되돌릴까요?\n\n" + body).c_str(), L"옵션 초기화",
+                        MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return 0;
+        return MessageBoxW(owner, L"고급 설정 파일도 모두 기본값으로 되돌릴까요?\n\n[예] 고급 설정까지 초기화   [아니요] 옵션만 초기화",
+                           L"옵션 초기화", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES ? 2 : 1;
+    }
+    return pressed == 1001 ? 1 : pressed == 1002 ? 2 : 0;
+}
+// 고급 설정을 모두 기본값으로 (파일도 기본값으로 다시 씀). 바로 적용 — 다시 정리는 이어지는 ResetOptions가 함
+static void ResetAdvSettings() {
+    g_adv = AdvSettings();
+    if (!AdvWriteFile(g_advPath, {})) SetStatus(L"고급 설정 파일에 쓸 수 없어 이번 실행에서만 기본값을 씁니다.");
+    UpdateSceneLabel();
 }
 
 // ---------------------------------------------------------------------------
@@ -7248,9 +7586,9 @@ static LRESULT CALLBACK AboutProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
              L"공백·문장부호·특수문자 문제를 자동으로 찾아 정리하고, 정리한 글은 읽기 모드에서 편하게 읽을 수 있습니다.", g_uiFont, col::text, S(16));
         // 제작 정보 (라벨 / 값)
         auto kv = [&](const wchar_t* k, const wstring& v) {
-            RECT kr = {lx, y, lx + S(64), y + S(22)};
+            RECT kr = {lx, y, lx + S(72), y + S(22)};
             DrawTxt(dc, k, kr, g_uiFont, col::sub);
-            RECT vr = {lx + S(64), y, lx + rw, y + S(22)};
+            RECT vr = {lx + S(72), y, lx + rw, y + S(22)};
             DrawTxt(dc, v, vr, g_uiFont, col::text);
             y += S(22);
         };
@@ -7258,6 +7596,12 @@ static LRESULT CALLBACK AboutProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         kv(L"버전", wstring(kVersion) + L"  (" + kDate + L")");
         kv(L"빌드", BuildDisplay());
         kv(L"라이선스", L"MIT License (무료)");
+        {   // 고급 설정: 바꾼 것이 있으면 이름을 보여 줌 (결과가 다르게 나올 때 원인을 바로 알 수 있게)
+            std::vector<wstring> ch = AdvChanged(false);
+            wstring v = L"기본값";
+            if (!ch.empty()) { v = L"바꿈 — "; for (size_t i = 0; i < ch.size(); ++i) v += (i ? L", " : L"") + ch[i]; }
+            kv(L"고급 설정", v);
+        }
         y += S(14);
         RECT sep = {lx, y, lx + rw, y + 1};
         FillRect2(dc, sep, col::panelLine);
@@ -7309,7 +7653,7 @@ static void OpenAbout() {
         RegisterClassExW(&wc);
         reg = true;
     }
-    RECT cr = {0, 0, S(480), S(468)};
+    RECT cr = {0, 0, S(480), S(490)};  // v2.6.0: 고급 설정 줄만큼 높임
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     AdjustWindowRectEx(&cr, style, FALSE, WS_EX_DLGMODALFRAME);
     int w = cr.right - cr.left, hh = cr.bottom - cr.top;
@@ -7490,6 +7834,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         g_hwnd = h;
         ApplyTitleBar(h);
         CreateUI();
+        if (!g_advWarn.empty()) SetStatus(g_advWarn);  // 고급 설정에 잘못된 값이 있었음
         DragAcceptFiles(h, TRUE);
         Layout();
         SetStatus(L"파일을 끌어다 놓거나 [열기]를 누르세요. 원본 칸에 글을 붙여넣어도 됩니다.");
@@ -7735,12 +8080,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             Layout();  // [접기] / [옵션 펼치기] 글자도 Layout에서 바꿈
             InvalidateRect(h, nullptr, FALSE);
             return 0;
-        case ID_RESET:
-            if (MessageBoxW(h, L"모든 옵션을 처음 설치했을 때의 상태로 되돌릴까요?\n(바꾸기·지우기 목록은 그대로 둡니다)",
-                            L"옵션 초기화", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
-                return 0;
+        case ID_RESET: {
+            int scope = AskResetScope(h);
+            if (scope == 0) return 0;
             if (!ConfirmDiscardEdits()) return 0;
+            if (scope == 2) ResetAdvSettings();
             ResetOptions();
+            if (scope == 2) SetStatus(L"옵션과 고급 설정을 처음 상태로 되돌렸습니다.");
+            return 0;
+        }
+        case ID_SETTINGS:
+            OpenAdvSettings();
             return 0;
         case ID_READENC:
             if (code == CBN_SELCHANGE) {
@@ -7761,7 +8111,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (ok) OptionChanged();
             }
             return 0;
-        case ID_COLLAPSE: case ID_JUNK: case ID_SYNC: case ID_HANJA: case ID_HALF:
+        case ID_COLLAPSE: case ID_JUNK: case ID_SYNC: case ID_HANJA:
             if (code == BN_CLICKED || code == BN_DOUBLECLICKED) {
                 HWND t = (HWND)lp;
                 if (id != ID_SYNC && !ConfirmDiscardEdits()) return 0;
@@ -8001,6 +8351,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     // 예전 이름(문단 정리기)의 설정·규칙 파일이 있으면 그대로 이어 씀
     CopyFileW((dir + L"YamoonTextTidy.ini").c_str(), g_ini.c_str(), TRUE);
     (void)base;
+    g_advPath = dir + kAdvFileName;  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
+    AdvLoad();
 
     HDC sdc = GetDC(nullptr);
     g_dpi = GetDeviceCaps(sdc, LOGPIXELSY);

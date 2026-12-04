@@ -3194,9 +3194,10 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         if (i + 1 < outP.size() && outP[i + 1].kind == 2 && tight(i + 1)) return false;
         return true;
     };
-    // 제목 위아래 점선: 길이 고정 ┈ 12개 (v2.6.0). 모바일 등 좁은 화면에서 ┈가 한글 한 글자 폭으로 보여도
+    // 제목 위아래 점선: 길이 고정 ┈ ruleLen개 (기본 12, v2.6.0). 모바일 등 좁은 화면에서 ┈가 한글 한 글자 폭으로 보여도
     // 한 줄 안에 들어가게 짧게 둠 (제목 길이에 맞추면 긴 제목에서 점선이 두 줄로 꺾여 보임)
-    auto titleRule = [&](const TM&) { return S((size_t)12, (C)0x2508); };
+    const size_t ruleN = (size_t)std::min(30, std::max(4, opt.ruleLen));
+    auto titleRule = [&](const TM&) { return S(ruleN, (C)0x2508); };
     for (size_t pi = 0; pi < outP.size(); ++pi) {
         auto& p = outP[pi];
         int f = p.x.first();
@@ -3217,7 +3218,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             bool blank = (opt.paraSep == 0 && !joinLine) || ((p.kind != 0 || prevKind != 0) && !p.soft);
             if ((chap[pi] && prevKind == 0) || (chap[pi - 1] && p.kind == 0)) blank = true;  // 회차 제목과 본문 사이는 늘 빈 줄 (v2.5.8)
             if (p.scene && opt.sceneMode == 1) {
-                out.add(U"\n\n* * *\n\n", f);  // 장면 전환 표시
+                out.add(U"\n\n", f); out.add(opt.sceneMark.empty() ? S(U"* * *") : opt.sceneMark, f); out.add(U"\n\n", f);  // 장면 전환 표시
             } else {
                 out.add(blank ? U"\n\n" : U"\n", f);
                 if (p.scene && opt.sceneMode == 0) out.add(U'\n', f);  // 빈 줄 하나 더

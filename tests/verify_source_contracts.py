@@ -212,7 +212,7 @@ assert "k - o - 1 >= kLongSpeech" in eng
 # blank-line style changes sharply is split there and each part judged on its own: styleCuts),
 # not just a superficially similar output for a few sample novels.
 actual = subprocess.check_output(["git", "hash-object", "src/engine.cpp"], cwd=root, text=True).strip()
-assert actual == "1592b50fd35d9de6a3758b8787a15eba933a269e", actual
+assert actual == "c3a435ec30f23c9ecc6a5ef6e7010421995115e8", actual
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -374,13 +374,28 @@ assert "int chapScript = 0;" in eng and 'static const char32_t* kUnitsCN = U"话
 assert 'L"낫표 「 」 『 』", L"꺾쇠 « » ‹ ›"' in main
 assert (root / ".github/release-notes/v2.5.9.md").exists()
 print("v2.5.9 source contracts (language-aware numbering, sized dotted rules, quote styles): PASS")
-# v2.6.0: 제목 점선은 ┈ 12개 고정 (모바일에서도 한 줄), [긴 문단만 나누기] 글자 수 칸은 없애고 400자 고정
-assert "auto titleRule = [&](const TM&) { return S((size_t)12, (C)0x2508); };" in eng
+# v2.6.0: 제목 점선은 ┈ 고정 길이(기본 12, 모바일에서도 한 줄), [긴 문단만 나누기] 글자 수 칸은 없애고 기본 400자.
+# 화면에 없는 설정은 별도 고급 설정 파일(YamoonCleanReader_고급설정.ini) — 동작은 tests/check_advanced_windows.py가 Windows에서 확인
+assert "const size_t ruleN = (size_t)std::min(30, std::max(4, opt.ruleLen));" in eng
+assert "auto titleRule = [&](const TM&) { return S(ruleN, (C)0x2508); };" in eng
 assert "std::min(30, std::max(6," not in eng
-assert "o.longLen = 400;" in main
-for gone in ("g_edLong", "g_longApplied", "g_rcLongBox", "LongLenValue", "TIMER_LONG)", 'IniSet(L"longlen"', 'L"자", 2'):
+assert "int  ruleLen     = 12;" in head and 'std::u32string sceneMark = U"* * *";' in head   # 기본값 = 고급 설정이 없던 때와 같음
+assert "opt.sceneMark.empty() ? S(U\"* * *\") : opt.sceneMark" in eng
+assert "int longLen = 400;" in main and "int ruleLen = 12;" in main and 'wstring sceneMark = L"* * *";' in main
+assert "int recentMax = 20;" in main and "int posMax = 150;" in main and "int autoExtra = 0;" in main and "int fullHalf = 0;" in main
+assert "o.longLen = g_adv.longLen;" in main and "o.fullToHalf = g_adv.fullHalf != 0;" in main and "o.ruleLen = g_adv.ruleLen;" in main
+for gone in ("g_edLong", "g_longApplied", "g_rcLongBox", "LongLenValue", "TIMER_LONG)", 'IniSet(L"longlen"', 'L"자", 2',
+             "g_chkHalf", 'IniSet(L"half"', "kMaxRecent"):
     assert gone not in main, gone
+assert 'GetPrivateProfileIntW(L"opt", L"half", 0, g_ini.c_str())' in main            # 예전 전각→반각 설정은 이어받음
+assert 'GetPrivateProfileIntW(L"opt", L"longlen"' not in main                       # 예전 글자 수 칸 값은 되살리지 않음
+assert main.count("AdvWriteFile(") == 5  # 정의 + 처음 만들기 + 빠진 항목 채우기 + [설정]에서 다시 만들기 + 고급 설정까지 초기화
+assert "WritePrivateProfileStringW(L\"advanced\"" not in main                     # 고급 설정 파일은 앱이 수시로 쓰지 않음
+assert "tc.nDefaultButton = 1001;" in main                                           # 초기화 기본 단추: 옵션만
 assert 'label(1, 0, L"나누기", lwB); ctrl(1, g_cbSplit, 0, gx[1] + lwB, cw, true);' in main
-assert "int nat[5] = {lwA + cwA, lwB + cwB, lwC + cwC," in main
+assert "int nat[5] = {lwA + cwA, lwB + cwB, lwC + cwC, chkW1," in main
+assert 'ctrl(3, g_chkHanja, 2, gx[3], chkW1, false);' in main
+assert "put(g_btnSet, right - miniFold - S(2) - miniReset - S(2) - miniSet, my, miniSet, S(22));" in main
+assert "case ID_SETTINGS:\n            OpenAdvSettings();" in main
 assert (root / ".github/release-notes/v2.6.0.md").exists()
-print("v2.6.0 source contracts (fixed-length dotted rules, fixed 400-char long-paragraph split): PASS")
+print("v2.6.0 source contracts (fixed-length dotted rules, advanced settings file, tidy panel): PASS")
