@@ -9,7 +9,9 @@ compiled as-is with the real Windows file and profile APIs, then these are check
 - a deleted line is refilled with its default while edited values and the explanations stay;
 - out-of-range or malformed values fall back to their defaults and are reported by name;
 - scene marks: spaces are collapsed, letters/digits/quotes/brackets/periods are refused;
-- the main YamoonCleanReader.ini is never modified;
+- the main YamoonCleanReader.ini is left alone except that the carried-over [opt] half is removed once,
+  so deleting the advanced file later does not bring the old value back;
+- misspelled item names are reported;
 - resetting writes every default again.
 """
 from pathlib import Path
@@ -78,7 +80,11 @@ int wmain() {
     wstring t = FileText(g_advPath);
     for (auto& it : kAdvItems) { assert(t.find(wstring(it.key) + L"=") != wstring::npos); assert(t.find(it.help) != wstring::npos); }
     assert(t.find(L"[advanced]") != wstring::npos && t.find(L"fullhalf=1\r\n") != wstring::npos && t.find(L"longlen=400\r\n") != wstring::npos);
-    { std::string b; ReadAll(g_ini, b); assert(b == mainIni); }  // main ini untouched
+    // the old value is removed once carried over; every other main-ini entry stays
+    assert(GetPrivateProfileIntW(L"opt", L"half", 7, g_ini.c_str()) == 7);
+    assert(GetPrivateProfileIntW(L"opt", L"scene", 0, g_ini.c_str()) == 1 && GetPrivateProfileIntW(L"opt", L"longlen", 0, g_ini.c_str()) == 600);
+    assert(GetPrivateProfileIntW(L"pos", L"123", 0, g_ini.c_str()) == 4);
+    std::string mainAfter; ReadAll(g_ini, mainAfter);
     assert(AdvChanged(false).size() == 1 && AdvChanged(false)[0] == L"전각→반각");
 
     // 2) a second start with an unchanged file does not rewrite it
@@ -134,6 +140,19 @@ int wmain() {
         for (auto m : bad) { wstring v = m; assert(!AdvSceneMarkOk(v)); }
         wstring v = L"  ~  ~\t~  "; assert(AdvSceneMarkOk(v) && v == L"~ ~ ~");
     }
+    // 6b) a misspelled item name is reported (and the real item keeps its default)
+    {
+        WriteRaw(g_advPath, U8(L"[advanced]\r\nscenmark=~~~\r\nlonglen=500\r\n"));
+        AdvLoad();
+        assert(g_adv.sceneMark == L"* * *" && g_adv.longLen == 500);
+        assert(g_advWarn.find(L"scenmark") != wstring::npos && g_advWarn.find(L"모르는 항목") != wstring::npos);
+    }
+    // 6c) deleting the file recreates pure defaults: the old [opt] half=1 does not come back
+    {
+        assert(DeleteFileW(g_advPath.c_str()));
+        AdvLoad();
+        assert(g_advWarn.empty() && g_adv.fullHalf == 0 && AdvChanged(false).empty());
+    }
     // 7) reset: every default written again
     {
         assert(AdvWriteFile(g_advPath, {}));
@@ -142,10 +161,10 @@ int wmain() {
         wstring t3 = FileText(g_advPath);
         assert(t3.find(L"longlen=400\r\n") != wstring::npos && t3.find(L"scenemark=* * *\r\n") != wstring::npos && t3.find(L"fullhalf=0\r\n") != wstring::npos);
     }
-    { std::string b; ReadAll(g_ini, b); assert(b == mainIni); }
+    { std::string b; ReadAll(g_ini, b); assert(b == mainAfter); }  // nothing else ever touched the main ini
     DeleteFileW(g_advPath.c_str()); DeleteFileW(g_ini.c_str()); RemoveDirectoryW(dir.c_str());
     std::cout << "PASS advanced settings: first-run defaults + carry-over, no needless rewrite, UTF-8/UTF-8 BOM/UTF-16 edits,"
-              << " refill of deleted lines with explanations, bad values -> defaults named, scene mark rules, reset, main ini untouched\n";
+              << " refill of deleted lines with explanations, bad values -> defaults named, misspelled names reported, old half removed once, scene mark rules, reset, main ini otherwise untouched\n";
     return 0;
 }
 """

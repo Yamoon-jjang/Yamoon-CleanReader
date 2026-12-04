@@ -55,8 +55,8 @@ static UINT EncCp(int enc) {
 
 enum {
     ID_OPEN = 100, ID_SAVE, ID_SAVEAS, ID_BATCH, ID_HINT,
-    ID_BLANK, ID_JOIN, ID_SPACE, ID_SPLIT, ID_LONGLEN, ID_SYNC, ID_PARASEP, ID_INDENT, ID_COLLAPSE, ID_JUNK, ID_ENC,
-    ID_QUOTE, ID_ELLIPSIS, ID_HANJA, ID_HALF, ID_READENC, ID_FOLD, ID_ABOUT, ID_ABOUT_OK, ID_SCENE, ID_RESET,
+    ID_BLANK, ID_JOIN, ID_SPACE, ID_SPLIT, ID_SYNC, ID_PARASEP, ID_INDENT, ID_COLLAPSE, ID_JUNK, ID_ENC,
+    ID_QUOTE, ID_ELLIPSIS, ID_HANJA, ID_READENC, ID_FOLD, ID_ABOUT, ID_ABOUT_OK, ID_SCENE, ID_RESET,
     ID_SRC, ID_DST, ID_PASTE, ID_CLEAR, ID_COPYALL,
     ID_M_CUT, ID_M_COPY, ID_M_PASTE, ID_M_SELALL,
     ID_READ, ID_MODE_TIDY, ID_VRESET, ID_RTOC, ID_RFIND, ID_RMARK, ID_RFULL,
@@ -65,7 +65,7 @@ enum {
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
-    TIMER_LONG = 1, TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
+    TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
 };
@@ -1273,7 +1273,8 @@ static void IniSet(const wchar_t* k, int v) { WritePrivateProfileStringW(L"opt",
 // - 이 파일은 사용자가 메모장으로 고치는 파일이라, 프로그램은 (1) 없을 때 기본값으로 만들고 (2) 빠진 항목이 있을 때만
 //   설명과 함께 다시 쓰고 (3) [옵션 초기화]에서 "고급 설정까지"를 골랐을 때만 기본값으로 씀. 그 밖에는 읽기만 함.
 //   (앱이 늘 기록하는 YamoonCleanReader.ini와 나눠 둔 까닭: 메모장이 열린 채 저장되면 읽던 곳·최근 파일이 덮어써지지 않게)
-// - 프로그램을 켤 때 한 번 읽음. 값이 범위를 벗어나거나 잘못되면 그 항목만 기본값으로 쓰고 상태줄에 알림.
+// - 프로그램을 켤 때 한 번 읽음. 값이 범위를 벗어나거나 잘못되면 그 항목만 기본값으로 쓰고, 창이 뜬 뒤 확인 창으로 알림
+//   (모르는 항목 이름도 알림). 예전 [opt] half는 한 번 이어받은 뒤 지움.
 // - 기본값일 때 동작은 이 설정이 없던 때와 똑같음.
 struct AdvSettings {
     int longLen = 400;        // [긴 문단만 나누기] 기준 글자 수
@@ -1286,7 +1287,7 @@ struct AdvSettings {
 };
 static AdvSettings g_adv;
 static wstring g_advPath;
-static wstring g_advWarn;     // 켤 때 잘못된 값이 있었으면 상태줄에 보일 글
+static wstring g_advWarn;     // 켤 때 잘못된 값·모르는 항목이 있었으면 창이 뜬 뒤 알릴 글 (없으면 빈 글)
 static const wchar_t* const kAdvFileName = L"YamoonCleanReader_고급설정.ini";
 
 // 장면 전환 표시로 쓸 수 있는 글자인지: 글자·숫자가 없는 기호 줄이어야 다시 정리해도 구분선으로 남음.
@@ -1309,37 +1310,37 @@ static bool AdvSceneMarkOk(wstring& v) {
     v = o;
     return true;
 }
-struct AdvItem { const wchar_t* key; const wchar_t* name; const wchar_t* help; };
+struct AdvItem { const wchar_t* key; const wchar_t* name; const wchar_t* range; const wchar_t* help; };
 static const AdvItem kAdvItems[] = {
-    {L"longlen", L"긴 문단 기준",
+    {L"longlen", L"긴 문단 기준", L"30~100000",
      L"; ■ 긴 문단 기준 글자 수   (기본 400 · 30~100000)\r\n"
      L";   [문단 → 나누기]를 \"긴 문단만 나누기\"로 골랐을 때, 이 글자 수보다 긴 문단만 나눕니다.\r\n"
      L";   나눈 조각은 이 값의 60% 안팎 길이가 됩니다. (400이면 약 240자씩)\r\n"
      L";   값을 줄이면 더 많은 문단이 나뉘고, 늘리면 아주 긴 문단만 나뉩니다.\r\n"},
-    {L"rulelen", L"제목 점선 길이",
+    {L"rulelen", L"제목 점선 길이", L"4~30",
      L"; ■ 제목 위아래 점선 칸 수   (기본 12 · 4~30)\r\n"
      L";   [파일 → 제목]에서 \"위아래 점선\"을 골랐을 때 제목 위아래에 넣는 점선(┈)의 칸 수입니다.\r\n"
      L";   휴대폰에서도 읽는다면 12 안팎이 알맞습니다. 너무 길면 좁은 화면에서 두 줄로 꺾여 보입니다.\r\n"},
-    {L"scenemark", L"장면 전환 표시",
+    {L"scenemark", L"장면 전환 표시", L"기호만 20자까지",
      L"; ■ 장면 전환 표시   (기본 * * *)\r\n"
      L";   [문단 → 장면 전환]을 \"… 넣기\"로 골랐을 때 장면이 바뀌는 곳에 넣는 글자입니다.\r\n"
      L";   여기서 바꾸면 옵션 목록의 이름도 그 글자로 바뀝니다. (예: ~~~ 로 바꾸면 \"~~~ 넣기\")\r\n"
      L";   예) * * *   ***   ~~~   ~ ~ ~   ---   ===   ◇ ◇ ◇   ◆ ◆ ◆   ☆ ☆ ☆   ※ ※ ※\r\n"
      L";   기호만 20자까지 쓸 수 있습니다. 글자·숫자, 따옴표·괄호, 마침표·말줄임표(. …)는 쓸 수 없습니다.\r\n"
      L";   (다시 정리해도 구분선으로 알아보게 하기 위해서입니다. 두 칸 이상 띄운 곳은 한 칸으로 줄입니다)\r\n"},
-    {L"fullhalf", L"전각→반각",
+    {L"fullhalf", L"전각→반각", L"0 또는 1",
      L"; ■ 전각→반각   (기본 0 · 0 끔, 1 켬)\r\n"
      L";   1이면 정리할 때 ＡＢＣ１２３！ 같은 전각 영문·숫자·기호를 ABC123! 처럼 반각으로 바꿉니다.\r\n"
      L";   한국어 글에 섞인 전각 글자를 맞출 때 쓰고, 중국어·일본어 원문에는 켜지 마세요.\r\n"
      L";   (원문의 ， （ ） 같은 부호까지 반각으로 바뀝니다)\r\n"},
-    {L"recentmax", L"최근 파일 수",
+    {L"recentmax", L"최근 파일 수", L"5~50",
      L"; ■ 최근 파일 목록에 남길 파일 수   (기본 20 · 5~50)\r\n"
      L";   줄이면 다음에 파일을 열 때 넘치는 오래된 항목부터 목록에서 빠집니다.\r\n"},
-    {L"posmax", L"읽던 곳 기억 수",
+    {L"posmax", L"읽던 곳 기억 수", L"50~1000",
      L"; ■ 읽던 곳을 기억할 파일 수   (기본 150 · 50~1000)\r\n"
      L";   기억한 파일이 이 수보다 50개 넘게 쌓이면, 오래 열지 않은 파일의 읽던 곳부터 지웁니다.\r\n"
      L";   여러 파일을 오가며 읽는다면 늘려 두세요.\r\n"},
-    {L"autoextra", L"자동 넘김 간격 추가",
+    {L"autoextra", L"자동 넘김 간격 추가", L"0 또는 3~300",
      L"; ■ 자동 넘김 메뉴에 더할 간격(초)   (기본 0 · 0 또는 3~300)\r\n"
      L";   읽기 모드 [자동 넘김] 메뉴(5·8·10·15·20·30·45·60초)에 없는 간격을 하나 더합니다.\r\n"
      L";   예) 12 로 적으면 메뉴에 \"12초마다\"가 생깁니다. 0이면 더하지 않습니다.\r\n"},
@@ -1420,9 +1421,11 @@ static bool AdvWriteFile(const wstring& path, const std::vector<std::pair<wstrin
          L";  · 고치는 법: '=' 오른쪽 값만 고쳐 저장한 뒤, 프로그램을 껐다가 다시 켜면 적용됩니다.\r\n"
          L";  · 기본값으로: 값을 기본값으로 고치거나 그 줄을 지우세요. (다음에 켤 때 기본값으로 다시 채웁니다)\r\n"
          L";    또는 [옵션 초기화]에서 \"고급 설정까지 초기화\"를 고르면 모두 기본값으로 돌아갑니다.\r\n"
-         L";  · 범위를 벗어나거나 잘못 적은 값은 기본값으로 쓰고, 켤 때 아래 상태줄에 알려 줍니다.\r\n"
+         L";  · 범위를 벗어나거나 잘못 적은 값, 철자가 틀린 항목 이름은 켤 때 확인 창으로 알려 줍니다.\r\n"
+         L";    (잘못 적은 값은 그 항목만 기본값으로 씁니다)\r\n"
          L";  · ';'로 시작하는 줄은 설명입니다. 고쳐도 아무 일도 일어나지 않습니다.\r\n"
          L";  · 이 파일을 지우면 다음에 켤 때 기본값으로 새로 만듭니다.\r\n"
+         L";  · 지운 줄을 다시 채울 때는 파일을 설명과 함께 새로 쓰므로, 직접 덧붙인 메모 줄은 남지 않습니다.\r\n"
          L"; ==============================================================\r\n"
          L"\r\n[advanced]\r\n";
     for (auto& it : kAdvItems) {
@@ -1459,8 +1462,10 @@ static void AdvLoad() {
     bool exists = AdvReadFile(g_advPath, kv);
     if (!exists) {
         // 예전 판에서 [다듬기 → 전각→반각]을 켜 두었으면 그대로 이어짐 (화면 옵션이 고급 설정으로 옮겨짐)
-        if (GetPrivateProfileIntW(L"opt", L"half", 0, g_ini.c_str()) != 0) kv.push_back({L"fullhalf", L"1"});
-        AdvWriteFile(g_advPath, kv);
+        bool oldHalf = GetPrivateProfileIntW(L"opt", L"half", 0, g_ini.c_str()) != 0;
+        if (oldHalf) kv.push_back({L"fullhalf", L"1"});
+        // 한 번 이어받은 뒤에는 예전 값을 지움 (고급 설정 파일을 나중에 지웠을 때 예전 값이 되살아나지 않게)
+        if (AdvWriteFile(g_advPath, kv) && oldHalf) WritePrivateProfileStringW(L"opt", L"half", nullptr, g_ini.c_str());
     } else {
         bool missing = false;
         for (auto& it : kAdvItems) {
@@ -1472,7 +1477,12 @@ static void AdvLoad() {
             AdvWriteFile(g_advPath, kv);  // 같은 항목이 여러 줄이면 마지막 줄 값 (읽을 때와 같게), 모르는 줄은 버림
         }
     }
-    std::vector<wstring> bad;
+    std::vector<wstring> bad, unknown;
+    for (auto& p : kv) {  // 철자가 틀린 항목 이름 (예: scenmark) — 무시되지만 알려 줌
+        bool known = false;
+        for (auto& it : kAdvItems) if (p.first == it.key) known = true;
+        if (!known && std::find(unknown.begin(), unknown.end(), p.first) == unknown.end()) unknown.push_back(p.first);
+    }
     for (auto& it : kAdvItems) {
         const wstring* v = nullptr;
         for (auto& p : kv) if (p.first == it.key) v = &p.second;  // 같은 항목이 여러 번 있으면 마지막 줄
@@ -1486,11 +1496,16 @@ static void AdvLoad() {
         else if (k == L"recentmax") ok = AdvInt(s, 5, 50, g_adv.recentMax);
         else if (k == L"posmax") ok = AdvInt(s, 50, 1000, g_adv.posMax);
         else if (k == L"autoextra") ok = AdvInt(s, 3, 300, g_adv.autoExtra, true);
-        if (!ok) bad.push_back(it.name);
+        if (!ok) bad.push_back(L"  · " + wstring(it.name) + L" (" + it.key + L"=" + *v + L")  →  기본값(" + AdvDefault(it.key) +
+                               L")으로 씁니다.  쓸 수 있는 값: " + it.range);
     }
     if (!bad.empty()) {
-        g_advWarn = L"고급 설정에서 맞지 않는 값이 있어 기본값을 씁니다: ";
-        for (size_t i = 0; i < bad.size(); ++i) g_advWarn += (i ? L", " : L"") + wstring(bad[i]);
+        g_advWarn = L"고급 설정에 맞지 않는 값이 있습니다.\n";
+        for (auto& b : bad) g_advWarn += L"\n" + b;
+    }
+    if (!unknown.empty()) {
+        g_advWarn += wstring(g_advWarn.empty() ? L"" : L"\n\n") + L"고급 설정에 모르는 항목이 있어 쓰지 않았습니다. 이름의 철자를 확인해 주세요.\n";
+        for (auto& u : unknown) g_advWarn += L"\n  · " + u;
     }
 }
 // 기본값과 다른 고급 설정 이름들 (정보 창·초기화 확인 창에 보임)
@@ -2311,6 +2326,7 @@ static int g_gen = 0;
 #define WM_APP_PROCDONE (WM_APP + 20)
 #define WM_APP_ENDSAVE (WM_APP + 21)    // Windows 종료를 멈춘 뒤 저장할지 묻기
 #define WM_APP_OPENFILES (WM_APP + 22)  // 다시 실행해 넘어온 파일 열기
+#define WM_APP_ADVWARN (WM_APP + 23)    // 켤 때 고급 설정에 잘못된 값이 있었음: 창이 뜬 뒤 알림
 static const ULONG_PTR kOpenFilesMagic = 0x59435231;  // "YCR1"
 static const wchar_t* kWndClass = L"TextTidyWnd";
 // 앞으로 가져오기 (최소화돼 있으면 되살림). 보조 창이 열려 있으면 그 창을.
@@ -7834,7 +7850,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         g_hwnd = h;
         ApplyTitleBar(h);
         CreateUI();
-        if (!g_advWarn.empty()) SetStatus(g_advWarn);  // 고급 설정에 잘못된 값이 있었음
+        if (!g_advWarn.empty()) PostMessageW(h, WM_APP_ADVWARN, 0, 0);  // 상태줄은 곧 다른 안내로 바뀌므로 창이 뜬 뒤 확인 창으로
         DragAcceptFiles(h, TRUE);
         Layout();
         SetStatus(L"파일을 끌어다 놓거나 [열기]를 누르세요. 원본 칸에 글을 붙여넣어도 됩니다.");
@@ -7894,7 +7910,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetTextColor(dc, col::text);
         return (LRESULT)g_brField;
     }
-    case WM_CTLCOLORSTATIC: {  // 주 창에서는 흐리게 된 글자 수 칸
+    case WM_CTLCOLORSTATIC: {  // 주 창의 읽기 전용·비활성 칸 바탕 (v2.6.0부터 주 창에는 이런 칸이 없지만, 생기면 테마에 맞게)
         HDC dc = (HDC)wp;
         SetBkColor(dc, col::fieldDis);
         SetTextColor(dc, col::faint);
@@ -8175,6 +8191,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (!PostMessageW(h, WM_APP_OPENFILES, 0, (LPARAM)files)) delete files;
         return TRUE;
+    }
+    case WM_APP_ADVWARN: {  // 켤 때 고급 설정에 잘못된 값·모르는 항목이 있었음
+        if (g_advWarn.empty()) return 0;
+        wstring msg = g_advWarn + L"\n\n지금 고급 설정 파일을 열어 고칠까요?\n(고친 뒤 저장하고 프로그램을 다시 켜면 적용됩니다)";
+        if (MessageBoxW(h, msg.c_str(), L"고급 설정 확인", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) OpenAdvSettings();
+        return 0;
     }
     case WM_APP_OPENFILES: {
         std::unique_ptr<std::vector<wstring>> files((std::vector<wstring>*)lp);
