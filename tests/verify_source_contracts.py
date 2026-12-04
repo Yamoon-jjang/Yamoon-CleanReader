@@ -400,6 +400,8 @@ assert "case ID_SETTINGS:\n            OpenAdvSettings();" in main
 # 점검 보완: 잘못된 값·모르는 항목은 창이 뜬 뒤 확인 창으로 (상태줄은 곧 다른 안내로 바뀜), 예전 half는 이어받은 뒤 지움
 assert "if (!g_advWarn.empty()) PostMessageW(h, WM_APP_ADVWARN, 0, 0);" in main and "case WM_APP_ADVWARN:" in main
 assert "if (!g_advWarn.empty()) SetStatus(g_advWarn);" not in main
+assert "auto total = [&](int T) { int t = 0; for (int i = 0; i < 5; ++i) t += std::max(nat[i], T); return t; };" in main  # 남는 폭: 다섯 묶음 같은 폭
+assert "fileMore" not in main
 assert 'if (AdvWriteFile(g_advPath, kv) && oldHalf) WritePrivateProfileStringW(L"opt", L"half", nullptr, g_ini.c_str());' in main
 assert "고급 설정에 모르는 항목이 있어" in main
 for gone in ("ID_LONGLEN", "ID_HALF", "TIMER_LONG"):
