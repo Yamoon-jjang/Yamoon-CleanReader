@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.5.9).
+"""Build-time checks for the current release (v2.6.0).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,10 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.5.9"' in main
-assert "FILEVERSION 2,5,9,0" in rc and 'VALUE "ProductVersion", "2.5.9"' in rc
-assert "야문 클린리더 v2.5.9" in manual
+assert 'kVersion = L"2.6.0"' in main
+assert "FILEVERSION 2,6,0,0" in rc and 'VALUE "ProductVersion", "2.6.0"' in rc
+assert "야문 클린리더 v2.6.0" in manual
+assert "30. v2.6.0" in manual and manual.index("29. v2.5.9") < manual.index("30. v2.6.0")
 assert "29. v2.5.9" in manual and manual.index("28. v2.5.8") < manual.index("29. v2.5.9")
 assert "28. v2.5.8" in manual and manual.index("27. v2.5.7") < manual.index("28. v2.5.8")
 assert "27. v2.5.7" in manual and manual.index("26. v2.5.6") < manual.index("27. v2.5.7")
@@ -76,7 +77,7 @@ assert "g_dstDirty" in unsaved and "g_savedHash" in unsaved and "g_busy" in unsa
 assert "g_savedHash = TextHash(w); g_savedValid = true;" in body("static int SaveTo(")
 assert main.count("ForgetSaved();") >= 4                          # 새 글을 열 때마다 저장 기록을 잊음
 assert "if (!HasUnsavedEdits()) return true;" in body("static bool ConfirmDiscardEdits()")
-src_timer = main[main.index("} else if (wp == TIMER_SRC) {"):]
+src_timer = main[main.index("if (wp == TIMER_SRC) {"):]
 src_timer = src_timer[:src_timer.index("Reprocess();")]
 assert "HasUnsavedEdits()" in src_timer and "g_srcHoldHash" in src_timer
 # Windows shutdown: position and settings saved, unsaved edits block with a reason
@@ -211,7 +212,7 @@ assert "k - o - 1 >= kLongSpeech" in eng
 # blank-line style changes sharply is split there and each part judged on its own: styleCuts),
 # not just a superficially similar output for a few sample novels.
 actual = subprocess.check_output(["git", "hash-object", "src/engine.cpp"], cwd=root, text=True).strip()
-assert actual == "5b2a12429ccfbfcf3facd3002d9f04ee0dcb6bff", actual
+assert actual == "1592b50fd35d9de6a3758b8787a15eba933a269e", actual
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -266,7 +267,6 @@ assert "TocBlock blk = FindTocBlock(head);" in search            # 찾기 창 �
 assert "MB_YESNOCANCEL | MB_ICONQUESTION);\n    if (r == IDCANCEL) return false;\n    if (r == IDYES) return DoSave();" in main  # AskSaveFirst
 assert "if (ok) CbRemember(cb); else CbRevert(cb);" in main
 assert "if (!g_path.empty() && !ConfirmDiscardEdits()) { CbRevert(cb); return 0; }" in main
-assert "if (now == g_longApplied) return 0;" in main and "SetWindowTextW(g_edLong, g_longApplied.c_str());" in main
 assert "ReloadDst(headCp);" in main and "SendMessageW(g_dst, EM_SETSEL, headCp, headCp);" in main  # 목차 삽입 뒤 글 앞 목차로
 # 글 앞 목차 클릭: 읽기 모드(수정 모드 아님)에서만, 쪽 넘김보다 먼저, 밑줄은 그리기만(글·서식 그대로)
 assert "if (!g_reading || g_readEdit || g_text.empty() || g_busy) return -1;" in main
@@ -371,7 +371,16 @@ print("v2.5.7 source contracts (edit commit + position map, original-name batch 
 print("v2.5.8 source contracts (chapter titles, title options, reading-mode title emphasis): PASS")
 # v2.5.9: 번호 통일은 글의 언어에 맞게, 제목 점선은 제목 길이에 맞게, 따옴표 낫표·꺾쇠
 assert "int chapScript = 0;" in eng and 'static const char32_t* kUnitsCN = U"话章回篇幕卷部节";' in eng
-assert "auto titleRule = [&](const TM& x)" in eng and "std::min(30, std::max(6," in eng
 assert 'L"낫표 「 」 『 』", L"꺾쇠 « » ‹ ›"' in main
 assert (root / ".github/release-notes/v2.5.9.md").exists()
 print("v2.5.9 source contracts (language-aware numbering, sized dotted rules, quote styles): PASS")
+# v2.6.0: 제목 점선은 ┈ 12개 고정 (모바일에서도 한 줄), [긴 문단만 나누기] 글자 수 칸은 없애고 400자 고정
+assert "auto titleRule = [&](const TM&) { return S((size_t)12, (C)0x2508); };" in eng
+assert "std::min(30, std::max(6," not in eng
+assert "o.longLen = 400;" in main
+for gone in ("g_edLong", "g_longApplied", "g_rcLongBox", "LongLenValue", "TIMER_LONG)", 'IniSet(L"longlen"', 'L"자", 2'):
+    assert gone not in main, gone
+assert 'label(1, 0, L"나누기", lwB); ctrl(1, g_cbSplit, 0, gx[1] + lwB, cw, true);' in main
+assert "int nat[5] = {lwA + cwA, lwB + cwB, lwC + cwC," in main
+assert (root / ".github/release-notes/v2.6.0.md").exists()
+print("v2.6.0 source contracts (fixed-length dotted rules, fixed 400-char long-paragraph split): PASS")
