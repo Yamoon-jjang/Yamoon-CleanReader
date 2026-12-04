@@ -3194,12 +3194,9 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         if (i + 1 < outP.size() && outP[i + 1].kind == 2 && tight(i + 1)) return false;
         return true;
     };
-    // 제목 위아래 점선: 제목 길이에 맞춰 (한글 한 글자 폭 = ┈ 하나, 앞뒤로 한 칸씩 더). 짧은 제목도 6개, 긴 제목도 30개까지만 (한 줄을 넘지 않게)
-    auto titleRule = [&](const TM& x) {
-        int w = widthOf(visText(x.t));
-        int n = std::min(30, std::max(6, (w + 1) / 2 + 2));
-        return S((size_t)n, (C)0x2508);
-    };
+    // 제목 위아래 점선: 길이 고정 ┈ 12개 (v2.6.0). 모바일 등 좁은 화면에서 ┈가 한글 한 글자 폭으로 보여도
+    // 한 줄 안에 들어가게 짧게 둠 (제목 길이에 맞추면 긴 제목에서 점선이 두 줄로 꺾여 보임)
+    auto titleRule = [&](const TM&) { return S((size_t)12, (C)0x2508); };
     for (size_t pi = 0; pi < outP.size(); ++pi) {
         auto& p = outP[pi];
         int f = p.x.first();

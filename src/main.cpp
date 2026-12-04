@@ -87,14 +87,14 @@ static int g_wheelRemainder[2] = {0,0};
 static HWND g_btnOpen, g_btnSave, g_btnSaveAs, g_btnBatch, g_btnTheme, g_btnRecent;
 static int g_themeMode = 0;  // 0 Windows 설정 따르기, 1 밝게, 2 어둡게
 namespace col { extern COLORREF editText, editBg; }
-static HWND g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_edLong, g_chkSync, g_cbParaSep, g_cbIndent, g_chkCollapse, g_chkJunk, g_cbEnc;
+static HWND g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_chkSync, g_cbParaSep, g_cbIndent, g_chkCollapse, g_chkJunk, g_cbEnc;
 static HWND g_btnPaste, g_btnClear, g_btnCopyAll, g_btnReplace;  // 글 칸 머리의 작은 단추
 static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글이 시작할 수 있는 곳
 static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_chkHalf, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.5.9";
-static const wchar_t* kDate = L"2026년 12월 2일";
+static const wchar_t* kVersion = L"2.6.0";
+static const wchar_t* kDate = L"2026년 12월 4일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -1271,7 +1271,6 @@ static int CbSel(HWND h) { int i = (int)SendMessageW(h, CB_GETCURSEL, 0, 0); ret
 static void CbRemember(HWND h) { SetPropW(h, L"YmApplied", (HANDLE)(INT_PTR)(CbSel(h) + 1)); }
 static int CbApplied(HWND h) { INT_PTR v = (INT_PTR)GetPropW(h, L"YmApplied"); return v > 0 ? (int)v - 1 : CbSel(h); }
 static void CbRevert(HWND h) { SendMessageW(h, CB_SETCURSEL, CbApplied(h), 0); }
-static wstring g_longApplied;  // [긴 문단만 나누기] 글자 수 칸에서 지금 정리에 쓰인 값
 // 읽기 인코딩 목록: 칸의 순서(EUC-JP는 Shift-JIS 바로 아래)와 읽기 코드(Decode의 force)가 다름.
 // 설정 파일에는 읽기 코드를 저장(readenc2) — 예전 설정(readenc)은 칸 순서가 곧 읽기 코드였음
 static const int kReadEncForce[] = {0, 1, 2, 3, 4, 19, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
@@ -1291,13 +1290,6 @@ static void SetToggle(HWND h, bool on) {
     InvalidateRect(h, nullptr, FALSE);
 }
 
-static int LongLenValue() {
-    wchar_t buf[32]; GetWindowTextW(g_edLong, buf, 32);
-    int v = _wtoi(buf);
-    if (v < 30) v = 30;
-    if (v > 100000) v = 100000;
-    return v;
-}
 
 static TidyOptions ReadOptions() {
     TidyOptions o;
@@ -1305,7 +1297,7 @@ static TidyOptions ReadOptions() {
     o.joinMode = CbSel(g_cbJoin);
     o.spaceMode = CbSel(g_cbSpace);
     o.splitMode = SplitMode();
-    o.longLen = LongLenValue();
+    o.longLen = 400;  // [긴 문단만 나누기] 기준 글자 수는 400자로 고정 (v2.6.0: 옵션 칸에서 뺌)
     o.paraSep = CbSel(g_cbParaSep);
     o.sceneMode = CbSel(g_cbScene);
     o.indent = CbSel(g_cbIndent);
@@ -3149,7 +3141,6 @@ static bool g_fold = false;
 struct PanelItem { RECT rc; wstring text; int kind; };  // kind 0 그룹 제목, 1 라벨, 2 흐린 설명
 static std::vector<PanelItem> g_items;
 static std::vector<PanelItem> g_readItems;  // 읽기 모드 보기 설정 줄의 이름표
-static RECT g_rcLongBox;                    // 글자 수 칸 테두리
 static RECT g_rcModeSeg;                    // 모드 전환 묶음
 static bool g_showTitle = true;             // 도구줄에 프로그램 이름 표시
 static std::vector<RECT> g_groupSep;  // 그룹 사이 세로선
@@ -5027,9 +5018,6 @@ static void CreateUI() {
 
     g_cbSplit = MkCombo(ID_SPLIT, {L"문장마다 줄바꿈", L"긴 문단만 나누기", L"나누지 않음"},
                          SplitMap(IniGet(L"optver", 1) >= 2 ? IniGet(L"split", 1) : 1));  // ini에는 엔진 값 저장. 옵션판 2부터 기본: 문장마다 줄바꿈
-    g_edLong = Mk(L"EDIT", std::to_wstring(IniGet(L"longlen", 400)).c_str(), ES_NUMBER | ES_CENTER | WS_TABSTOP, ID_LONGLEN);
-    EnableWindow(g_edLong, SplitMode() == 0);  // 글자 수는 "긴 문단만 나누기"일 때만 쓰임
-    g_longApplied = WinText(g_edLong);
     g_cbParaSep = MkCombo(ID_PARASEP, {L"빈 줄 넣기", L"줄바꿈만"}, IniGet(L"parasep", 0));
     g_cbScene = MkCombo(ID_SCENE, {L"빈 줄 하나 더", L"* * * 넣기", L"구분 안 함"}, IniGet(L"scene", 0));
 
@@ -5205,7 +5193,7 @@ static void Layout() {
     g_items.clear();
     g_groupSep.clear();
     int x0 = S(12), avail = W - S(12) - x0, sepGap = S(8);
-    int lwA = 0, cwA = 0, lwB = 0, cwB = 0, lwC = 0, cwC = 0, lwE = 0, cwE = 0, ewB = S(46), uwB = 0, chkW1 = 0, chk3a = 0, chk3b = 0;
+    int lwA = 0, cwA = 0, lwB = 0, cwB = 0, lwC = 0, cwC = 0, lwE = 0, cwE = 0, chkW1 = 0, chk3a = 0, chk3b = 0;
     auto combosW = [&](std::initializer_list<HWND> hs) {
         int mx = 0;
         for (HWND h : hs) {
@@ -5236,7 +5224,6 @@ static void Layout() {
     }
     lwA = labelsW({L"빈 줄", L"끊긴 줄", L"띄어쓰기"}); cwA = combosW({g_cbBlank, g_cbJoin, g_cbSpace});
     lwB = labelsW({L"나누기", L"장면 전환", L"문단 사이"}); cwB = combosW({g_cbSplit, g_cbScene, g_cbParaSep});
-    uwB = MeasureW(g_uiFont, L"자") + S(4);
     lwC = labelsW({L"들여쓰기", L"따옴표", L"말줄임표"}); cwC = combosW({g_cbIndent, g_cbQuote, g_cbEll});
     chkW1 = std::max(checkW(g_chkCollapse), checkW(g_chkJunk)); chk3a = checkW(g_chkHanja); chk3b = checkW(g_chkHalf);
     lwE = labelsW({L"읽기", L"저장", L"제목"});
@@ -5245,7 +5232,7 @@ static void Layout() {
     int miniReset = MeasureW(g_smallFont, L"초기화") + S(13) + S(4) + S(14);
     int titleE = MeasureW(g_sectFont, L"파일") + S(10) + miniReset + S(2) + miniFold;
     // 그룹의 기본 폭 (내용에 꼭 맞는 폭)
-    int nat[5] = {lwA + cwA, lwB + cwB + S(6) + ewB + S(4) + uwB, lwC + cwC, std::max(chkW1, chk3a + S(14) + chk3b),
+    int nat[5] = {lwA + cwA, lwB + cwB, lwC + cwC, std::max(chkW1, chk3a + S(14) + chk3b),
                   std::max(lwE + cwE, titleE)};
     // 늘 한 줄: 남는 폭은 선택목록을 넓혀 고르게 채우고(너무 넓어지지는 않게), 모자라면 선택목록만 줄임 (메뉴 자리는 그대로)
     int rowOf[5] = {0, 0, 0, 0, 0}, rows = 1, extra[5] = {0, 0, 0, 0, 0}, gapAdd = 0;
@@ -5311,21 +5298,12 @@ static void Layout() {
         label(0, 1, L"끊긴 줄", lwA); ctrl(0, g_cbJoin, 1, gx[0] + lwA, cw, true);
         label(0, 2, L"띄어쓰기", lwA); ctrl(0, g_cbSpace, 2, gx[0] + lwA, cw, true);
     }
-    {   // 문단: 나누기 [목록][기준]자 / 장면 전환 / 문단 사이
-        int x = gx[1], full = lwB + cwB + extra[1] + S(6) + ewB + S(4) + uwB;
+    {   // 문단: 나누기 / 장면 전환 / 문단 사이 (다른 묶음처럼 세 목록의 폭을 같게)
+        int cw = cwB + extra[1];
         title(1, L"문단");
-        label(1, 0, L"나누기", lwB); ctrl(1, g_cbSplit, 0, x + lwB, cwB + extra[1], true);
-        {   // 글자 수 칸: 둥근 테두리는 Paint에서 그리고 칸은 안쪽에
-            int ey = gyOf(1) + titleH + (rowH - cbH) / 2;  // 옆 선택목록과 같은 높이
-            int ex = x + lwB + cwB + extra[1] + S(6);
-            g_rcLongBox = hideOpts ? RECT{0, 0, 0, 0} : RECT{ex, ey, ex + ewB, ey + cbH};
-            int ih = MeasureH(g_uiFont);
-            put(g_edLong, ex + S(4), ey + (cbH - ih) / 2, ewB - S(8), ih, !hideOpts);
-            int ry = gyOf(1) + titleH;
-            g_items.push_back({{ex + ewB + S(4), ry, ex + ewB + S(4) + uwB, ry + rowH}, L"자", 2});
-        }
-        label(1, 1, L"장면 전환", lwB); ctrl(1, g_cbScene, 1, x + lwB, full - lwB, true);
-        label(1, 2, L"문단 사이", lwB); ctrl(1, g_cbParaSep, 2, x + lwB, full - lwB, true);
+        label(1, 0, L"나누기", lwB); ctrl(1, g_cbSplit, 0, gx[1] + lwB, cw, true);
+        label(1, 1, L"장면 전환", lwB); ctrl(1, g_cbScene, 1, gx[1] + lwB, cw, true);
+        label(1, 2, L"문단 사이", lwB); ctrl(1, g_cbParaSep, 2, gx[1] + lwB, cw, true);
     }
     {   // 모양
         int cw = cwC + extra[2];
@@ -5606,13 +5584,6 @@ static void Paint(HDC hdc) {
     }  // !g_fullscreen
 
     // 옵션 글자
-    if (!g_reading && !g_fold && !g_fullscreen) {  // 글자 수 칸 테두리
-        bool en = IsWindowEnabled(g_edLong) != 0;
-        Graphics g(dc);
-        g.SetSmoothingMode(SmoothingModeAntiAlias);
-        FillRound(g, g_rcLongBox, S(5), en ? col::field : col::fieldDis,
-                  !en ? col::panelLine : GetFocus() == g_edLong ? col::accent : col::border);
-    }
     if (g_reading) {
         for (auto& it : g_readItems) DrawTxt(dc, it.text, it.rc, g_uiFont, col::label);  // 이름표 (누르는 단추와 구별되게 글자로)
     } else if (!g_fold && !g_fullscreen) {
@@ -6704,7 +6675,6 @@ static void SaveSettings() {
     IniSet(L"space", CbSel(g_cbSpace));
     IniSet(L"optver", 2);
     IniSet(L"split", SplitMode());
-    IniSet(L"longlen", LongLenValue());
     IniSet(L"sync", Checked(g_chkSync));
     IniSet(L"chgmark", Checked(g_chkChg));
     IniSet(L"parasep", CbSel(g_cbParaSep));
@@ -6750,12 +6720,6 @@ static void ResetOptions() {
     SetToggle(g_chkHanja, false);
     SetToggle(g_chkHalf, false);
     SetToggle(g_chkSync, true);
-    g_loading = true;
-    SetWindowTextW(g_edLong, L"400");
-    EnableWindow(g_edLong, FALSE);
-    g_loading = false;
-    g_longApplied = L"400";
-    KillTimer(g_hwnd, TIMER_LONG);
     bool encChanged = CbSel(g_cbReadEnc) != 0;
     sel(g_cbReadEnc, 0);
     g_forceEnc = 0;
@@ -7649,21 +7613,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == TIMER_AUTO) { AutoTick(); return 0; }  // 자동 넘김 (읽기 모드)
         KillTimer(h, wp);
         if (wp == TIMER_SAVED) { g_savedFlash = false; InvalidateRect(g_btnSave, nullptr, FALSE); return 0; }
-        if (wp == TIMER_LONG) {
-            if (SplitMode() == 0) {
-                wstring now = WinText(g_edLong);
-                if (now == g_longApplied) return 0;
-                if (!ConfirmDiscardEdits()) {  // 취소: 글자 수를 정리에 쓰인 값으로 되돌림
-                    g_loading = true;
-                    SetWindowTextW(g_edLong, g_longApplied.c_str());
-                    g_loading = false;
-                    KillTimer(h, TIMER_LONG);
-                    return 0;
-                }
-                g_longApplied = now;
-                OptionChanged();
-            }
-        } else if (wp == TIMER_SRC) {
+        if (wp == TIMER_SRC) {
             if (g_srcStale) { g_srcPending = false; return 0; }  // 원본 칸을 새 원본으로 다시 채울 참 (지금 칸 글은 쓰지 않음)
             EditCommit();  // 결과 칸에서 고친 글을 먼저 정리 결과로 (원본 칸 글은 그대로)
             wstring w = GetRichText(g_src);
@@ -7808,7 +7758,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (CbSel(cb) == CbApplied(cb)) return 0;  // 같은 항목을 다시 고름: 다시 정리하지 않음
                 bool ok = ConfirmDiscardEdits();
                 if (ok) CbRemember(cb); else CbRevert(cb);  // 취소: 고르기 전 항목으로 되돌림
-                if (id == ID_SPLIT) { EnableWindow(g_edLong, SplitMode() == 0); InvalidateRect(h, &g_rcLongBox, FALSE); }
                 if (ok) OptionChanged();
             }
             return 0;
@@ -7819,10 +7768,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 SetToggle(t, !Checked(t));
                 if (id != ID_SYNC) OptionChanged();
             }
-            return 0;
-        case ID_LONGLEN:
-            if (code == EN_CHANGE) SetTimer(h, TIMER_LONG, 500, nullptr);
-            if (code == EN_SETFOCUS || code == EN_KILLFOCUS) InvalidateRect(h, &g_rcLongBox, FALSE);
             return 0;
         case ID_SRC:
             if (code == EN_CHANGE && !g_loading) { DmUpdate(g_src); g_srcPending = true; g_docUndo.armed = false; SetTimer(h, TIMER_SRC, 400, nullptr); }
