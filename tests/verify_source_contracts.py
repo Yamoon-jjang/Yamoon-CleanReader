@@ -397,5 +397,12 @@ assert "int nat[5] = {lwA + cwA, lwB + cwB, lwC + cwC, chkW1," in main
 assert 'ctrl(3, g_chkHanja, 2, gx[3], chkW1, false);' in main
 assert "put(g_btnSet, right - miniFold - S(2) - miniReset - S(2) - miniSet, my, miniSet, S(22));" in main
 assert "case ID_SETTINGS:\n            OpenAdvSettings();" in main
+# 점검 보완: 잘못된 값·모르는 항목은 창이 뜬 뒤 확인 창으로 (상태줄은 곧 다른 안내로 바뀜), 예전 half는 이어받은 뒤 지움
+assert "if (!g_advWarn.empty()) PostMessageW(h, WM_APP_ADVWARN, 0, 0);" in main and "case WM_APP_ADVWARN:" in main
+assert "if (!g_advWarn.empty()) SetStatus(g_advWarn);" not in main
+assert 'if (AdvWriteFile(g_advPath, kv) && oldHalf) WritePrivateProfileStringW(L"opt", L"half", nullptr, g_ini.c_str());' in main
+assert "고급 설정에 모르는 항목이 있어" in main
+for gone in ("ID_LONGLEN", "ID_HALF", "TIMER_LONG"):
+    assert gone not in main, gone
 assert (root / ".github/release-notes/v2.6.0.md").exists()
 print("v2.6.0 source contracts (fixed-length dotted rules, advanced settings file, tidy panel): PASS")
