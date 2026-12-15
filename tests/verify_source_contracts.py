@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.6.0).
+"""Build-time checks for the current release (v2.6.1).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,10 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.6.0"' in main
-assert "FILEVERSION 2,6,0,0" in rc and 'VALUE "ProductVersion", "2.6.0"' in rc
-assert "야문 클린리더 v2.6.0" in manual
+assert 'kVersion = L"2.6.1"' in main
+assert "FILEVERSION 2,6,1,0" in rc and 'VALUE "ProductVersion", "2.6.1"' in rc
+assert "야문 클린리더 v2.6.1" in manual
+assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
 assert "30. v2.6.0" in manual and manual.index("29. v2.5.9") < manual.index("30. v2.6.0")
 assert "29. v2.5.9" in manual and manual.index("28. v2.5.8") < manual.index("29. v2.5.9")
 assert "28. v2.5.8" in manual and manual.index("27. v2.5.7") < manual.index("28. v2.5.8")
@@ -109,7 +110,7 @@ assert "PruneMarks();" in body("static void SaveMarks(")
 assert "MB_DEFBUTTON2" in main[main.index("if (cmd == ID_RECENT_CLEAR)"):main.index("if (cmd == ID_RECENT_CLEAR)") + 400]
 # v2.4.5 reading-mode TOC: old rule kept as-is, new rule only adds headings
 assert "static bool IsChapterLineBase(" in main and "static bool IsChapterLineMore(" in main
-assert "return IsChapterLineBase(t, a, b) || IsChapterLineMore(t, a, b);" in main
+assert "    if (IsChapterLineBase(t, a, b)) return true;\n" in main and "return IsChapterLineMore(t, a, b) || g_series.match(L);" in main  # 예전 판별에 잡히던 줄은 그대로 (v2.6.1: 반복 회차 더함)
 assert "TocHanNum(" in main
 # v2.4.4 usability contracts
 assert "[위치 확인]" not in main and "위치 확인]" not in manual.split(" 13. v2.4.3")[0]
@@ -212,7 +213,7 @@ assert "k - o - 1 >= kLongSpeech" in eng
 # blank-line style changes sharply is split there and each part judged on its own: styleCuts),
 # not just a superficially similar output for a few sample novels.
 actual = subprocess.check_output(["git", "hash-object", "src/engine.cpp"], cwd=root, text=True).strip()
-assert actual == "c3a435ec30f23c9ecc6a5ef6e7010421995115e8", actual
+assert actual == "f131bc62dc645bc0eccce6e973c589889b28a46e", actual
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -408,3 +409,20 @@ for gone in ("ID_LONGLEN", "ID_HALF", "TIMER_LONG"):
     assert gone not in main, gone
 assert (root / ".github/release-notes/v2.6.0.md").exists()
 print("v2.6.0 source contracts (fixed-length dotted rules, advanced settings file, tidy panel): PASS")
+
+# v2.6.1: 되풀이되는 회차 줄(【古代修真】01 · 01｜제목)을 글 전체로 한 번 훑어 알아봄 — 엔진과 읽기 모드 목차가 같은 판별(chapter_series.h)을 씀.
+#         약한 단위(卷·節·部·集·篇·幕) 뒤에 붙여 쓴 본문 문장(第二節下課…·第一卷今天…)과 권 끝 표시(…・完）)는 제목이 아님.
+series = (root / "src/chapter_series.h").read_text(encoding="utf-8")
+assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"' in main
+assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
+assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
+assert engine.count("chapseries::detect(") == 1                                       # 줄마다 다시 훑지 않음 (속도)
+assert 'bool edge = chapEdge(v, u + 1) || (di && cjkUnit && chapIn(v[u], U"章話话回"));' in engine
+assert 'chapIn(v[p - 1], U"章話话回")' in engine
+assert "if (chapUnit[i] && chapUnit[i + 1] && chapUnit[i] != chapUnit[i + 1]) continue;" in engine  # 제1부 끝 / 제1장은 묶지 않음
+assert 'if (TocIn(u, U"卷巻幕")) return edge;' in main
+assert "return IsChapterLineMore(t, a, b) || g_series.match(L);" in main
+assert main.count("chapseries::detect(") == 1 and main.count("SeriesFor(") >= 4      # 글이 바뀔 때만 훑음
+assert "reset * 10 <= cnt || cnt >= 15 * (reset + 1)" in series                       # 회차마다 다시 세는 소제목 번호 제외
+assert (root / ".github/release-notes/v2.6.1.md").exists()
+print("v2.6.1 source contracts (repeated chapter lines, weak-unit body sentences, volume-end markers): PASS")

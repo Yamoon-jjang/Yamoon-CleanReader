@@ -1,5 +1,6 @@
 // TextTidy - 문단 정리 엔진
 #include "engine.h"
+#include "chapter_series.h"
 #include <vector>
 #include <array>
 #include <cstdint>
@@ -1370,6 +1371,8 @@ std::vector<TM> splitChapters(const TM& x, int& count) {
 // 글 전체에서 "제N장 …"/"第N章 …"로 시작하는 줄의 서로 다른 번호 수 (TidyProcess가 나눠 정리하기 전에 셈, v2.5.9).
 // 큰 글은 여러 조각으로 나눠 정리하므로, 마침표 없는 긴 회차 줄을 알아볼 때 조각이 아니라 글 전체로 판단하려고 씀
 static thread_local int g_chapDistinct = 0;
+// 글 전체에서 찾은 반복 회차 모양 (【古代修真】01 · 01｜제목 …, chapter_series.h). TidyProcess가 나눠 정리하기 전에 정함 (v2.6.1)
+static thread_local const chapseries::Series* g_series = nullptr;
 // [제목 규격화]에서 단위 글자 자리에 잠시 넣는 자리표 (글 전체를 본 뒤 TidyProcess가 실제 단위로 바꿈)
 // 글의 언어마다 자리표 묶음이 다름: 한국어 0xF8E0, 중국어 0xF8C0, 일본어 0xF8A0 (+0x10 = 글자가 바뀐 제목, + 단위 번호 0~7)
 static const C kUnitMark = 0xF8E0, kUnitMarkChanged = 0xF8F0;  // 한국어 (단위 번호: 화장회편막권부절 0~7)
@@ -1477,7 +1480,9 @@ bool parseChap(const S& v, ChapMark& cm) {
                 // 제 없이 "3장", "2부"는 수량 표현("3장 분량")과 헷갈리므로 화·話·回·章만 (제목 줄 안에서만 부르지만 한 번 더 막음)
                 bool unitOk = je || chapIn(v[u], U"화話话回章장");
                 // 第一章我… 처럼 단위 뒤에 바로 붙여 쓴 제목은 한자 단위만 허용
-                bool edge = chapEdge(v, u + 1) || (di && cjkUnit);
+                // 붙여 쓴 제목은 章·話·话·回만: 第二節下課…·第一卷今天… 같은 본문 문장은 제목이 아님 (v2.6.1).
+                // 第一卷天下大亂처럼 권 제목을 붙여 쓴 글은 같은 꼴이 차례로 되풀이되면 아래 반복 회차로 알아봄
+                bool edge = chapEdge(v, u + 1) || (di && cjkUnit && chapIn(v[u], U"章話话回"));
                 if (unitOk && edge) { cm.numeric = true; cm.num = num; cm.unit = ku; j = u + 1; ok = true; }
             }
         }
@@ -1514,7 +1519,17 @@ bool parseChap(const S& v, ChapMark& cm) {
         }
         if (ok) { while (j < n && isDigit(v[j])) ++j; }  // 외전1
     }
-    if (!ok) return false;
+    if (!ok) {
+        // 4) 반복 회차 (v2.6.1): 【古代修真】01 · 01｜雪落他肩頭 · ［番外］3 — 글 전체에서 같은 꼴이 차례로 되풀이될 때만.
+        //    번호 꼴을 맞출 단위가 없으므로 [제목 규격화]는 하지 않음 (numeric = false, num만 둠: 같은 회차의 두 줄 묶기에 씀)
+        chapseries::Shape sh;
+        if (g_series && g_series->match(v, &sh)) {
+            cm.numeric = false; cm.num = sh.num; cm.unit = 0;
+            cm.sub = sh.title; cm.subEnd = sh.end;
+            return true;
+        }
+        return false;
+    }
     size_t end = n;
     while (end > j && isWS(v[end - 1])) --end;
     if (open) {
@@ -1528,6 +1543,17 @@ bool parseChap(const S& v, ChapMark& cm) {
     while (end > j && isWS(v[end - 1])) --end;
     cm.sub = j; cm.subEnd = end;
     return true;
+}
+// 줄이 번호 + 구분 부호로 시작하고 그 번호가 num인가: 회차 번호 줄 "【山河篇】02" 다음의 "02｜제목" (v2.6.1)
+static bool echoesChapNo(const S& v, long num) {
+    if (num < 0) return false;
+    size_t a = 0; while (a < v.size() && isWS(v[a])) ++a;
+    size_t j = a;
+    long n = chapseries::readNum(v, a, j);
+    if (n != num || j >= v.size()) return false;
+    if (!isWS(v[j]) && !chapseries::sep(v[j])) return false;      // 02화·02人 등은 아님
+    size_t k = j; while (k < v.size() && (isWS(v[k]) || chapseries::sep(v[k]))) ++k;
+    return k < v.size() && !isDigit(v[k]);                         // 뒤에 제목 (02.5 같은 수가 아님)
 }
 // 받침 ㅆ + 다(했다·였다·갔다), 니다(합니다): 마침표가 빠진 본문 문장 끝으로 봄 (제목 끝으로 보지 않음)
 static bool sentenceTail(const S& t) {
@@ -2194,7 +2220,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     const int n = (int)lines.size();
     std::vector<std::pair<Line*, long>> longCand;  // 마침표 없이 쓴 긴 회차 줄 후보 (v2.5.9)
     for (auto& L : lines) {
-        L.sym = isSymbolLine(L.t); L.head = !L.sym && isHeading(L.t, L.w);
+        L.sym = isSymbolLine(L.t); L.head = !L.sym && (isHeading(L.t, L.w) || (g_series && L.w <= 100 && g_series->match(L.t)));  // 반복 회차 줄도 제목 (v2.6.1)
         // 문장으로 쓴 긴 회차 제목 한 줄: "제1장. 일요일 오후, 그는 …했다." (번호 바로 뒤에 마침표·쌍점) (v2.5.8)
         // 마침표 없이 "제1장 일요일 오후, …"로 쓴 것은 같은 꼴의 회차 줄이 글에 여럿(서로 다른 번호 2개 이상)일 때만 (v2.5.9)
         //  — "제2장 분량의 원고를 넘겼다." 같은 본문 한 줄을 제목으로 보지 않게
@@ -2205,7 +2231,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             if (chapLead(v, a, mlen, strong) && a + mlen + 1 < v.size()) {
                 size_t p = a + mlen;
                 bool punct = (v[p] == '.' || v[p] == ':' || v[p] == 0xFF1A || v[p] == 0x3002) && isWS(v[p + 1]);
-                bool plain = isWS(v[p]) || (strong && isHan(v[p]));  // "第1章周日午后…"처럼 붙여 쓴 중국어 제목
+                bool plain = isWS(v[p]) || (strong && isHan(v[p]) && chapIn(v[p - 1], U"章話话回"));  // "第1章周日午后…"처럼 붙여 쓴 중국어 제목 (第二節下課… 같은 본문 문장 제외, v2.6.1)
                 if (punct || plain) {
                     // 제목 안에서 문장이 끝나고 다음 글이 이어지면 제목 줄이 아니라 본문이 붙은 줄 (한 줄로 이어진 글 등).
                     // 중국어·일본어는 띄어쓰기 없이 이어지므로 。！？ 뒤에 글이 더 있으면 (닫는 따옴표 제외)
@@ -2540,6 +2566,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             S bv = visText(b.t);
             ChapMark cb;
             if (parseChap(bv, cb)) continue;                          // 다음 줄도 회차 (목차)
+            if (!ca.numeric && echoesChapNo(bv, ca.num)) continue;    // "【山河篇】02" 다음 "02｜제목": 자기 번호를 가진 제목 줄 (합치지 않음, v2.6.1)
             size_t vis = 0;
             for (C c : bv) if (!isWS(c)) vis++;
             C x = lastVis(bv);
@@ -3138,6 +3165,8 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     };
     // 회차 제목 (v2.5.8): 앞뒤 본문과는 늘 빈 줄로 띄움, [제목 규격화]·[제목 표시]
     std::vector<char> chap(outP.size(), 0);
+    std::vector<long> chapNo(outP.size(), -1);  // 회차 번호 (같은 회차의 두 줄 "【古代修真】01" / "01｜雪落他肩頭" 묶기, v2.6.1)
+    std::vector<C> chapUnit(outP.size(), 0);    // 단위 (반복 회차 줄은 0)
     // [번호 통일]은 글의 언어에 맞는 꼴로: 한국어 "제N화", 중국어 "第N章", 일본어 "第N話", 영어 "Chapter N"
     int chapScript = 0;  // 0 한국어, 1 중국어, 2 일본어, 3 영어 등 라틴 문자
     if (opt.chapNorm) {
@@ -3155,8 +3184,16 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         if (outP[i].kind != 1 || outP[i].x.t.size() > 400) continue;
         S v = visText(outP[i].x.t);
         ChapMark cm;
-        if (!parseChap(v, cm)) continue;
+        if (!parseChap(v, cm) || chapseries::endMarker(v)) continue;  // 권 끝 표시 "（第一卷…・完）"는 제목 아님 (v2.6.1)
         chap[i] = 1;
+        chapNo[i] = cm.num;
+        chapUnit[i] = cm.numeric ? cm.unit : 0;
+        // 반복 회차 번호만 있는 줄 다음의 "02｜제목" 줄도 같은 회차의 제목 줄 (그 꼴이 글 전체에서 되풀이되지 않아도, v2.6.1)
+        if (!cm.numeric && cm.sub >= cm.subEnd && i + 1 < outP.size() && outP[i + 1].kind == 1 && outP[i + 1].x.t.size() <= 400) {
+            S nv = visText(outP[i + 1].x.t);
+            ChapMark cn;
+            if (!parseChap(nv, cn) && echoesChapNo(nv, cm.num)) { chap[i + 1] = 1; chapNo[i + 1] = cm.num; ++i; }
+        }
         if (!opt.chapNorm || !cm.numeric || cm.num < 0) continue;
         // "제"/"第" + 번호 + 단위(자리표 글자: 글 전체를 본 뒤 TidyProcess가 단위를 맞춰 넣음) + " " + 부제. 영어는 "Chapter N 부제"
         int ui = 0; while (kUnitsKO[ui] && kUnitsKO[ui] != cm.unit) ++ui;
@@ -3187,11 +3224,23 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             return r;
         });
     }
+    // 같은 회차를 나타내는 두 줄 (v2.6.1): 번호가 같은 회차 줄 둘이 잇달아 있고 그 앞뒤에는 회차 줄이 없음.
+    // "【古代修真】01" / "01｜雪落他肩頭", "【古代宅鬥】02" / "第二章｜素手添香" — 합치지 않고 한 묶음으로 꾸밈
+    std::vector<char> pairTop(outP.size(), 0);
+    for (size_t i = 0; i + 1 < outP.size(); ++i) {
+        if (!chap[i] || !chap[i + 1] || chapNo[i] < 0 || chapNo[i] != chapNo[i + 1]) continue;
+        if (chapUnit[i] && chapUnit[i + 1] && chapUnit[i] != chapUnit[i + 1]) continue;  // "제1부 끝" / "제1장 새 시작"은 다른 회차
+        if ((i > 0 && chap[i - 1]) || (i + 2 < outP.size() && chap[i + 2])) continue;
+        pairTop[i] = 1;
+        ++i;
+    }
+    auto pairBottom = [&](size_t i) { return i > 0 && pairTop[i - 1]; };
     auto standaloneChap = [&](size_t i) {  // 목차처럼 회차 제목이 잇달아 있지 않고, 원문에서 이미 구분선으로 꾸민 제목도 아님
         if (!chap[i]) return false;
-        if ((i > 0 && chap[i - 1]) || (i + 1 < outP.size() && chap[i + 1])) return false;
-        if (i > 0 && outP[i - 1].kind == 2 && tight(i)) return false;
-        if (i + 1 < outP.size() && outP[i + 1].kind == 2 && tight(i + 1)) return false;
+        size_t top = pairBottom(i) ? i - 1 : i, bot = pairTop[i] ? i + 1 : i;  // 두 줄 묶음은 묶음 전체로 봄
+        if ((top > 0 && chap[top - 1]) || (bot + 1 < outP.size() && chap[bot + 1])) return false;
+        if (top > 0 && outP[top - 1].kind == 2 && tight(top)) return false;
+        if (bot + 1 < outP.size() && outP[bot + 1].kind == 2 && tight(bot + 1)) return false;
         return true;
     };
     // 제목 위아래 점선: 길이 고정 ┈ ruleLen개 (기본 12, v2.6.0). 모바일 등 좁은 화면에서 ┈가 한글 한 글자 폭으로 보여도
@@ -3217,7 +3266,9 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             // 제목·구분선 앞뒤는 빈 줄로 띄우되, 원문에서 빈 줄 없이 붙여 쓴 곳(soft)은 원문대로 줄만 바꿈
             bool blank = (opt.paraSep == 0 && !joinLine) || ((p.kind != 0 || prevKind != 0) && !p.soft);
             if ((chap[pi] && prevKind == 0) || (chap[pi - 1] && p.kind == 0)) blank = true;  // 회차 제목과 본문 사이는 늘 빈 줄 (v2.5.8)
-            if (p.scene && opt.sceneMode == 1) {
+            if (pairBottom(pi) && opt.titleMark != 0 && standaloneChap(pi)) {  // 꾸민 두 줄 회차 묶음 안은 줄바꿈만 (v2.6.1)
+                out.add(U"\n", f);
+            } else if (p.scene && opt.sceneMode == 1) {
                 out.add(U"\n\n", f); out.add(opt.sceneMark.empty() ? S(U"* * *") : opt.sceneMark, f); out.add(U"\n\n", f);  // 장면 전환 표시
             } else {
                 out.add(blank ? U"\n\n" : U"\n", f);
@@ -3229,15 +3280,18 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             else if (opt.indent == 2) out.add(U"  ", f);
             else if (opt.indent == 3) out.add(U"　", f);
         }
+        // 두 줄 회차 묶음(v2.6.1)은 첫 줄 위와 둘째 줄 아래에만 꾸밈
+        bool top = !pairBottom(pi), bot = !pairTop[pi];
+        const TM& headLine = top ? p.x : outP[pi - 1].x;
         bool mark1 = opt.titleMark == 1 && standaloneChap(pi);
-        bool mark2 = opt.titleMark == 2 && standaloneChap(pi) && !chapCloseOf(firstVis(p.x.t));  // 이미 괄호로 시작하는 제목은 그대로
+        bool mark2 = opt.titleMark == 2 && standaloneChap(pi) && !chapCloseOf(firstVis(headLine.t));  // 이미 괄호로 시작하는 제목은 그대로
         int lastPos = p.x.m.empty() ? f : p.x.m.back();
         S rule = mark1 ? titleRule(p.x) : S();
-        if (mark1) { out.add(rule, f); out.add(U'\n', f); }
-        if (mark2) out.add(U"【 ", f);
+        if (mark1 && top) { out.add(rule, f); out.add(U'\n', f); }
+        if (mark2 && top) out.add(U"【 ", f);
         out.add(p.x);
-        if (mark2) out.add(U" 】", lastPos);
-        if (mark1) { out.add(U'\n', lastPos); out.add(rule, lastPos); }
+        if (mark2 && bot) out.add(U" 】", lastPos);
+        if (mark1 && bot) { out.add(U'\n', lastPos); out.add(rule, lastPos); }
         prevKind = p.kind;
         prevDlg = p.kind == 0 && (isDialogue(p.x.t) || p.speechEnd);
         prevSpecial = pi + 1 < outP.size() && outP[pi + 1].cont && outP[pi + 1].fromLong && special(p);  // 다음 줄이 이어진 줄일 때만 필요
@@ -4042,6 +4096,8 @@ static int countChapterLines(const std::u32string& in) {
 }
 std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
     struct ChapCount { int old; ChapCount(int v) : old(g_chapDistinct) { g_chapDistinct = v; } ~ChapCount() { g_chapDistinct = old; } } chapCount{countChapterLines(inRaw)};
+    chapseries::Series series = chapseries::detect(inRaw);  // 반복 회차 모양: 글 전체로 한 번 (v2.6.1)
+    struct SeriesSet { const chapseries::Series* old; SeriesSet(const chapseries::Series* v) : old(g_series) { g_series = v->empty() ? nullptr : v; } ~SeriesSet() { g_series = old; } } seriesSet{&series};
     // 곧은 홑따옴표(')의 닫는 것이 다음 줄 첫머리로 밀린 글도 큰따옴표와 같은 규칙으로 먼저 바로잡음
     // (그래야 아래에서 짝을 맞춰 ‘ ’로 보고 큰따옴표 대사처럼 정리함)
     std::vector<int> permQ;

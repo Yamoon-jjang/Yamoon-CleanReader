@@ -24,7 +24,9 @@ def extract(src: str) -> str:
     inv = m.group(0)
     a = src.index("static bool IsDigitCh(char32_t c)")
     b = src.index("static void ShowTocMenu(HWND anchor)")
-    return inv + src[a:b]
+    # v2.6.1: 반복 회차 모양(g_series)은 앱에서 글이 정해질 때 한 번 훑어 둠 — 시험에서는 main()이 글마다 정함
+    decl = "static chapseries::Series g_series;\n" if "g_series.match" in src[a:b] else ""
+    return decl + inv + src[a:b]
 
 
 def build(cur: str, old: str, d: str) -> str:
@@ -36,6 +38,7 @@ def build(cur: str, old: str, d: str) -> str:
 #include <sstream>
 #include <vector>
 #include "reader_tools.h"  // rt::TocNumber (목차 번호)
+#include "chapter_series.h"  // 반복 회차 (v2.6.1)
 typedef std::u32string U32;
 namespace cur {
 %s
@@ -59,6 +62,7 @@ int main(int argc, char** argv) {
     std::ifstream f(argv[1], std::ios::binary);
     std::stringstream ss; ss << f.rdbuf();
     U32 t = Dec(ss.str());
+    cur::g_series = chapseries::detect(t);
     size_t a = 0;
     for (size_t i = 0; i <= t.size(); ++i) {
         if (i == t.size() || t[i] == '\n') {
@@ -115,6 +119,21 @@ MUST_NOT = [
     "他说：“第一章写得不好。”我没回答，只是看着窗外的雨。他又说了一遍，声音很轻很轻很轻。",
 ]
 
+# v2.6.1: 예전에 잡히던 것 중 본문·작가 말·권 끝 표시는 이제 목차에 넣지 않음
+NOW_NOT = [
+    "第一卷今天全部發完了～～", "第三卷也完成啦！希望大家看得開心盡興。", "第二節下課的大課間鈴聲響起，高三學生紛紛湧出教室透氣。",
+    "（第一卷【古代修真】・完）", "——【第二卷《權臣折腰》・完】——",
+]
+# v2.6.1: 반복 회차 — 같은 꼴(괄호 안 이름 + 번호, 번호 + 구분 부호)이 차례로 되풀이되는 글 한 편
+SERIES = []
+for arc, cnt in (("古代", 16), ("現代", 15)):
+    for k in range(1, cnt + 1):
+        SERIES += ["【%s】%02d" % (arc, k), "", "%02d｜제목%d" % (k, k), "", "【叮——系統提示。】", "", "【當前進度：%d%%】" % (k * 10), "",
+                   "본문이 이어진다.", "", "「三」", ""]
+SERIES += ["- 12 -", "", "12", "", "1. 사과", "2. 배", "3. 감", ""]
+SERIES_WANT = {"【古代】%02d" % k for k in range(1, 17)} | {"【現代】%02d" % k for k in range(1, 16)} | \
+    {"%02d｜제목%d" % (k, k) for k in range(1, 17)}
+
 
 def main():
     args = sys.argv[1:]
@@ -135,6 +154,12 @@ def main():
         for s, (o, c) in zip(MUST_NOT, run(exe, d, MUST_NOT)):
             if c and not o:
                 print("FAIL 본문인데 목차로 잡힘:", repr(s)); fails += 1
+        for s_, (o, c) in zip(NOW_NOT, run(exe, d, NOW_NOT)):
+            if c:
+                print("FAIL 목차에 들어가면 안 됨:", repr(s_)); fails += 1
+        got = {L for L, (o, c) in zip(SERIES, run(exe, d, SERIES)) if c}
+        if got != SERIES_WANT:
+            print("FAIL 반복 회차: 빠짐", sorted(SERIES_WANT - got), "잘못 잡힘", sorted(got - SERIES_WANT)); fails += 1
         # 예전 목차 ⊆ 새 목차: 저장소 안 글 파일 전체
         texts = []
         for dp, dn, fn in os.walk(ROOT):
