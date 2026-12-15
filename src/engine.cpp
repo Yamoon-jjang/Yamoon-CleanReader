@@ -4094,7 +4094,7 @@ static int countChapterLines(const std::u32string& in) {
     }
     return (int)nums.size();
 }
-std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+static std::u32string TidyBody(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
     struct ChapCount { int old; ChapCount(int v) : old(g_chapDistinct) { g_chapDistinct = v; } ~ChapCount() { g_chapDistinct = old; } } chapCount{countChapterLines(inRaw)};
     chapseries::Series series = chapseries::detect(inRaw);  // 반복 회차 모양: 글 전체로 한 번 (v2.6.1)
     struct SeriesSet { const chapseries::Series* old; SeriesSet(const chapseries::Series* v) : old(g_series) { g_series = v->empty() ? nullptr : v; } ~SeriesSet() { g_series = old; } } seriesSet{&series};
@@ -4168,6 +4168,185 @@ std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, 
         if (!permQ.empty()) for (int& v : m) if (v >= 0 && (size_t)v < permQ.size()) v = permQ[v];
         outMap->swap(m);
     }
+    return out;
+}
+// ---------------------------------------------------------------------------
+// 야문 Novel Translator가 결과 맨 위에 붙이는 두 칸 — [작품 소개]…[소개 끝], [간략 요약]…[요약 끝] (v2.6.1 보완)
+// 소설 본문이 아니라 번역기가 정한 모양의 머리말이라 본문 규칙(빈 줄 넣기·끊긴 줄 합치기·따옴표 바꾸기 등)을 적용하지 않음:
+//  · 한 줄에 붙은 문장은 문장 끝에서 줄바꿈만 함(빈 줄 없음). 숫자·약어·따옴표/괄호 안·말줄임표·파일 이름(…txt)에서는 나누지 않음
+//  · 원래 빈 줄은 문단 구분이라 하나로 둠, 줄은 합치지 않음(파일 이름·원문 정보·번역 결과 줄도 각각 한 줄)
+//  · 예전 정리로 한 줄에 붙어 버린 "원문 정보 ·" "번역 결과 ·" "파일 이름 ·" 줄은 다시 나눔
+namespace {
+const std::u32string kBoxHeads[2] = {U"[작품 소개]", U"[간략 요약]"};
+const std::u32string kBoxTails[2] = {U"[소개 끝]", U"[요약 끝]"};
+const std::u32string kBoxLabels[3] = {U"파일 이름 · ", U"원문 정보 · ", U"번역 결과 · "};
+const size_t kBoxMaxLines = 400, kBoxMaxChars = 40000;
+
+std::u32string boxKey(const std::u32string& in, size_t a, size_t b) {  // 줄의 보이는 글자만 (앞뒤 공백·제로폭 뺌)
+    std::u32string k;
+    for (size_t i = a; i < b; ++i) if (!isInvisible(in[i]) && in[i] != '\r') k += in[i];
+    size_t x = k.find_first_not_of(U" \t　"), y = k.find_last_not_of(U" \t　");
+    return x == std::u32string::npos ? std::u32string() : k.substr(x, y - x + 1);
+}
+// 두 칸의 범위 [시작, 끝) — 머리 줄 첫 글자부터 꼬리 줄 끝(줄바꿈 앞)까지
+std::vector<std::pair<size_t, size_t>> findBoxes(const std::u32string& in) {
+    std::vector<std::pair<size_t, size_t>> r;
+    std::vector<std::pair<size_t, size_t>> lines;
+    for (size_t a = 0; a <= in.size();) {
+        size_t b = in.find('\n', a);
+        if (b == std::u32string::npos) b = in.size();
+        lines.push_back({a, b});
+        a = b + 1;
+        if (b == in.size()) break;
+    }
+    for (size_t i = 0; i < lines.size(); ++i) {
+        std::u32string k = boxKey(in, lines[i].first, lines[i].second);
+        int t = k == kBoxHeads[0] ? 0 : k == kBoxHeads[1] ? 1 : -1;
+        if (t < 0) continue;
+        for (size_t j = i + 1; j < lines.size() && j - i <= kBoxMaxLines && lines[j].first - lines[i].first <= kBoxMaxChars; ++j) {
+            std::u32string kj = boxKey(in, lines[j].first, lines[j].second);
+            if (kj == kBoxHeads[0] || kj == kBoxHeads[1]) break;
+            if (kj == kBoxTails[t]) { r.push_back({lines[i].first, lines[j].second}); i = j; break; }
+        }
+    }
+    return r;
+}
+bool boxOpener(C c) { return c == '"' || c == 0x201C || c == 0x2018 || c == 0x300C || c == 0x300E || c == '(' || c == 0xFF08 || c == '[' || c == 0x3010 || c == 0x3008 || c == 0x300A; }
+C boxCloserOf(C c) {
+    switch (c) { case '"': return '"'; case 0x201C: return 0x201D; case 0x2018: return 0x2019; case 0x300C: return 0x300D; case 0x300E: return 0x300F;
+                 case '(': return ')'; case 0xFF08: return 0xFF09; case '[': return ']'; case 0x3010: return 0x3011; case 0x3008: return 0x3009; case 0x300A: return 0x300B; }
+    return 0;
+}
+bool boxCloser(C c) { return c == '"' || c == '\'' || c == 0x201D || c == 0x2019 || c == 0x300D || c == 0x300F || c == ')' || c == 0xFF09 || c == ']' || c == 0x3011 || c == 0x3009 || c == 0x300B; }
+bool boxEnd(C c) { return c == '.' || c == '!' || c == '?' || c == 0x3002 || c == 0xFF01 || c == 0xFF1F; }
+bool boxWide(C c) { return isHangul(c) || isKanaHan(c); }
+// 한 줄 [a,b)를 문장마다 나눌 자리(줄바꿈을 넣을 위치, 그 자리 공백은 지움)를 돌려줌
+std::vector<std::pair<size_t, size_t>> boxCuts(const std::u32string& in, size_t a, size_t b) {
+    std::vector<std::pair<size_t, size_t>> cuts;   // (지울 구간 시작, 끝) — 시작에 줄바꿈
+    std::vector<C> stack;
+    size_t start = a;
+    for (size_t i = a; i < b; ++i) {
+        C c = in[i];
+        if (isInvisible(c)) continue;
+        if (!stack.empty() && c == stack.back()) { stack.pop_back(); continue; }
+        if (boxOpener(c) && !(c == '"' && !stack.empty() && stack.back() == '"')) { stack.push_back(boxCloserOf(c)); continue; }
+        if (!boxEnd(c) || !stack.empty()) continue;
+        size_t j = i, runs = 1;
+        while (j + 1 < b && (boxEnd(in[j + 1]) || isInvisible(in[j + 1]))) { ++j; if (!isInvisible(in[j])) ++runs; }
+        while (j + 1 < b && (boxCloser(in[j + 1]) || isInvisible(in[j + 1]))) ++j;
+        size_t k = j + 1;
+        while (k < b && (in[k] == ' ' || in[k] == '\t' || in[k] == 0x3000)) ++k;
+        if (k >= b) break;                 // 줄 끝
+        bool spaced = k > j + 1;
+        // 문장 끝 바로 앞 낱말
+        size_t w = i; while (w > start && !(in[w - 1] == ' ' || in[w - 1] == '\t' || in[w - 1] == 0x3000)) --w;
+        std::u32string word; for (size_t q = w; q < i; ++q) if (!isInvisible(in[q])) word += in[q];
+        bool cut;
+        if (c == '.' && runs == 1) {
+            std::u32string low; for (C x : word) low += (x >= 'A' && x <= 'Z') ? C(x + 32) : x;
+            bool num = !word.empty(); for (C x : word) if (!isDigit(x)) { num = false; break; }
+            bool initial = word.size() == 1 && word[0] >= 'A' && word[0] <= 'Z';
+            static const std::u32string ab[] = {U"mr", U"mrs", U"ms", U"dr", U"st", U"jr", U"sr", U"vs", U"etc", U"no", U"vol", U"ch", U"p"};
+            bool abbr = false; for (auto& x : ab) if (low == x) abbr = true;
+            if (num || initial || abbr) cut = false;
+            else if (spaced) cut = true;
+            else cut = i > start && boxWide(in[i - 1]) && (boxWide(in[k]) || boxOpener(in[k]));  // 띄어쓰기 없이 붙은 다음 문장 ("…다.그리고")
+        } else if (c == 0x3002 || c == 0xFF01 || c == 0xFF1F) cut = true;   // 。！？ 뒤는 띄어쓰기 없이도 문장 끝
+        else if (spaced) cut = true;
+        else cut = c != '.' && i > start && boxWide(in[i - 1]) && (boxWide(in[k]) || boxOpener(in[k]));   // "…까?그는"
+        if (cut) { cuts.push_back({j + 1, k}); start = k; }
+        i = j;
+    }
+    // 예전 정리로 붙어 버린 번역기 정보 줄 ("… 문단 3개 번역 결과 · 파일 크기 …")
+    for (const auto& lab : kBoxLabels) {
+        for (size_t p = a + 1; p + lab.size() <= b; ++p) {
+            if (in.compare(p, lab.size(), lab) != 0) continue;
+            size_t s = p; while (s > a && (in[s - 1] == ' ' || in[s - 1] == '\t' || in[s - 1] == 0x3000)) --s;
+            if (s == a) continue;
+            cuts.push_back({s, p});
+        }
+    }
+    std::sort(cuts.begin(), cuts.end());
+    return cuts;
+}
+// 한 칸 [a,b)를 정리 — 결과와 위치 표(결과 글자마다 원본 위치)
+std::u32string tidyBox(const std::u32string& in, size_t a, size_t b, std::vector<int>& map) {
+    std::u32string out;
+    bool blank = false;
+    for (size_t p = a; p < b;) {
+        size_t e = in.find('\n', p);
+        if (e == std::u32string::npos || e > b) e = b;
+        size_t q = e; while (q > p && (in[q - 1] == '\r' || in[q - 1] == ' ' || in[q - 1] == '\t' || in[q - 1] == 0x3000)) --q;  // 줄 끝 공백
+        bool vis = false; for (size_t x = p; x < q; ++x) if (!isInvisible(in[x]) && in[x] != ' ' && in[x] != '\t' && in[x] != 0x3000) { vis = true; break; }
+        if (!vis) { if (!out.empty()) blank = true; for (size_t x = p; x < q; ++x) if (isInvisible(in[x])) { /* 빈 줄의 제로폭도 남김 */ out += in[x]; map.push_back((int)x); } }
+        else {
+            if (!out.empty()) {
+                if (blank) { out += '\n'; map.push_back((int)p); }
+                out += '\n'; map.push_back((int)p);
+            }
+            blank = false;
+            auto cuts = boxCuts(in, p, q);
+            size_t ci = 0;
+            for (size_t x = p; x < q; ++x) {
+                while (ci < cuts.size() && cuts[ci].first < x) ++ci;
+                if (ci < cuts.size() && cuts[ci].first == x) {
+                    out += '\n'; map.push_back((int)x);
+                    size_t skip = cuts[ci].second; ++ci;
+                    for (; x < skip; ++x) if (isInvisible(in[x])) { out += in[x]; map.push_back((int)x); }
+                    if (x >= q) break;
+                }
+                out += in[x]; map.push_back((int)x);
+            }
+        }
+        p = e + 1;
+    }
+    return out;
+}
+}  // namespace
+
+std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+    std::vector<std::pair<size_t, size_t>> boxes = findBoxes(inRaw);
+    if (boxes.empty()) return TidyBody(inRaw, opt, rep, outMap);
+    std::u32string out;
+    std::vector<int> map;
+    TidyReport sum;
+    bool first = true;
+    auto gap = [&](size_t at) {   // 칸 앞뒤: 번역기 모양대로 빈 줄 하나 ([문단 사이] 설정과 상관없음)
+        if (out.empty()) return;
+        for (int q = 0; q < 2; ++q) { out += '\n'; map.push_back((int)at); }
+    };
+    auto body = [&](size_t a, size_t b) {
+        bool vis = false; for (size_t x = a; x < b; ++x) if (!isInvisible(inRaw[x]) && inRaw[x] != ' ' && inRaw[x] != '\t' && inRaw[x] != '\n' && inRaw[x] != '\r' && inRaw[x] != 0x3000) { vis = true; break; }
+        if (!vis) { for (size_t x = a; x < b; ++x) if (isInvisible(inRaw[x])) { out += inRaw[x]; map.push_back((int)x); } return; }  // 제로폭은 남김
+        TidyReport r;
+        std::vector<int> m;
+        std::u32string part = TidyBody(inRaw.substr(a, b - a), opt, &r, outMap ? &m : nullptr);
+        while (!part.empty() && part.back() == '\n') { part.pop_back(); if (!m.empty()) m.pop_back(); }
+        if (part.empty()) return;
+        gap(a);
+        out += part;
+        if (outMap) for (int v : m) map.push_back(v >= 0 ? v + (int)a : v);
+        else map.resize(out.size(), (int)a);
+        if (first) { sum = r; first = false; }
+        else {
+            sum.inLines += r.inLines; sum.textLines += r.textLines; sum.outParas += r.outParas; sum.chapterBreaks += r.chapterBreaks; sum.titleFixes += r.titleFixes;
+            sum.spaceFixes += r.spaceFixes; sum.junkLines += r.junkLines; sum.charFixes += r.charFixes; sum.replaceHits += r.replaceHits; sum.sceneBreaks += r.sceneBreaks;
+        }
+    };
+    size_t pos = 0;
+    for (const auto& bx : boxes) {
+        body(pos, bx.first);
+        gap(bx.first);
+        std::vector<int> m;
+        out += tidyBox(inRaw, bx.first, bx.second, m);
+        map.insert(map.end(), m.begin(), m.end());
+        pos = bx.second;
+    }
+    body(pos, inRaw.size());
+    out += '\n';
+    map.push_back((int)inRaw.size());
+    if (rep) *rep = sum;
+    if (outMap) outMap->swap(map);
     return out;
 }
 static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
