@@ -30,6 +30,7 @@ def build(d: str) -> str:
 #include <sstream>
 #include <vector>
 #include "reader_tools.h"  // rt::TocNumber (목차 번호)
+#include "chapter_series.h"  // 반복 회차 (v2.6.1)
 typedef std::u32string U32;
 %s
 static U32 Dec(const std::string& s) {
@@ -58,6 +59,7 @@ int main(int argc, char** argv) {
     std::ifstream f(argv[1], std::ios::binary);
     std::stringstream ss; ss << f.rdbuf();
     U32 t = Dec(ss.str());
+    g_series = chapseries::detect(t);
     TocBlock blk = FindTocBlock(t);
     std::vector<U32> lines = TocEntries(t, blk);
     U32 nt; size_t ob = 0, nb = 0, cnt = 0; bool rep = false;

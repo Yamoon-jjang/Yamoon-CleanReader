@@ -114,7 +114,7 @@
 - 줄바꿈 습관 자동 판별 (빈 줄형 · 줄바꿈형 · 고정폭 · 한 줄형 · 목록형)
 - 글자 단위로 잘린 줄(`익 / 숙한`)은 붙이고, 단어 단위로 잘린 줄은 띄어서 합치기
 - 서술 중간에 박힌 대사를 새 줄로 떼기, 대사 뒤 같은 줄의 서술은 붙여 두기
-- 회차 · 장 제목 인식 — `제1화`, `[2화]`, `【3장】`, `<외전>`, `《프롤로그》` — 수량 표현(`2장 분량의`)과는 구별
+- 회차 · 장 제목 인식 — `제1화`, `[2화]`, `【3장】`, `<외전>`, `《프롤로그》` — 수량 표현(`2장 분량의`)과는 구별. 단위 없이 번호만 붙은 회차(`【古代修真】01`, `01｜제목`)도 같은 꼴이 글 전체에서 번호 차례대로 되풀이되면 알아봄 (번호 목록 · 쪽 번호 · 안내 줄은 제외)
 - 회차 제목 정리 — 다음 줄로 떨어진 부제는 제목에 합치고(`제2장` / `두번째 이야기` → `제2장 두번째 이야기`), 제목과 본문 사이는 늘 빈 줄로. 한 소설 안에서 제목 쓰는 방식이 섞여 있어도 같은 모양으로. 경계가 애매하면 부제를 자르지 않고 원문 그대로
 - 회차 제목 옵션 — **번호 통일**(`1화` · `[제2화]` · `Chapter 4` → `제N화` · `제N장`, 중국어 · 일본어 · 영어 글은 `第N章` · `第N話` · `Chapter N`으로, 층이 다른 단위는 섞지 않음), 제목 위아래 점선(`┈┈┈┈┈┈┈┈┈┈┈┈`, 휴대폰에서도 한 줄에 들어가는 고정 길이), `【 】`로 감싸기
 - 꾸밈 제목(`──────` / 제목 / `──────`), 장면 구분선, 가운데 정렬 머리말 보존
@@ -182,7 +182,7 @@
 Instead of blindly removing line breaks, it first analyzes how the whole file breaks its lines, then cleans it accordingly.
 
 - **Paragraph restoration** — detects blank-line, hard-wrapped, fixed-width (old mobile TXT), single-line and list-style text; keeps multi-line dialogue together and leaves poems, lyrics and letters intact
-- **Chapter detection** — finds chapter titles even when buried inside a single long line, and builds a table of contents
+- **Chapter detection** — finds chapter titles even when buried inside a single long line, recognizes numbered headings without a unit word (`【Arc】01`, `01｜Title`) when the same pattern repeats in order through the whole text, and builds a table of contents
 - **Chapter titles** — joins a subtitle that fell onto the next line, always separates titles from the text with a blank line, and can optionally unify chapter numbering in the text's own language (`제N화` for Korean, `第N章`/`第N話` for Chinese/Japanese, `Chapter N` for English) and frame titles with fixed-length dotted rules that fit on a phone screen or `【 】`; titles are highlighted in reading mode
 - **Korean-specific fixes** — joins decomposed jamo (NFD text from macOS), restores text spaced out letter by letter, removes Hanja in parentheses, converts full-width to half-width (advanced setting)
 - **Web text cleanup** — unifies quotation marks (curly, straight, corner brackets 「」 or guillemets « »), removes page numbers, repeated headers, ads, HTML leftovers (`&nbsp;`, `<br>`) and Markdown bold markers (`**text**`), plus custom regex rules

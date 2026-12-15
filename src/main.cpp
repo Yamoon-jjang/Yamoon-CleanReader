@@ -29,9 +29,24 @@
 #include "engine.h"
 #include "epub.h"
 #include "reader_tools.h"
+#include "chapter_series.h"
 
 using std::wstring;
 typedef std::u32string U32;
+// 반복 회차 모양 (v2.6.1): "【古代修真】01"·"01｜제목"처럼 글 전체에서 차례로 되풀이되는 회차 줄 (chapter_series.h).
+// 글이 바뀔 때 한 번만 훑어 두고(정리 결과가 정해질 때, 찾을 글을 고를 때), 목차·회차 강조·찾기 창은 줄마다 이 결과로 확인함
+static chapseries::Series g_series;
+static size_t g_seriesLen = (size_t)-1;
+static unsigned long long g_seriesSig = 0;
+static void SeriesFor(const U32& t) {
+    unsigned long long h = 1469598103934665603ull ^ t.size();
+    size_t step = t.size() / 97 + 1;
+    for (size_t i = 0; i < t.size(); i += step) { h ^= t[i]; h *= 1099511628211ull; }
+    if (!t.empty()) { h ^= t.back(); h *= 1099511628211ull; }
+    if (t.size() == g_seriesLen && h == g_seriesSig) return;   // 같은 글
+    g_series = chapseries::detect(t);
+    g_seriesLen = t.size(); g_seriesSig = h;
+}
 
 // ---------------------------------------------------------------------------
 enum { E_UTF8, E_UTF8BOM, E_CP949, E_UTF16LE, E_UTF16BE, E_SJIS, E_GBK, E_BIG5, E_W1252, E_JOHAB,
@@ -94,8 +109,8 @@ static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글
 static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset, g_btnSet;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.6.0";
-static const wchar_t* kDate = L"2026년 12월 4일";
+static const wchar_t* kVersion = L"2.6.1";
+static const wchar_t* kDate = L"2026년 12월 15일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -2441,6 +2456,7 @@ static void FinishReprocess(ProcJob& j) {
     g_resultOnly = false;
     g_out.swap(j.out);
     g_outToSrc.swap(j.map);
+    SeriesFor(g_out);  // 반복 회차 모양 (v2.6.1)
     g_editPending = false;  // 새 정리 결과가 화면 글을 대신함
     ++g_chgResGen;  // 바뀐 곳 표시: 새 위치 표
     const TidyReport& r = j.r;
@@ -2871,6 +2887,7 @@ static void CommitResult(U32& nt) {
     }
     g_out.swap(nt);
     g_outToSrc.swap(nm);
+    SeriesFor(g_out);  // 반복 회차 모양 (v2.6.1)
     BuildMaps();
     ++g_chgResGen;  // 바뀐 곳 표시: 새 위치 표
 }
@@ -4052,9 +4069,10 @@ static U32 g_findHay;
 static bool g_findOnOut = true;
 static const U32& FindHay() {
     g_findOnOut = !g_dstDirty;
-    if (g_findOnOut) return g_out;
+    if (g_findOnOut) { SeriesFor(g_out); return g_out; }
     wstring w = GetRichText(g_dst);
     g_findHay = NormalizeNL(WToU32(w.data(), w.size()));
+    SeriesFor(g_findHay);
     return g_findHay;
 }
 // 글 위치(코드 포인트) → 결과 칸 글자 위치 (보조 평면 글자는 칸에서 2자리)
@@ -4446,13 +4464,18 @@ static bool IsChapterLineMore(const U32& t, size_t a, size_t b) {
     if (!je) {   // 第·제 없이: 3화 12話 5回 7章 4话 (뒤가 띄어쓰기·구두점일 때만)
         return TocIn(u, U"화話回章话") && edge && n <= 60;
     }
-    if (TocIn(u, U"章話话卷巻幕")) return true;                   // 第一章我… 처럼 붙여 쓴 제목도
+    if (TocIn(u, U"章話话")) return true;                         // 第一章我… 처럼 붙여 쓴 제목도
+    if (TocIn(u, U"卷巻幕")) return edge;                         // 第一卷今天全部發完了～～ 같은 작가 말 제외 (v2.6.1)
     if (TocIn(u, U"回节節集部篇季")) return edge;                 // 第一回见面·第一节课·第一部分 같은 문장 제외
     if (!han && TocIn(u, U"화장권부회편막절")) return edge || n <= 40;
     return false;
 }
 static bool IsChapterLine(const U32& t, size_t a, size_t b) {
-    return IsChapterLineBase(t, a, b) || IsChapterLineMore(t, a, b);
+    if (IsChapterLineBase(t, a, b)) return true;
+    if (b - a > 200) return false;
+    U32 L(t, a, b - a);
+    if (chapseries::endMarker(L)) return false;                  // 권 끝 표시 "（第一卷【古代修真】・完）" (v2.6.1)
+    return IsChapterLineMore(t, a, b) || g_series.match(L);       // 반복 회차 "【古代修真】01"·"01｜제목" (v2.6.1)
 }
 // ---------------------------------------------------------------------------
 // 목차 복사·삽입 (v2.5.6)
