@@ -2816,6 +2816,38 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             U"았으며", U"었으며", U"였으며", U"습니다", U"습니까", U"었지만", U"았지만"};
         if (left.size() >= 2 && e < bv.size() && (a.w >= 24 || previousJoined))
             for (const auto& word : endings) if (right == word) return true;
+        // 활용형/명사형 + 조사: 같은 표현이라도 어느 글자에서 줄이 깨졌는지는 제각각이다.
+        // 조사 뒤의 서술어까지 확인하고, 독립 낱말(기도, 함 등)과 구별할 근거가 있을 때만 붙임.
+        size_t q = e; while (q < bv.size() && isWS(bv[q])) ++q;
+        size_t qe = q; while (qe < bv.size() && isHangulSyl(bv[qe])) ++qe;
+        S next = bv.substr(q, qe - q);
+        static const S doPredicates[] = {U"하다", U"하고", U"하는", U"하며", U"하여", U"하니", U"하면", U"하지",
+            U"하자", U"하였", U"합니다", U"한다", U"했", U"해서", U"해도", U"해야", U"해요", U"해보",
+            U"되다", U"되고", U"되는", U"되었", U"되어", U"되면", U"되지", U"된다", U"됐"};
+        bool doPredicate = next == U"해";
+        for (const auto& prefix : doPredicates) if (next.compare(0, prefix.size(), prefix) == 0) { doPredicate = true; break; }
+        if ((a.w >= 24 || previousJoined) && doPredicate) {
+            if (left.back() == U'기' && (right == U"도" || right == U"만")) return true;
+            static const S stems[] = {U"주", U"하", U"보", U"가", U"오", U"되", U"쓰", U"먹", U"읽",
+                U"걷", U"듣", U"울", U"웃", U"살", U"앉", U"서", U"쉬", U"타", U"자", U"뛰", U"알",
+                U"받", U"맡", U"열", U"닫", U"느끼", U"풍기", U"바라보", U"기다리", U"모르", U"떠오르"};
+            if (right == U"기도" || right == U"기만")
+                for (const auto& stem : stems) if (left == stem) return true;
+        }
+        static const S nominalPredicates[] = {U"묻", U"있", U"없", U"남아", U"남았", U"남는", U"남지", U"남고", U"느껴", U"느끼", U"드러", U"나타",
+            U"감돌", U"보이", U"보였", U"흐르", U"흘렀", U"전해", U"전하", U"깃들", U"숨겨", U"가득"};
+        bool nominalPredicate = false;
+        for (const auto& prefix : nominalPredicates) if (next.compare(0, prefix.size(), prefix) == 0) { nominalPredicate = true; break; }
+        if ((a.w >= 24 || previousJoined) && nominalPredicate) {
+            if ((left.back() == U'함' || left.back() == U'음') &&
+                (right == U"이" || right == U"가" || right == U"은" || right == U"는" || right == U"도")) return true;
+            static const S adjectiveStems[] = {U"소박", U"담백", U"조용", U"평온", U"안락", U"편안", U"특별",
+                U"고요", U"아늑", U"신선", U"명확", U"순수", U"강렬", U"유연", U"어색", U"따뜻", U"단정",
+                U"깨끗", U"정갈", U"섬세", U"세련", U"화려", U"섹시", U"상쾌", U"답답", U"수수", U"평범",
+                U"기묘", U"불안", U"안정", U"익숙"};
+            if (right == U"함이" || right == U"함은" || right == U"함도")
+                for (const auto& stem : adjectiveStems) if (left == stem) return true;
+        }
         // 긴 서술에서 한 글자만 넘긴 줄(연속해서 잘린 경우도 포함).
         static const S suffix = U"다요기함음";
         bool singleTail = e == 1 && suffix.find(bv[0]) != S::npos;
