@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.6.2).
+"""Build-time checks for the current release (v2.6.3).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,10 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.6.2"' in main
-assert "FILEVERSION 2,6,2,0" in rc and 'VALUE "ProductVersion", "2.6.2"' in rc
-assert "야문 클린리더 v2.6.2" in manual
+assert 'kVersion = L"2.6.3"' in main
+assert "FILEVERSION 2,6,3,0" in rc and "PRODUCTVERSION 2,6,3,0" in rc and 'VALUE "ProductVersion", "2.6.3"' in rc
+assert "야문 클린리더 v2.6.3" in manual
+assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
 assert "30. v2.6.0" in manual and manual.index("29. v2.5.9") < manual.index("30. v2.6.0")
@@ -210,11 +211,10 @@ assert "dq % 2 == 1) carry = 0;" in eng
 assert "auto dotLike = [](C c)" in eng
 assert "k - o - 1 >= kLongSpeech" in eng
 
-# Confirm the engine is exactly the reviewed v2.5.5 blob (v2.5.2 fixShiftedQuotes + a file whose
-# blank-line style changes sharply is split there and each part judged on its own: styleCuts),
-# not just a superficially similar output for a few sample novels.
+# Confirm the engine is exactly the reviewed v2.6.3 blob, including the independently
+# tested Korean restoration and isolated multilingual repairs. Keep earlier contracts below.
 actual = subprocess.check_output(["git", "hash-object", "src/engine.cpp"], cwd=root, text=True).strip()
-assert actual == "82c6693c10da6a1e9e89ace04b27e75899232cf0", actual
+assert actual == "435f568b9d818465d5f4ee7cc95d3c5f7d2b8458", actual
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -433,3 +433,14 @@ assert 'L"원문 문단 유지"' in main and 'static const int m[3] = {1, 0, 2}'
 assert "const bool preserve = opt.splitMode == 2;" in engine and "strongAttach" in engine
 assert (root / ".github/release-notes/v2.6.2.md").exists()
 print("v2.6.2 source contracts: PASS")
+
+# v2.6.3: the tested lexical table, separate language gate and redistribution notices.
+assert (root / ".github/release-notes/v2.6.3.md").exists()
+assert '#include "repair_lexicon.h"' in engine
+assert "const bool foreignDoc = std::none_of" in engine and "if(!foreignDoc" in engine
+assert subprocess.check_output(["git", "hash-object", "src/repair_lexicon.h"], cwd=root, text=True).strip() == "b0caaf23c4532ff680cdb621553a3e4a59e5a4da"
+assert (root / "third_party/repair_lexicon/LICENSE.txt").exists()
+assert (root / "third_party/repair_lexicon/NOTICE").exists()
+notices = (root / "dist/THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8-sig")
+assert "kiwipiepy-model 0.26.0" in notices and "Apache License" in notices
+print("v2.6.3 source contracts (lexical data, language isolation and notices): PASS")

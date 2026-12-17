@@ -57,6 +57,8 @@
 
 여러 줄에 걸친 대사는 닫는 따옴표까지 한 덩어리로 묶고(긴 대사는 한 덩어리 안에서 문장마다 줄만 바꾸되 짧은 말은 묶어 둠), 말줄임표 · 문장 속 인용 · 괄호 안에서는 문장을 나누지 않으며, `1,000`이나 `3.14` 같은 숫자와 `Mr.` 같은 약어도 구별합니다.
 
+**v2.6.3:** 원문 문단 유지 모드에서 명백한 줄 깨짐과 낱말 내부 공백을 보다 정확하게 복원하며, 정상적인 빈 줄·대사 간격은 우선 보호합니다. 줄 깨짐만 복원하려면 [원문 문단 유지] + [자동으로 합치기] + [자동 띄어쓰기]를 선택하세요. 불확실한 경계는 원문을 우선합니다.
+
 ## 여러 나라 글도 그 언어답게
 
 나라마다 문장을 끝내는 부호, 대사를 쓰는 방식, 약어 습관이 다릅니다. 한국어 규칙을 그대로 들이대면 중국어 글은 한 문장도 나뉘지 않고, 러시아어 대사는 말꼬리가 뚝뚝 떨어져 나갑니다.
@@ -202,6 +204,8 @@ Companion app: **[Yamoon Novel Translator](https://github.com/Yamoon-jjang/Yamoo
 ## 라이선스 / License
 
 [MIT License](LICENSE) — 누구나 무료로 사용 · 수정 · 재배포할 수 있으며, 저작권 표시는 유지해야 합니다.
+
+한국어 복원에 포함되는 어휘 해시 자료는 Apache-2.0으로 배포되는 Kiwi 모델(kiwipiepy-model 0.26.0)에서 파생되었으며, 별도 라이선스 및 고지는 [third_party/repair_lexicon](third_party/repair_lexicon)과 배포본의 [THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt)에 포함합니다. 클린리더 자체 코드는 MIT입니다.
 실행 파일에 포함된 런타임 구성 요소의 고지는 [dist/THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt)에 있습니다.
 
 **English** — Released under the [MIT License](LICENSE): free to use, modify and redistribute, provided the copyright notice is kept.
