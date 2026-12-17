@@ -1,6 +1,7 @@
 // TextTidy - 문단 정리 엔진
 #include "engine.h"
 #include "chapter_series.h"
+#include "repair_lexicon.h"
 #include <vector>
 #include <array>
 #include <cstdint>
@@ -737,7 +738,183 @@ static bool straightResync(const S& p, int startQ, std::vector<char>& role, bool
     inside = in; lastOpen = open;
     return true;
 }
-TM fixSpacing(const TM& in, int& fixes, bool& letterSpaced, int startQ = 0) {
+// 시험용: 낱말 경계만 판정하는 소형 어휘 근거. 문장 전체를 교정하지 않음.
+int repairLex(const S& w) {
+    if (w.size() < 2 || w.size() > 8) return 0;
+    uint64_t h = 14695981039346656037ULL;
+    for (C c : w) { if (!isHangulSyl(c)) return 0; h = (h ^ uint64_t(c)) * 1099511628211ULL; }
+    h &= ~uint64_t(3);
+    auto p = std::lower_bound(std::begin(kRepairLexicon), std::end(kRepairLexicon), h);
+    return p != std::end(kRepairLexicon) && (*p & ~uint64_t(3)) == h ? int(*p & 3) : 0;
+}
+S repairLast(const S& t) {
+    size_t e=t.size(), a=e; while(a && isHangulSyl(t[a-1])) --a;
+    return t.substr(a,e-a);
+}
+S repairFirst(const S& t) {
+    size_t e=0; while(e<t.size() && isHangulSyl(t[e])) ++e;
+    return t.substr(0,e);
+}
+bool repairStarts(const S& t, const S& p) { return !p.empty() && t.size()>=p.size() && t.compare(0,p.size(),p)==0; }
+bool repairOneOf(const S& w, std::initializer_list<const C*> ws) {
+    for(auto p:ws) if(w==p) return true;
+    return false;
+}
+// 조사와 용언 어미는 독립 어절이 아니지만, 짧은 어절은 동음이의어도 많으므로
+// 단독으로 충분한 근거가 아니면 사전/문맥 확인 뒤에만 사용.
+bool repairParticle(const S& w) {
+    return repairOneOf(w,{U"이",U"가",U"은",U"는",U"을",U"를",U"의",U"에",U"로",U"과",U"와",U"도",U"만",
+      U"에서",U"에게",U"께서",U"으로",U"까지",U"부터",U"처럼",U"마다",U"라도",U"이라도",U"조차",U"마저",U"이나",U"나",U"밖에",U"이라면",U"이라고"});
+}
+bool repairEnding(const S& w) {
+    if(w.empty() || repairParticle(w)) return true;
+    for(const C* e:{U"았다",U"었다",U"였다",U"았",U"었",U"였",U"겠다",U"겠",U"는다",U"ㄴ다",U"다는",U"다고",U"다며",U"다니",U"다",U"도록",U"더라",U"더니",U"더라도",U"면서",U"으며",U"으면",U"지만",U"지",U"려고",U"려",U"니까",U"습니다",U"습니까",U"네요",U"어요",U"아요",U"요",U"이다",U"이었다",U"이었",U"이지",U"이지만",U"이고",U"인",U"이라",U"하다",U"하",U"한",U"할",U"했",U"해",U"한다",U"되",U"된",U"됐",U"된다",U"스런",U"스러운",U"스럽",U"스러",U"기",U"고",U"며",U"면",U"니",U"서",U"어",U"아",U"여",U"게"}) {
+        S x=e; if(repairStarts(w,x)) return true;
+    }
+    return false;
+}
+bool repairIndependent(const S& w) {
+    if(w.empty()) return false;
+    if(repairOneOf(w,{U"날",U"말",U"집",U"꽃",U"길",U"달",U"밤",U"눈",U"손",U"물",U"산",U"일",U"해",U"몸",U"기",U"차",U"방",U"책",U"옷",U"밥",U"돈",U"땅",U"불",U"별",U"꿈",U"힘",U"발",U"문",U"글",U"곳",U"뒤",U"앞",U"때",U"것",U"뿐",U"중",U"수",U"새",U"돌",U"칼",U"콩",U"풀",U"숲"})) return true;
+    if(repairLex(w)) return true;
+    for(size_t k=2;k<w.size() && k<=8;++k)
+        if(repairLex(w.substr(0,k)) && repairEnding(w.substr(k))) return true;
+    return false;
+}
+bool repairConnective(const S& w) {
+    return repairOneOf(w,{U"그리고",U"그리곤",U"그러나",U"그런데",U"그러자",U"그러면",U"그러므로",
+        U"그렇지만",U"그럼에도",U"하지만",U"따라서",U"더구나",U"게다가",U"그리하여",U"만큼",U"만큼의"});
+}
+// cross-boundary 어휘 근거: 어간이 실제로 경계를 넘고 나머지가 조사/어미인 경우.
+bool repairLexicalCross(const S& l,const S& r) {
+    if(l.empty()||r.empty()||l.size()+r.size()>20) return false;
+    S w=l+r; if(repairConnective(w)) return true;
+    if(repairIndependent(l)&&repairIndependent(r)) return false;
+    for(size_t k=l.size()+1;k<=w.size()&&k<=8;++k) {
+        S root=w.substr(0,k), tail=w.substr(k);
+        if(!repairEnding(tail)) continue;
+        if(repairLex(root)) return true;
+        // 활용시 받침 ㄴ/ㄹ/ㅁ/ㅆ이 생긴 어간의 사전형 (나타난+다는).
+        C c=root.back(); int j=int(c-0xAC00)%28;
+        if(j==4||j==8||j==16||j==20) {
+            root.back()-=j; if(repairLex(root)&2) return true;
+        }
+    }
+    return false;
+}
+// 엄격한 어형 근거: 어간/명사에 정확한 조사·어미가 붙은 경우만 확인한다.
+// 기존 느슨한 어휘 판정은 남겨 두고, 새 보조 판정은 복원 경계에서만 사용한다.
+bool repairNominalTail(const S& s) {
+    return repairParticle(s) || repairOneOf(s,{U"에서는",U"에서도",U"에서부터",U"에게는",U"에게도",U"으로는",U"으로도",
+        U"로는",U"로도",U"까지는",U"까지도",U"부터는",U"부터도",U"만은",U"만도",U"에는",U"에도",U"와는",U"과는",
+        U"들은",U"들이",U"들을",U"들의",U"들도",U"들에게",U"들",U"님",U"님은",U"님이",U"님을",U"님의",U"님께",
+        U"이라는",U"라는",U"이라고",U"라고",U"이라며",U"라며",U"이라도",U"라도",U"이라서",U"라서"});
+}
+bool repairVerbTail(const S& s) {
+    return repairOneOf(s,{U"다",U"고",U"며",U"면",U"니",U"자",U"지",U"게",U"기",U"기를",U"기도",U"기만",U"기에",U"기는",
+        U"지만",U"지요",U"죠",U"지자",U"지며",U"지고",U"지면",U"지면서",U"지기",U"지도록",
+        U"면서",U"으며",U"으면서",U"으면",U"으니",U"니까",U"으니까",U"려고",U"으려고",U"도록",U"더니",U"더라도",
+        U"다가",U"거나",U"거든",U"는데",U"은데",U"는다",U"는지",U"는",U"던",U"던가",U"던데",U"던지",
+        U"아",U"어",U"여",U"아서",U"어서",U"여서",U"서",U"서는",U"서도",U"아도",U"어도",U"여도",
+        U"아요",U"어요",U"여요",U"네요",U"군요",U"습니다",U"습니까",U"니다",U"십니다",U"세요",U"으세요",
+        U"았다",U"었다",U"였다",U"았어",U"었어",U"였어",U"았고",U"었고",U"였고",U"았지만",U"었지만",U"였지만",
+        U"았으며",U"었으며",U"였으며",U"았던",U"었던",U"였던",U"았는지",U"었는지",U"였는지",U"았다고",U"었다고",U"였다고",
+        U"겠다",U"겠다고",U"겠지",U"겠습니다",U"다는",U"다고",U"다며",U"다니",U"다던",U"듯",U"을까",U"을지",U"으실"});
+}
+// 활용된 받침과 음절 축약을 제한적으로 되짚음. 사전에 있는 용언 어간만 근거로 인정.
+bool repairVerbStem(const S& s) {
+    if(s.empty()) return false;
+    if(repairLex(s)&2) return true;
+    if(s.size()<2 || s.size()>8) return false;
+    C c=s.back();
+    if(!isHangulSyl(c)) return false;
+    int j=int(c-0xAC00)%28, v=(int(c-0xAC00)/28)%21;
+    S root=s;
+    if(j==4||j==8||j==16||j==20) {
+        root.back()=c-j;
+        if(repairLex(root)&2) return true;
+    }
+    // ㅏ/ㅓ/ㅐ/ㅕ/ㅘ/ㅝ/ㅙ/ㅚ/ㅟ → 다단계 추측 없이 실제 사전 어간만 확인.
+    if(j==0||j==20) {
+        int from=-1;
+        if(v==9) from=8; // ㅘ → ㅗ
+        if(v==14) from=13; // ㅝ → ㅜ
+        if(v==6) from=20; // ㅕ → ㅣ
+        if(v==10) from=11; // ㅙ → ㅚ
+        if(from>=0) {
+            root.back()=c-j+(from-v)*28;
+            if(repairLex(root)&2) return true;
+        }
+    }
+    return false;
+}
+// 0: 근거 없음, 1: 명사 계열(조사가 붙은 형태 포함), 2: 용언 활용형.
+int repairWordShape(const S& w) {
+    if(w.empty()||w.size()>20) return 0;
+    int result=repairLex(w)&1;
+    for(size_t k=2;k<=w.size() && k<=10;++k) {
+        S root=w.substr(0,k), tail=w.substr(k);
+        if(tail.empty()) continue; // 어간 자체는 독립 어절로 보지 않음.
+        if((repairLex(root)&1) && repairNominalTail(tail)) result|=1;
+        if(repairVerbStem(root)&&repairVerbTail(tail)) result|=2;
+        // 명사 + 하다/되다 계열 접사, 합성 용언의 흔한 활용.
+        if((repairLex(root)&1) && repairOneOf(tail,{U"하다",U"한다",U"했다",U"하고",U"하는",U"하며",U"하여",U"하면",
+            U"하지만",U"한",U"할",U"함",U"하게",U"하기",U"하기도",U"해야",U"하자",U"하였다",U"하던",U"하려고",
+            U"되다",U"됐다",U"된",U"될",U"되어",U"되고",U"되는",U"되며",U"되면",U"되었다",U"되지"})) result|=2;
+    }
+    return result;
+}
+// 사전은 두 음절 이상을 담으므로 한 음절 명사·대명사 및 용언도 독립 어절
+// 후보로 보호한다. 붙일 근거로 쓰지 않고 오접합을 막는 용도로만 사용.
+bool repairStandaloneShape(const S& w) {
+    if(w.empty()) return false;
+    if(repairWordShape(w)) return true;
+    S root(1,w[0]), tail=w.substr(1);
+    bool nominal=repairIndependent(root) || repairOneOf(root,{U"나",U"너",U"저",U"그",U"이",U"소",U"개",U"새",U"쪽",
+        U"분",U"약",U"점",U"빛",U"향",U"꽃",U"반",U"종",U"장",U"원",U"시",U"년",U"월",U"층",U"선",U"차",U"군",
+        U"양",U"형",U"왕",U"성",U"곁",U"틈",U"결",U"줄",U"막",U"음",U"뜻",U"살",U"숲",U"섬",U"돌"});
+    if(nominal && (tail.empty()||repairNominalTail(tail))) return true;
+    bool verb=repairOneOf(root,{U"가",U"오",U"하",U"보",U"주",U"되",U"살",U"먹",U"읽",U"쓰",U"걷",U"듣",U"놓",U"받",
+        U"알",U"울",U"웃",U"열",U"닫",U"서",U"타",U"자",U"쉬",U"피",U"믿",U"앉",U"뛰",U"입",U"벗",U"찾",U"묻",
+        U"잊",U"넘",U"막",U"잡",U"들",U"차",U"켜",U"끌",U"쌓",U"닦",U"씻",U"쏘",U"박",U"얻",U"갖",U"꺾",
+        U"붙",U"찍",U"눕",U"내",U"쥐",U"나"});
+    return verb && !tail.empty() && repairVerbTail(tail);
+}
+bool repairStrictCross(const S& l,const S& r) {
+    if(l.empty()||r.empty()||l.size()+r.size()>20) return false;
+    S w=l+r;
+    if(!repairWordShape(w)) return false;
+    // 서로 독립적인 두 어절은 붙이지 않음. 한 음절의 흔한 명사도 보호.
+    bool li=repairStandaloneShape(l);
+    bool ri=repairStandaloneShape(r);
+    if(li&&ri) return false;
+    // 완성된 독립 어절 + 애매한 한 음절(만/도/자 등)의 오탐은 피한다.
+    if(li && r.size()==1 && !repairParticle(r) && !(repairVerbStem(l)&&repairVerbTail(r))) return false;
+    // 기존 독립 어절로 볼 수 있는 쪽이 두 글자 이상인 경우, 정확한 어형 근거도 요구함.
+    if(ri && l.size()==1 && repairIndependent(l)) return false;
+    return true;
+}
+bool repairBoundEnding(const S& l,const S& r,bool fragment,bool prose) {
+    if(l.empty()||r.empty()) return false;
+    C last=l.back(); int jong=int(last-0xAC00)%28;
+    // ㅆ/ㄴ 등의 활용형과 분리된 종결·연결 어미.
+    if(jong==20 && repairOneOf(r,{U"다",U"고",U"지만",U"으며",U"으면",U"던",U"기",U"기에",U"는데",U"다며",U"다고"})) return true;
+    if(repairOneOf(r,{U"았다",U"었다",U"였다",U"았던",U"었던",U"였던",U"었기",U"았기",U"였기",U"었으며",U"았으며",U"였으며",U"겠습니다",U"습니다",U"습니까"})) return fragment||prose;
+    if(repairOneOf(r,{U"이었다",U"이었고",U"이었지만",U"이지",U"이라도",U"이라고",U"이라며",U"이라면"}) && (fragment||prose)) return true;
+    if(repairParticle(r) && l.size()>=2 && (prose||fragment)) {
+        if(r==U"은"||r==U"이"||r==U"을"||r==U"과") return jong!=0;
+        if(r==U"는"||r==U"가"||r==U"를"||r==U"와") return jong==0;
+        return r!=U"나" && r!=U"만";
+    }
+    if((r==U"서"||r==U"도") && repairOneOf(S(1,last),{U"아",U"어",U"여",U"해"}) && (fragment||prose)) return true;
+    if(r==U"지" && (repairLex(l)&2) && (fragment||prose)) return true;
+    if(l.size()>=2 && repairLex(l) && repairOneOf(r,{U"한다",U"했다",U"하다",U"하고",U"하는",U"하며",U"하였다"}) && (fragment||prose)) return true;
+    if(l.size()==1 && repairOneOf(l,{U"주",U"하",U"보",U"가",U"오",U"되",U"쓰",U"타",U"서",U"자",U"알",U"받",U"먹"}) &&
+       repairOneOf(r,{U"어",U"아",U"고",U"기",U"며",U"면",U"니",U"지",U"였다"})) return fragment;
+    return false;
+}
+
+TM fixSpacing(const TM& in, int& fixes, bool& letterSpaced, int startQ = 0, bool preserveWide = false, bool repairWide = false) {
     const S& t0 = in.t;
     size_t n0 = t0.size();
     // 1) 전각 공백·탭 -> 공백, 자간 띄운 글 복원, 연속 공백 1칸
@@ -767,6 +944,19 @@ TM fixSpacing(const TM& in, int& fixes, bool& letterSpaced, int startQ = 0) {
             while (j < n0 && isSpaceLike(t0[j])) ++j;
             size_t run = j - i;
             if (ls && run == 1 && i > 0 && j < n0) { fixes++; i = j; continue; }  // 글자 사이 한 칸은 없앰
+            if (!ls && run >= 4 && i > 0 && j < n0) {
+                if (preserveWide && (isTermChar(t0[i-1]) || isCloseQuote(t0[i-1]))) {
+                    for (size_t k=i;k<j;++k) a.add(t0[k],in.m[k]);
+                    i=j; continue;
+                }
+                if (repairWide && isHangulSyl(t0[i-1]) && isHangulSyl(t0[j])) {
+                    size_t u=i,v=j; while(u&&isHangulSyl(t0[u-1])&&i-u<21)--u; while(v<n0&&isHangulSyl(t0[v])&&v-j<21)++v;
+                    S l=t0.substr(u,i-u), r=t0.substr(j,v-j);
+                    if (repairLexicalCross(l,r) || repairBoundEnding(l,r,true,true) || repairStrictCross(l,r)) {
+                        fixes++; i=j; continue;
+                    }
+                }
+            }
             if (run > 1 || t0[i] != ' ') fixes++;
             if (!a.t.empty()) a.add(U' ', in.m[i]);
             i = j;
@@ -810,6 +1000,12 @@ TM fixSpacing(const TM& in, int& fixes, bool& letterSpaced, int startQ = 0) {
           bool ins = false; size_t lo = SIZE_MAX;
           if (straightResync(t, startQ, rl, ins, lo, dq)) { dqRole.swap(rl); dqOK = true; }
       } }
+    // 원문 문단 유지: 앞 문단에서 시작한 대사를 여기서 닫더라도 문단은 합치지 않는다.
+    // 닫는 곧은 따옴표가 문장 맨 끝에 하나만 있으면 여는 것으로 잘못 보아 공백을 삽입하지 않음.
+    if (preserveWide && repairWide && startQ == 0 && dq == 1 && n >= 3 && t.back() == '"' &&
+        straightSide(t, n-1) == 2 && isTermChar(t[n-2])) {
+        dqOpen[n-1]=0; dqOK=true;
+    }
     bool dePara = false;  // 독일식 „…“ 글: “ 가 닫는 따옴표 (한글·한자 없는 글에서만)
     {
         bool hg = false, de = false;
@@ -2562,11 +2758,12 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             const Line& a = lines[i - 1];
             if (lines[i].head && !brk[i] && !a.head && !a.sym && endKind(a.t) == 0 && isFull(a, &lines[i])) lines[i].head = false;
         }
+    bool firstGuessHead = false;
     // 첫 줄이 짧고 끝나지 않은 글이면 제목으로 봄 (단, 고정폭으로 꽉 찬 줄은 본문이 잘린 것)
     if (n > 1 && !lines[0].sym && !lines[0].head && lines[0].w <= 40 && endKind(lines[0].t) == 0 &&
         !isOpenQuote(firstVis(lines[0].t)) && lastVis(lines[0].t) != ',' && lastVis(lines[0].t) != 0xFF0C &&  // 대사 첫 줄·쉼표로 끝난 줄은 제목 아님
         !(wrap && isFull(lines[0], &lines[1])) && (lines[0].w <= 30 || lines[1].gap >= 1))
-        lines[0].head = true;
+        lines[0].head = firstGuessHead = true;
     // 회차 번호만 있는 줄("제2장", "3화", "[Chapter 4]") 다음 줄의 짧은 부제: 본문에 이어 붙이지 않고 제목으로 묶음 (v2.5.8)
     // 부제로 보는 줄: 짧고(30자 안), 문장부호로 끝나지 않고, 대사·목록·조사로 끝난 줄·"…했다"로 끝난 줄이 아님.
     // 번호 줄과 빈 줄 없이 붙어 있거나(줄마다 빈 줄인 글 포함), 빈 줄을 사이에 두고 그 뒤도 빈 줄로 떨어져 있어야 함
@@ -2727,10 +2924,38 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         }
         return (joinAllowed || a.lj) && endKind(a.t) == 0;
     };
+    // 다른 언어의 보완은 한글이 없는 텍스트에서만 활성화한다.
+    // 한국어(혼합 문서 포함)의 확정된 엔진 경계와 공백 규칙은 그대로 유지.
+    const bool foreignDoc = std::none_of(in.begin(), in.end(), [](C c){return isHangul(c);});
+    // 줄마다 호흡을 둔 시·노래·목차의 짧은 행을 산문으로 오인하지 않도록
+    // 문서 안에 부호로 끝난 충분한 산문 줄이 실제로 있는지 확인.
+    int foreignProse=0;
+    if(foreignDoc) for(const auto& L:lines) {
+        if(L.head||L.sym||L.w<16) continue;
+        size_t k=L.t.size();
+        while(k&&(isWS(L.t[k-1])||isInvisible(L.t[k-1])||isCloseQuote(L.t[k-1])||isCloseBracket(L.t[k-1]))) --k;
+        if(k && isTermChar(L.t[k-1])) ++foreignProse;
+    }
+    auto foreignSpeaker = [](const Line& L) {
+        S t=visText(L.t); size_t k=0;
+        while(k<t.size()&&k<12&&(isAsciiAlpha(t[k])||isKanaHan(t[k])||t[k]==U' ')) ++k;
+        return k>0 && k<t.size() && (t[k]==U':'||t[k]==0xFF1A);
+    };
+    auto cjkCommaBoundary = [&](const Line& a,const Line& b) {
+        if(foreignProse<2 || foreignSpeaker(a)||foreignSpeaker(b)) return false;
+        C x=lastVis(a.t), y=firstVis(b.t);
+        if((x!=0xFF0C && x!=0x3001) || !isKanaHan(y)) return false;
+        size_t k=a.t.size();
+        while(k && (isInvisible(a.t[k-1])||isWS(a.t[k-1]))) --k;
+        if(k) --k;
+        while(k && (isInvisible(a.t[k-1])||isWS(a.t[k-1]))) --k;
+        return k && isKanaHan(a.t[k-1]);
+    };
     auto joinSep = [&](const Line& a, const Line& b) -> S {
         if (opt.spaceMode == 1) return U" ";
         if (opt.spaceMode == 2) return U"";
         C x = lastVis(a.t), y = firstVis(b.t);
+        if (foreignDoc && cjkCommaBoundary(a,b)) return U"";
         if (x == ',' || x == 0xFF0C || x == 0x3001) return U" ";
         if (y == ',' || y == '.' || y == '!' || y == '?' || y == ')' || y == ']' || y == 0x201D || y == 0x2019 ||
             y == 0x300D || y == 0x300F || y == 0xFF0C || y == 0x3001 ||
@@ -2910,6 +3135,185 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             i = j;
         }
     }
+    // 추가 복원은 기존 옵션을 따르며 글자 경계·문맥 근거가 있는 한글 줄에만 적용.
+    // 한 칸씩 공통 들여쓴 글은 줄마다 들여쓰기가 문단 경계라는 뜻이 아님.
+    int leadOne=0, longKo=0, unfinishedKo=0, endedKo=0, shortKo=0;
+    for(const auto& L:lines) {
+        if(L.lead==1) ++leadOne;
+        if(L.head||L.sym) continue;
+        if(L.w>=26 && (isHangulSyl(firstVis(L.t))||isHangulSyl(lastVis(L.t)))) {
+            ++longKo; if(endKind(L.t)==2) ++endedKo; else ++unfinishedKo;
+        }
+        if(L.t.size()<=3 && isHangulSyl(firstVis(L.t))) ++shortKo;
+    }
+    bool proseWrap = n>=12 && longKo*5>=n*3 && unfinishedKo>=4 && endedKo>=4 &&
+        (leadOne*5>=n*4 || (shortKo>=3 && unfinishedKo*5>=longKo));
+    auto quotePending = [](const S& t) -> bool {
+        // 마지막 짝만 근거로 삼고 글 전체의 단락을 강제로 합치지 않음.
+        std::vector<C> q;
+        size_t a=t.size()>2048?t.size()-2048:0;
+        for(size_t i=a;i<t.size();++i) {
+            C c=t[i], close=qCloseOf(c);
+            if(c=='"'||c=='\'') {
+                if(c=='\'' && i+1<t.size() && (isDigit(t[i+1])||(i>0 && isAsciiAlpha(t[i-1])&&isAsciiAlpha(t[i+1])))) continue;
+                if(!q.empty()&&q.back()==c) q.pop_back(); else q.push_back(c);
+            } else if(close) q.push_back(close);
+            else if(!q.empty()&&q.back()==c) q.pop_back();
+        }
+        return !q.empty();
+    };
+    auto pendingAcross = [&](int i,const S& current) {
+        if(quotePending(current)) return true;
+        // A completed earlier sentence may still be inside the same quotation.
+        // Inspect only a small preceding window; never cross a chapter/scene marker.
+        S prev;
+        for(int k=i-2;k>=0 && k>=i-5;--k) {
+            if(lines[k].head||lines[k].sym||lines[k].afterJunk||lines[k+1].gap>=4) break;
+            prev=lines[k].t+U" "+prev;
+            if(prev.size()>1024) break;
+        }
+        return !prev.empty() && quotePending(prev+U" "+current);
+    };
+    auto closesSoon = [&](int i) {
+        for(int k=i;k<n&&k<i+4;++k) {
+            if(lines[k].head||lines[k].afterJunk) break;
+            for(size_t j=0;j<lines[k].t.size();++j) {
+                C c=lines[k].t[j];
+                if(isQClose(c) || ((c=='"'||c=='\'') && j>0 && !isWS(lines[k].t[j-1]) &&
+                    !(c=='\''&&j+1<lines[k].t.size()&&isAsciiAlpha(lines[k].t[j-1])&&isAsciiAlpha(lines[k].t[j+1])) &&
+                    straightSide(lines[k].t,j)==2)) return true;
+            }
+        }
+        return false;
+    };
+    auto definiteQuoteSentenceEnd = [](const S& t) {
+        size_t e=t.size();
+        while(e&&(isWS(t[e-1])||isInvisible(t[e-1])||isCloseQuote(t[e-1])||isCloseBracket(t[e-1]))) --e;
+        if(!e) return false;
+        return isTermChar(t[e-1]) || sentenceTail(t.substr(0,e));
+    };
+    auto plainShort = [](const Line& L) {
+        return L.t.size()<=3 && !L.t.empty() && std::all_of(L.t.begin(),L.t.end(),[](C c){return isHangulSyl(c);});
+    };
+    // 반환값: 0 기존 판정, 1 한 칸 결합, 2 낱말 내부 결합.
+    auto repairBoundary = [&](int i, TM& current, int parts) {
+        const Line& a=lines[i-1]; const Line& b=lines[i];
+        if(opt.joinMode!=0 || opt.spaceMode!=0 || listLike || (a.head && !(i==1 && firstGuessHead)) || b.head || a.sym ||
+           isTableRow(a.t)||isTableRow(b.t)||isListItemStart(b.t)||isDashFramed(a.t)||isDashFramed(b.t)||
+           isFieldLine(a.t)||isFieldLine(b.t)||notSentence(a)||notSentence(b) || b.afterJunk ||
+           (!preserve && opt.blankMode==1 && b.gap)) return 0;
+        // 기존 고정폭 검출로 확정된 접합은 기존 띄어쓰기/따옴표 규칙에 맡긴다.
+        // 이 추가 판정은 고정폭에 해당하지 않는 복원 구간에서만 보조한다.
+        if(cut && !brk[i] && isFull(a,&b)) return 0;
+        C x=lastVis(current.t), y=firstVis(b.t);
+        bool unfinished=endKind(current.t)!=2 && !sentenceTail(current.t);
+        if(!unfinished) return 0;
+        bool open=quotePending(current.t);
+        if(!open && parts==1 && (b.gap || a.w<40) && closesSoon(i)) open=pendingAcross(i,current.t);
+        // 대사 끝의 구두점 조각도 복원하되, 끝난 문장 뒤의 빈 줄/새 대사는 보호.
+        if (unfinished && b.sym && b.t.size()<=3 && open &&
+            (y=='.'||y=='?'||y=='!'||y==0xFF01||y==0xFF1F) &&
+            std::all_of(b.t.begin(),b.t.end(),[](C c){return isTermChar(c)||isCloseQuote(c);})) return 2;
+        if(!unfinished || b.sym || isOpenQuote(y)) return 0;
+        S l=repairLast(current.t), r=repairFirst(b.t);
+        if(l.empty()||r.empty()) {
+            if(!b.gap && proseWrap && a.w>=28 && (isHangulSyl(y)||isHangulSyl(x)) && !b.head) return 1;
+            return 0;
+        }
+        bool frag = plainShort(a)||plainShort(b)||parts>1||l.size()==1||r.size()==1;
+        bool naturalLead = b.lead==0 || (proseWrap && b.lead==1) || plainShort(b) || b.w<=12;
+        // 문장 안의 "그 러"처럼 쪼개진 한 음절들을 같은 접속부사로 확인한 경우만
+        // 접합할 때 경계 바로 앞의 잘못된 내부 공백까지 제거.
+        if(l.size()==1 && current.t.size()>=3) {
+            size_t e=current.t.size()-1, k=e;
+            while(k&&isWS(current.t[k-1])) --k;
+            if(k<e && k && isHangulSyl(current.t[k-1]) && (k==1 || !isHangulSyl(current.t[k-2]))) {
+                S w=S(1,current.t[k-1])+l+r;
+                if(repairConnective(w)) {
+                    current.t.erase(k,e-k); current.m.erase(current.m.begin()+k,current.m.begin()+e);
+                    return 2;
+                }
+            }
+        }
+        // 끊긴 글에서 1~3음절 조각이 여러 줄 연속으로 나타나면 다음 조각까지 합쳐
+        // 실제 어휘가 되는지 먼저 확인한다.
+        bool strict=repairStrictCross(l,r);
+        bool lexical=repairLexicalCross(l,r);
+        if(!lexical && plainShort(b) && i+1<n && !lines[i+1].head && !lines[i+1].sym && !lines[i+1].afterJunk) {
+            S rr=repairFirst(lines[i+1].t);
+            if(!rr.empty()&&rr.size()+r.size()<=12) {
+                strict = strict || repairStrictCross(l,r+rr);
+                lexical=repairLexicalCross(l,r+rr);
+            }
+        }
+        // 정확한 어형이 성립하는 경우도 실제 본문에서만 사용. 제목이나
+        // 의도적 줄배치를 오인하지 않도록 문장 정황 및 들여쓰기 확인.
+        bool proseContext = (a.w>=26 && (a.t.find(U' ')!=S::npos)) ||
+            (parts>1 && current.t.size()>=12) ||
+            (b.w>=26 && b.t.find(U' ')!=S::npos && (plainShort(a)||a.w>=12));
+        bool commonLead = b.lead==0 || (b.lead==1 && (a.lead==1 || leadOne*5>=n*4)) || plainShort(b);
+        if(strict && proseContext && commonLead && (!b.gap || frag || !repairWordShape(l) || !repairWordShape(r))) return 2;
+        bool attach=repairConnective(l+r) || lexical;
+        if(!attach && (frag||proseWrap||open)) attach=repairBoundEnding(l,r,frag,proseWrap||open);
+        // 원문에서 대사 안에 한 음절짜리 조각이 연속된 경우 기존 문자 결합을 존중.
+        // "안\n했\n다"처럼 본래 붙여 썼던 표기는 일반 맞춤법 교정 대상으로 바꾸지 않음.
+        if(!attach&&open&&l==U"안" && repairOneOf(r,{U"하",U"해",U"했",U"되",U"됐",U"했다",U"한다",U"됐다",U"된다"})) attach=true;
+        if(!attach && open && r==U"야" && repairOneOf(l,{U"가",U"와",U"서",U"해",U"봐",U"되",U"자",U"나",U"주"})) attach=true;
+        if(attach && (frag||proseWrap||open) && (naturalLead||proseWrap) &&
+           (!b.gap || proseWrap || open || frag)) return 2;
+        if(b.gap) {
+            // 미완성 대사 내부의 끊김만 복원. 완성 문장의 빈 줄은 그대로.
+            if(open && closesSoon(i) && naturalLead && (!preserve || proseWrap || parts>1) && (a.w>=18 || parts>1 || a.t.find(U' ')!=S::npos) &&
+                (definiteQuoteSentenceEnd(b.t) || a.w>=28)) return 1;
+            return 0;
+        }
+        if(open && closesSoon(i) && naturalLead && a.t.find(U' ')!=S::npos &&
+            (definiteQuoteSentenceEnd(b.t) || a.w>=24)) return 1;
+        // 앞 줄의 짧은 조각을 이미 복원했다면 다음 정상 어절을 띄어서 잇는다.
+        if(parts>1 && plainShort(a) && !plainShort(b) && endKind(b.t)==2 && naturalLead) return 1;
+        // 다음 한 음절 자체가 별도 낱말의 시작이고 그 뒤에 어미가 붙는 경우: ... 대해 / 주 / 어 ...
+        if(plainShort(b)&&i+1<n && lines[i+1].gap==0 && !lines[i+1].head && !lines[i+1].sym &&
+           endKind(lines[i+1].t)==2 && a.t.find(U' ')!=S::npos) {
+            S rr=repairFirst(lines[i+1].t);
+            if(repairLexicalCross(r,rr)||repairBoundEnding(r,rr,true,false)) return 1;
+        }
+        if(proseWrap && naturalLead && (a.w>=24 || parts>1) && !cut) return 1;
+        return 0;
+    };
+
+    // 별도 외국어 경계 복원: 한글과 섞인 문서, 명시 옵션, 실제 빈 줄,
+    // 제목·표·목록·장면 경계에는 개입하지 않음.
+    auto foreignRepair = [&](int i) {
+        if(!foreignDoc || opt.joinMode!=0 || opt.spaceMode!=0 || listLike) return 0;
+        const Line &a=lines[i-1], &b=lines[i];
+        if(b.gap || a.head || b.head || a.sym || b.afterJunk || b.lead ||
+            isTableRow(a.t)||isTableRow(b.t)||isListItemStart(b.t)||isDashFramed(a.t)||isDashFramed(b.t)||
+            isFieldLine(a.t)||isFieldLine(b.t)||notSentence(a)||notSentence(b)||foreignSpeaker(a)||foreignSpeaker(b)) return 0;
+        C x=lastVis(a.t), y=firstVis(b.t);
+        // 중문·일문 쉼표 바로 다음은 서구식 공백을 추가하지 않음.
+        if(cjkCommaBoundary(a,b) && a.w>=12) return 2;
+        // 마침표/느낌표/물음표 및 그에 붙은 닫는 인용부호가 다음 줄로 밀린 경우.
+        if(isKanaHan(x) && b.sym && b.t.size()<=3 && (y==0x3002||y==0xFF01||y==0xFF1F) &&
+           std::all_of(b.t.begin(),b.t.end(),[](C c){return c==0x3002||c==0xFF01||c==0xFF1F||isCloseQuote(c);})) return 2;
+        if(foreignProse<2 || !isAsciiAlpha(y) || y<'a'||y>'z') return 0;
+        // 영어 하이픈 자체는 원문 글자이므로 삭제하지 않고 다음 조각만 붙임.
+        if(x=='-' && a.t.size()>=8 && isAsciiAlpha(a.t[a.t.size()-2]) &&
+           std::all_of(a.t.begin(),a.t.end(),[](C c){return !isKanaHan(c);})) return 2;
+        // 관사·전치사 뒤의 확실한 연속 줄만 한 칸으로 잇는다.
+        // 단어 자체가 중간에서 잘린 경우는 사전 없이 추측하지 않는다.
+        if(!isAsciiAlpha(x) || a.w<20 || endKind(a.t)==2) return 0;
+        S last; size_t k=a.t.size();
+        while(k&&isAsciiAlpha(a.t[k-1])) --k;
+        last=a.t.substr(k);
+        int words=0;bool inWord=false;int latin=0;
+        for(C c:a.t) {
+            if(isKanaHan(c)) return 0;
+            if(isAsciiAlpha(c)) {++latin; if(!inWord){++words;inWord=true;}} else inWord=false;
+        }
+        if(words<4 || latin<14 || !repairOneOf(last,{U"the",U"a",U"an",U"of",U"to",U"from",U"with",U"for",U"by",U"into",U"upon",U"under",U"between",U"through",U"at",U"on",U"in"})) return 0;
+        return 1;
+    };
+
     // 6) 문단 만들기
     struct Para { TM x; int kind; int gap = 0; bool scene = false; bool noScene = false; bool cont = false; bool soft = false; int startQ = 0; bool fromLong = false; bool inQuote = false; bool speechCont = false; bool speechEnd = false; bool fromBlock = false; bool subT = false; };  // fromBlock: 빈 줄 없이 길게 이어진 문장 줄 덩어리에서 문단으로 뗀 줄 (원문 간격 0 — 장면 전환 판정에서 뺌)  // speechCont/End: 긴 대사를 나눈 둘째 줄부터 / 마지막 줄  // inQuote: 문단 전체가 대사 속(닫는 따옴표는 뒤 문단에)  // fromLong: 원래 400자가 넘던 문단(한 줄 글 등)에서 나온 조각  // soft: 빈 줄로 문단을 나눈 글의 문단 안 줄바꿈  // cont: 앞 조각과 같은 원문 문단(문장마다 나눈 것)  // kind: 0 본문, 1 제목, 2 구분선
     auto lineTM = [&](const Line& L) { TM r; r.t = L.t; r.m = L.m; return r; };
@@ -2919,12 +3323,14 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         int parts = 1;
         for (int i = 1; i < n; ++i) {
             bool attach = preserve && !brk[i] && strongAttach(lines[i - 1], lines[i], parts > 1);
-            if (!brk[i] && (preserve ? preserveJoin(lines[i - 1], lines[i], attach) : shouldJoin(lines[i - 1], lines[i]))) {
-                S sep = joinSep(lines[i - 1], lines[i]);
+            int repair = repairBoundary(i, cur.x, parts);
+            if (!repair) repair = foreignRepair(i);
+            if (repair || (!brk[i] && (preserve ? preserveJoin(lines[i - 1], lines[i], attach) : shouldJoin(lines[i - 1], lines[i])))) {
+                S sep = repair == 2 ? S() : repair == 1 ? S(U" ") : joinSep(lines[i - 1], lines[i]);
                 if (preserve && opt.spaceMode == 0 && lines[i].sym && visText(lines[i].t) == U"\"") sep.clear();
                 // 기존 나누기 모드도 이미 접합하는 경계에서만 확실한 낱말 내부 공백을 막는다.
                 // 사용자가 직접 선택한 띄어쓰기, 실제 원문 공백, 문단 경계는 바꾸지 않는다.
-                if (opt.spaceMode == 0 && !sep.empty() && lines[i].gap == 0 &&
+                if (!repair && opt.spaceMode == 0 && !sep.empty() && lines[i].gap == 0 &&
                     (attach || (!preserve && strongAttach(lines[i - 1], lines[i], parts > 1)))) sep.clear();
                 cur.x.add(sep, lines[i].m[0]);
                 cur.x.add(lineTM(lines[i]));
@@ -3205,7 +3611,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         struct SceneFix { std::vector<Para>& v; size_t at; bool scene; ~SceneFix() { if (scene && at < v.size()) v[at].scene = true; } } sf{outP, firstOut, p.scene};
         struct Release { TM& x; ~Release() { S().swap(x.t); std::vector<int>().swap(x.m); } } rel{p.x};  // 다 쓴 문단은 바로 비움
         if (opt.collapseSp)
-            p.x = (p.kind == 0) ? visApply(p.x, [&](const TM& v) { return fixSpacing(v, R.spaceFixes, R.letterSpaced, p.startQ); })
+            p.x = (p.kind == 0) ? visApply(p.x, [&](const TM& v) { return fixSpacing(v, R.spaceFixes, R.letterSpaced, p.startQ, preserve, opt.joinMode == 0 && opt.spaceMode == 0 && !listLike); })
                                 : visApply(p.x, [](const TM& v) { return collapseSpaces(v); });
         if (opt.removeJunk && p.kind != 2) p.x = stripBold(p.x, R.mdFixes);
         if (opt.quoteMode || opt.ellipsisMode || opt.stripHanja || opt.fullToHalf) p.x = charStyle(p.x, opt, R.charFixes);
