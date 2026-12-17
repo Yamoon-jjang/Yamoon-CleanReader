@@ -33,12 +33,23 @@ static std::string Enc(const std::u32string& s) {
 int main(int argc, char** argv) {
     std::string in((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
     TidyOptions opt;
+    bool mapcheck = false;
     // 사례 폴더의 options.txt에 적은 옵션 (없으면 기본 옵션): --junk = "쪽 번호·광고·HTML 제거" 켬
     //   --chapnorm = 제목 규격화, --mark1 / --mark2 = 제목 표시(위아래 줄 / 【 】), --quote1 / --quote2 / --quote3 / --quote4 = 따옴표 둥근 / 곧은 / 낫표 / 꺾쇠,
     //   --parasep1 = 문단 사이 줄바꿈만, --scene1 = 장면 전환 표시 넣기, --scenemark=글자, --rulelen=칸 수 (고급 설정)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--junk") opt.removeJunk = true;
+        if (a == "--split0") opt.splitMode = 0;
+        else if (a == "--preserve") opt.splitMode = 2;
+        else if (a == "--join1") opt.joinMode = 1;
+        else if (a == "--space1") opt.spaceMode = 1;
+        else if (a == "--space2") opt.spaceMode = 2;
+        else if (a == "--blank1") opt.blankMode = 1;
+        else if (a == "--blank2") opt.blankMode = 2;
+        else if (a == "--scene2") opt.sceneMode = 2;
+        else if (a == "--no-collapse") opt.collapseSp = false;
+        else if (a == "--mapcheck") mapcheck = true;
+        else if (a == "--junk") opt.removeJunk = true;
         else if (a == "--chapnorm") opt.chapNorm = true;
         else if (a == "--mark1") opt.titleMark = 1;
         else if (a == "--mark2") opt.titleMark = 2;
@@ -52,6 +63,13 @@ int main(int argc, char** argv) {
         else if (a.rfind("--rulelen=", 0) == 0) opt.ruleLen = std::stoi(a.substr(10)); // 제목 점선 칸 수 (고급 설정)
     }
     TidyReport rep;
-    std::cout << Enc(TidyProcess(Dec(in), opt, &rep));
+    auto src = Dec(in);
+    std::vector<int> map;
+    auto result = TidyProcess(src, opt, &rep, mapcheck ? &map : nullptr);
+    if (mapcheck) {
+        if (map.size() != result.size()) return 2;
+        for (int pos : map) if (pos < 0 || size_t(pos) > src.size()) return 3;
+    }
+    std::cout << Enc(result);
     return 0;
 }

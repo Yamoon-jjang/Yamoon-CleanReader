@@ -1,0 +1,1 @@
+--preserve --join1 --parasep1 --blank2 --scene1 --mapcheck

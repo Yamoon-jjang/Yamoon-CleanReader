@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.6.1).
+"""Build-time checks for the current release (v2.6.2).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,10 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.6.1"' in main
-assert "FILEVERSION 2,6,1,0" in rc and 'VALUE "ProductVersion", "2.6.1"' in rc
-assert "야문 클린리더 v2.6.1" in manual
+assert 'kVersion = L"2.6.2"' in main
+assert "FILEVERSION 2,6,2,0" in rc and 'VALUE "ProductVersion", "2.6.2"' in rc
+assert "야문 클린리더 v2.6.2" in manual
+assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
 assert "30. v2.6.0" in manual and manual.index("29. v2.5.9") < manual.index("30. v2.6.0")
 assert "29. v2.5.9" in manual and manual.index("28. v2.5.8") < manual.index("29. v2.5.9")
@@ -157,7 +158,7 @@ assert "static const int kStyleRun = 200;" in engine and "if (!ended(big[k - 1])
 assert "opt.paraSep == 1 ? 1 : 2" in engine                                            # 이음매도 [문단 사이] 설정대로
 assert (root / "tests/cases/mixed_blank_styles/expected.txt").exists()
 # v2.5.3: 줄 가운데 붙은 전각 두 칸 들여쓰기·대사 사이 넓은 공백은 먼저 문단 줄바꿈으로 (따옴표 짝을 원문대로)
-assert "static std::u32string splitWideGapLines(" in engine and "std::u32string w = splitWideGapLines(in, perm);" in engine
+assert "static std::u32string splitWideGapLines(" in engine and "std::u32string w = preserve ? S() : splitWideGapLines(in, perm);" in engine
 assert "if ((j0 || j1 || j2) && cjkLine() && !fixedLine(lno)) { indent++; runs.push_back({i + 1, j}); continue; }" in engine
 assert (root / "tests/cases/indent_joined_dialogue/expected.txt").exists()
 assert "bool j0 = full >= 1 && j - (i + 1) >= 2;" in engine and "if (indent < 1) return in;" in engine           # 반각 두 칸·영문은 나누지 않음
@@ -213,7 +214,7 @@ assert "k - o - 1 >= kLongSpeech" in eng
 # blank-line style changes sharply is split there and each part judged on its own: styleCuts),
 # not just a superficially similar output for a few sample novels.
 actual = subprocess.check_output(["git", "hash-object", "src/engine.cpp"], cwd=root, text=True).strip()
-assert actual == "5818d8b402503f16aa0721d23818ae1a41ae1583", actual
+assert actual == "82c6693c10da6a1e9e89ace04b27e75899232cf0", actual
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -306,7 +307,7 @@ assert (root / ".github/release-notes/v2.5.5.md").exists()
 
 # v2.5.5 (같은 판 다시 배포): 밀린 닫는 따옴표 바로잡기를 모든 따옴표에 같은 규칙으로 (곧은 " ', 둥근·낫표 ” ’ 」 』)
 assert "static std::u32string fixShiftedQuotes(const std::u32string& in, std::vector<int>& perm, C qc = '\"') {" in eng
-assert "std::u32string inS = fixShiftedQuotes(inRaw, permQ, '\\'');" in eng
+assert "std::u32string inS = preserve && opt.joinMode == 1 ? S() : fixShiftedQuotes(inRaw, permQ, '\\'');" in eng
 assert "static std::u32string fixShiftedDirectional(const std::u32string& in, std::vector<int>& perm) {" in eng
 assert "std::u32string w2 = fixShiftedDirectional(s1, perm2);" in eng
 assert (root / "tests/cases/shifted_quote_all_kinds/expected.txt").exists()
@@ -426,3 +427,9 @@ assert main.count("chapseries::detect(") == 1 and main.count("SeriesFor(") >= 4 
 assert "reset * 10 <= cnt || cnt >= 15 * (reset + 1)" in series                       # 회차마다 다시 세는 소제목 번호 제외
 assert (root / ".github/release-notes/v2.6.1.md").exists()
 print("v2.6.1 source contracts (repeated chapter lines, weak-unit body sentences, volume-end markers): PASS")
+
+# v2.6.2: original layout mode keeps its saved value and respects original blank lines.
+assert 'L"원문 문단 유지"' in main and 'static const int m[3] = {1, 0, 2}' in main
+assert "const bool preserve = opt.splitMode == 2;" in engine and "strongAttach" in engine
+assert (root / ".github/release-notes/v2.6.2.md").exists()
+print("v2.6.2 source contracts: PASS")

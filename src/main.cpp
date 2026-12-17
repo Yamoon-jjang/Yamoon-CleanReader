@@ -109,8 +109,8 @@ static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글
 static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset, g_btnSet;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.6.1";
-static const wchar_t* kDate = L"2026년 12월 15일";
+static const wchar_t* kVersion = L"2.6.2";
+static const wchar_t* kDate = L"2026년 12월 17일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -1551,7 +1551,7 @@ static int ReadEncIndexOf(int force) {
     for (int i = 0; i < (int)(sizeof(kReadEncForce) / sizeof(int)); ++i) if (kReadEncForce[i] == force) return i;
     return 0;
 }
-// 나누기 목록 순서(문장마다 / 긴 문단만 / 나누지 않음) <-> 엔진 값(0 긴 문단만, 1 문장마다, 2 나누지 않음). 서로 역함수
+// 나누기 목록 순서(문장마다 / 긴 문단만 / 원문 문단 유지) <-> 엔진 값(0 긴 문단만, 1 문장마다, 2 원문 문단 유지). 서로 역함수
 static int SplitMap(int v) { static const int m[3] = {1, 0, 2}; return (v >= 0 && v < 3) ? m[v] : 1; }
 static int SplitMode() { return SplitMap(CbSel(g_cbSplit)); }
 // 토글 스위치(오너 드로우 버튼): GWLP_USERDATA 비트1 = 켜짐, 비트0 = 마우스 올림
@@ -2313,13 +2313,21 @@ static U32 TidyParts(const U32& text, const std::vector<size_t>& bounds, const T
     for (size_t k = 0; k < bounds.size(); ++k) {
         size_t a = bounds[k], b = k + 1 < bounds.size() ? bounds[k + 1] - kMergeSep.size() : text.size();
         if (a > text.size()) break;
+        if (o.splitMode == 2 && k + 1 < bounds.size()) {
+            b = bounds[k + 1];
+            if (b <= text.size() && b >= a + kMergeSep.size() && text.compare(b - kMergeSep.size(), kMergeSep.size(), kMergeSep) == 0)
+                b -= kMergeSep.size();
+        }
         if (b > text.size() || b < a) b = text.size();
         TidyReport r;
         std::vector<int> m;
         U32 part = TidyProcess(text.substr(a, b - a), o, &r, map ? &m : nullptr);
         g_progDone.fetch_add(1);
-        while (!part.empty() && part.back() == '\n') { part.pop_back(); if (map && !m.empty()) m.pop_back(); }
-        if (!out.empty()) {
+        if (o.splitMode != 2)
+            while (!part.empty() && part.back() == '\n') { part.pop_back(); if (map && !m.empty()) m.pop_back(); }
+        bool originalSep = k > 0 && a >= bounds[k - 1] + kMergeSep.size() &&
+                           text.compare(a - kMergeSep.size(), kMergeSep.size(), kMergeSep) == 0;
+        if (o.splitMode == 2 ? originalSep : !out.empty()) {
             for (size_t q = 0; q < kMergeSep.size(); ++q) { out += '\n'; if (map) map->push_back((int)a); }
         }
         out += part;
@@ -2331,8 +2339,10 @@ static U32 TidyParts(const U32& text, const std::vector<size_t>& bounds, const T
         sum.wideGapBreaks += r.wideGapBreaks; sum.junkLines += r.junkLines; sum.charFixes += r.charFixes; sum.replaceHits += r.replaceHits;
         sum.jamoFixes += r.jamoFixes; sum.chapterBreaks += r.chapterBreaks; sum.titleFixes += r.titleFixes; sum.mdFixes += r.mdFixes; sum.sceneBreaks += r.sceneBreaks; sum.unevenGaps |= r.unevenGaps;
     }
-    out += '\n';
-    if (map) map->push_back((int)text.size());
+    if (o.splitMode != 2) {
+        out += '\n';
+        if (map) map->push_back((int)text.size());
+    }
     if (rep) *rep = sum;
     return out;
 }
@@ -5305,7 +5315,7 @@ static void CreateUI() {
     g_cbJoin = MkCombo(ID_JOIN, {L"자동으로 합치기", L"합치지 않음"}, IniGet(L"join", 0));
     g_cbSpace = MkCombo(ID_SPACE, {L"자동", L"항상 띄움", L"항상 붙임"}, IniGet(L"space", 0));
 
-    g_cbSplit = MkCombo(ID_SPLIT, {L"문장마다 줄바꿈", L"긴 문단만 나누기", L"나누지 않음"},
+    g_cbSplit = MkCombo(ID_SPLIT, {L"문장마다 줄바꿈", L"긴 문단만 나누기", L"원문 문단 유지"},
                          SplitMap(IniGet(L"optver", 1) >= 2 ? IniGet(L"split", 1) : 1));  // ini에는 엔진 값 저장. 옵션판 2부터 기본: 문장마다 줄바꿈
     g_cbParaSep = MkCombo(ID_PARASEP, {L"빈 줄 넣기", L"줄바꿈만"}, IniGet(L"parasep", 0));
     g_cbScene = MkCombo(ID_SCENE, {L"빈 줄 하나 더", (g_adv.sceneMark + L" 넣기").c_str(), L"구분 안 함"}, IniGet(L"scene", 0));  // 표시 글자는 고급 설정
@@ -7824,7 +7834,8 @@ static void CopyResult() {
     if (g_text.empty() || g_busy) return;
     EditCommit();
     wstring w = (g_preview || !g_dstDirty) ? U32ToW(g_out, true) : GetRichText(g_dst);
-    while (!w.empty() && (w.back() == L'\n' || w.back() == L'\r')) w.pop_back();
+    if (SplitMode() != 2)
+        while (!w.empty() && (w.back() == L'\n' || w.back() == L'\r')) w.pop_back();
     if (!PutClipboardText(g_hwnd, w)) return;
     SetStatus(L"정리 결과를 모두 복사했습니다. 원하는 곳에 붙여넣으세요.");
     g_statusOk = true;

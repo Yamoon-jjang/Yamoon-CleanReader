@@ -15,6 +15,7 @@ input.txt는 UTF-8로 저장합니다(앱이 하는 인코딩 판별은 이 시�
 """
 from pathlib import Path
 import difflib
+import itertools
 import subprocess
 import sys
 import tempfile
@@ -71,11 +72,29 @@ def main():
                 diff = difflib.unified_diff(want.decode("utf-8").splitlines(), got.decode("utf-8").splitlines(),
                                             "expected", "now", lineterm="")
                 print("\n".join(list(diff)[:60]))
-            if not opts and solid(src) != solid(got):  # (줄을 지우는 옵션을 켠 사례는 글자 수가 줄어드는 것이 정상)
+            if (not opts or all(o in {"--preserve", "--split0", "--mapcheck", "--join1", "--space1", "--space2",
+                                      "--blank1", "--blank2", "--parasep1", "--scene1", "--scene2", "--no-collapse"} for o in opts)) and solid(src) != solid(got):  # (줄을 지우는 옵션을 켠 사례는 글자 수가 줄어드는 것이 정상)
                 fails += 1
                 print(f"[실패] {d.name}: 공백을 뺀 글자가 원문과 다름 (글자가 사라지거나 생김)")
         print(f"정리 엔진 시험 {len(dirs)}개 중 실패 {fails}개")
-        return 1 if fails else 0
+        # 문단 유지에서 빈 줄·장면 전환·문단 사이 옵션은 원본 구조에 영향을 주지 않으며,
+        # 줄 합치기/띄어쓰기에 관한 직접 선택만 접합 경계에 영향을 줘야 한다.
+        d = cases / "v262_preserve_broken_words_and_gaps"
+        source = (d / "input.txt").read_bytes()
+        expected = (d / "expected.txt").read_bytes()
+        forced = expected.decode().replace("그리곤", "그 리곤").replace("주기도", "주 기 도").replace(
+            "소박함이", "소박 함 이").replace("좋았다.", "좋았 다.").encode()
+        matrix_fails = 0
+        for blank, join, space, para, scene in itertools.product(range(3), range(2), range(3), range(2), range(3)):
+            opts = ["--preserve", "--mapcheck"] + ["--" + k + str(v) for k, v in
+                [("blank", blank), ("join", join), ("space", space), ("parasep", para), ("scene", scene)] if v]
+            want = source if join else forced if space == 1 else expected
+            got = tidy(exe, source, opts)
+            if got != want or solid(got) != solid(source):
+                matrix_fails += 1
+                print("[실패] 원문 문단 유지 옵션 조합", opts)
+        print(f"원문 문단 유지 옵션 조합 108개 중 실패 {matrix_fails}개")
+        return 1 if fails or matrix_fails else 0
 
 
 if __name__ == "__main__":
