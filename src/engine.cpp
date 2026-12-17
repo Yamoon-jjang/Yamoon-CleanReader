@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <regex>
 #include <map>
+#include <unordered_map>
 #include <algorithm>
 #include <climits>
 #include <cstring>
@@ -2036,6 +2037,7 @@ std::vector<TM> splitLongSpeech(const TM& x, int startQ) {
 
 static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
     TidyReport R;
+    const bool preserve = opt.splitMode == 2;
     // 1) 정규화 + 줄 나누기
     std::vector<Line> lines;
     {
@@ -2069,7 +2071,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             while (b > a && isWS(cur[b - 1])) --b;
             bool onlyInvisible = true;  // 공백·보이지 않는 글자뿐인 줄은 화면상 빈 줄
             for (size_t k = a; k < b; ++k) if (!isWS(cur[k]) && !isInvisible(cur[k])) { onlyInvisible = false; break; }
-            if (a == b || onlyInvisible) {
+            if (a == b || (onlyInvisible && !preserve)) {
                 for (size_t k = a; k < b; ++k) if (isInvisible(cur[k])) {
                     if (!lines.empty()) { lines.back().t += cur[k]; lines.back().m.push_back(curM[k]); }
                     else { pendInv += cur[k]; pendInvM.push_back(curM[k]); }
@@ -2216,7 +2218,20 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         }
     }
     R.textLines = (int)lines.size();
-    if (lines.empty()) { if (rep) *rep = R; if (outMap) outMap->clear(); return S(); }
+    auto lineBreak = [](C c) { return c == '\r' || c == '\n' || c == 0x2028 || c == 0x2029 || c == 0x85 || c == 0x0C; };
+    auto addBreaks = [&](TM& out, size_t a, size_t b) {
+        for (size_t i = a; i < b; ++i) if (lineBreak(in[i])) {
+            if (in[i] == '\r' && i + 1 < b && in[i + 1] == '\n') ++i;
+            out.add(U'\n', (int)i);
+        }
+    };
+    if (lines.empty()) {
+        TM out;
+        if (preserve && R.junkLines == 0 && R.pageNumLines == 0 && R.htmlFixes == 0) addBreaks(out, 0, in.size());
+        if (rep) *rep = R;
+        if (outMap) outMap->swap(out.m);
+        return out.t;
+    }
     const int n = (int)lines.size();
     std::vector<std::pair<Line*, long>> longCand;  // 마침표 없이 쓴 긴 회차 줄 후보 (v2.5.9)
     for (auto& L : lines) {
@@ -2309,15 +2324,15 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     for (int i = 1; i < n; ++i) { if (lines[i].gap == 0) c0++; else if (lines[i].gap == 1) c1++; }
     int tot = n - 1;
     bool dbl = false;
-    if (opt.blankMode == 2) dbl = true;
-    else if (opt.blankMode == 0) dbl = tot >= 6 && c1 >= tot * 0.6 && c0 * 10 <= tot;  // 거의 모든 줄 사이가 빈 줄 (빈 줄 없는 줄바꿈이 섞여 있으면 아님)
+    if (!preserve && opt.blankMode == 2) dbl = true;
+    else if (!preserve && opt.blankMode == 0) dbl = tot >= 6 && c1 >= tot * 0.6 && c0 * 10 <= tot;  // 거의 모든 줄 사이가 빈 줄 (빈 줄 없는 줄바꿈이 섞여 있으면 아님)
     std::vector<char> brk(n, 1);  // i번 줄 앞이 문단 경계인가
     for (int i = 1; i < n; ++i) brk[i] = dbl ? (lines[i].gap >= 2) : (lines[i].gap >= 1);
     // 글 일부만 "줄마다 빈 줄"로 끊긴 경우: 글 전체로는 판정되지 않으므로 구간별로 찾음.
     // 빈 줄을 사이에 둔 줄들이 이어지는 구간에서, 둘레(앞뒤 12줄)의 줄 끝이 문장 중간에서 끊긴 것이 많으면
     // 그 구간의 빈 줄 1개는 문단 구분이 아니라 끊긴 줄 사이로 봄 (끝난 문장 뒤의 빈 줄은 그대로 문단 구분)
     int zoneGaps = 0;
-    if (!dbl && opt.blankMode == 0 && opt.joinMode == 0 && !listLike) {
+    if (!preserve && !dbl && opt.blankMode == 0 && opt.joinMode == 0 && !listLike) {
         const int K = 12;
         int s = 0;
         while (s < n) {
@@ -2736,6 +2751,118 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         return U" ";
     };
 
+    // 원문 문단 유지에서 짧은 낱말 조각을 보조 판정: 원문 다른 곳의 실제 표기를 참고.
+    // 후보 경계만 기록하고 문서 전체 낱말 사전을 만들지 않는다(대용량 메모리 제한).
+    std::unordered_map<S, int> together, apart;
+    auto edgeWords = [](const Line& a, const Line& b) {
+        S av = visText(a.t), bv = visText(b.t);
+        size_t start = av.size(), e = 0;
+        while (start > 0 && isHangulSyl(av[start - 1])) --start;
+        while (e < bv.size() && isHangulSyl(bv[e])) ++e;
+        return std::make_pair(av.substr(start), bv.substr(0, e));
+    };
+    if (preserve && opt.joinMode == 0 && !listLike && !cut) {
+        for (int i = 1; i < n && together.size() < 4096; ++i) {
+            const Line& a = lines[i - 1]; const Line& b = lines[i];
+            if (b.gap || a.trail || b.lead || a.head || b.head || a.sym || b.sym ||
+                !isHangulSyl(lastVis(a.t)) || !isHangulSyl(firstVis(b.t))) continue;
+            auto [left, right] = edgeWords(a, b);
+            if (std::min(left.size(), right.size()) != 1 || left.size() + right.size() > 10) continue;
+            together.emplace(left + right, 0);
+            apart.emplace(left + U" " + right, 0);
+        }
+        if (!together.empty()) for (const auto& L : lines) {
+            S v = visText(L.t), prev;
+            for (size_t i = 0; i < v.size();) {
+                if (!isHangulSyl(v[i])) {
+                    if (!isWS(v[i])) prev.clear();
+                    ++i; continue;
+                }
+                size_t e = i + 1;
+                while (e < v.size() && isHangulSyl(v[e])) ++e;
+                if (e - i <= 10) {
+                    S word = v.substr(i, e - i);
+                    auto it = together.find(word);
+                    if (it != together.end() && it->second < 2) ++it->second;
+                    if (!prev.empty()) {
+                        auto jt = apart.find(prev + U" " + word);
+                        if (jt != apart.end()) jt->second = 1;
+                    }
+                    prev = std::move(word);
+                } else prev.clear();
+                i = e;
+            }
+        }
+    }
+    // 원문 문단 유지에서는 빈 줄과 완료된 문장은 절대 자동 접합하지 않는다.
+    // 자동 띄어쓰기: 양쪽에 원래 공백이 없고 낱말 내부라는 근거가 명확할 때만 붙인다.
+    auto strongAttach = [&](const Line& a, const Line& b, bool previousJoined) {
+        if (a.trail || b.lead || !isHangulSyl(lastVis(a.t)) || !isHangulSyl(firstVis(b.t))) return false;
+        S av = visText(a.t), bv = visText(b.t);
+        size_t start = av.size();
+        while (start > 0 && isHangulSyl(av[start - 1])) --start;
+        size_t e = 0; while (e < bv.size() && isHangulSyl(bv[e])) ++e;
+        S left = av.substr(start), right = bv.substr(0, e), both = left + right;
+        // 같은 원문에서 온전한 표기가 두 번 이상 있고, 떨어진 표기는 없으면 낱말 조각이라는 근거.
+        if (preserve && !together.empty()) {
+            auto it = together.find(both), jt = apart.find(left + U" " + right);
+            if (it != together.end() && it->second >= 2 && jt != apart.end() && jt->second == 0) return true;
+        }
+        // 흔한 접속 부사 내부 / 활용 어미가 잘린 경우. 임의의 두 낱말을 사전 없이 붙이지 않는다.
+        static const S connectives[] = {U"그리고", U"그리곤", U"그러나", U"그런데", U"그러자", U"그러면", U"그러므로",
+            U"그렇지만", U"그럼에도", U"하지만", U"따라서", U"더구나", U"게다가", U"그리하여"};
+        for (const auto& word : connectives) if (both == word) return true;
+        static const S endings[] = {U"았다", U"었다", U"였다", U"았고", U"었고", U"였고",
+            U"았으며", U"었으며", U"였으며", U"습니다", U"습니까", U"었지만", U"았지만"};
+        if (left.size() >= 2 && e < bv.size() && (a.w >= 24 || previousJoined))
+            for (const auto& word : endings) if (right == word) return true;
+        // 긴 서술에서 한 글자만 넘긴 줄(연속해서 잘린 경우도 포함).
+        static const S suffix = U"다요기함음";
+        bool singleTail = e == 1 && suffix.find(bv[0]) != S::npos;
+        for (size_t k = e; k < bv.size() && singleTail; ++k)
+            if (!isTermChar(bv[k]) && !isCloseQuote(bv[k])) singleTail = false;
+        if (singleTail && (a.w >= 24 || previousJoined)) return true;
+        // ~았/었/였/겠 + 다. 는 짧은 문장에서도 확실한 활용 어미.
+        if (singleTail && bv[0] == U'다' && bv.size() > 1 && (lastVis(a.t) - 0xAC00) % 28 == 20) return true;
+        // 앞의 한 글자 조각이 이미 긴 낱말에 합쳐졌다면 뒤의 조사도 이어지는 경우.
+        static const S particles[] = {U"이", U"가", U"은", U"는", U"을", U"를", U"도", U"만", U"에", U"의", U"과", U"와", U"로", U"에서", U"에게", U"으로"};
+        if (previousJoined && av.size() == 1 && suffix.find(av[0]) != S::npos)
+            for (const auto& word : particles) if (right == word) return true;
+        return false;
+    };
+    auto preserveJoin = [&](const Line& a, const Line& b, bool attach) {
+        bool cutLeadingSpace = cut && !indentMarks && b.lead == 1 && isFull(a, &b);
+        if (opt.joinMode == 1 || listLike || b.gap || (b.lead && !cutLeadingSpace) || a.head || b.head || a.sym ||
+            isTableRow(a.t) || isTableRow(b.t) || isListItemStart(b.t) ||
+            isDashFramed(a.t) || isDashFramed(b.t) || isFieldLine(a.t) || isFieldLine(b.t) ||
+            notSentence(a) || notSentence(b)) return false;
+        C x = lastVis(a.t), y = firstVis(b.t);
+        // 실제 구두점 하나가 다음 줄로 넘어간 경우 외에는 끝난 문장/새 대사를 보존.
+        if (b.sym) {
+            S bv = visText(b.t);
+            if (bv.size() != 1) return false;
+            if ((y == '.' || y == '!' || y == '?') && !isTermChar(x) && isLetterDigit(x)) return true;
+            // 닫는 따옴표 하나만 잘려 나갔고 바로 앞 줄에 짝이 열린 채 남은 경우에만 복원.
+            if (y == '"' || y == 0x201D || y == 0x2019 || y == 0x300D || y == 0x300F) {
+                int depth = 0;
+                for (C c : a.t) {
+                    if (y == '"') { if (c == y) depth ^= 1; }
+                    else if (qCloseOf(c) == y) ++depth;
+                    else if (c == y && depth > 0) --depth;
+                }
+                return depth > 0;
+            }
+            return false;
+        }
+        if (endKind(a.t) == 2 || sentenceTail(a.t) || isOpenQuote(y)) return false;
+        if (attach) return true;
+        // 줄 폭 자동 판정 및 문장 중간의 명백한 연속을 기존 검출기로 확인.
+        if (wrap && isFull(a, &b)) return shouldJoin(a, b);
+        if (a.w >= 24 && (x == ',' || x == 0xFF0C || x == 0x3001)) return shouldJoin(a, b);
+        // 문장 중간에서 끊긴 긴 줄 + 뒤에서 문장이 마무리되는 조각.
+        return a.w >= 40 && endKind(a.t) == 0 && endKind(b.t) == 2 && shouldJoin(a, b);
+    };
+
     // 빈 줄로 문단을 나눈 글이라도 빈 줄 없이 길게(8줄 이상) 이어진 덩어리의 줄이 대부분 문장으로 끝나면
     // 한 문단이 아니라 문단 경계(빈 줄)를 빠뜨린 것 — 그 줄들은 각각 문단으로 봄 (짧은 덩어리·시·가사는 그대로)
     std::vector<char> longBlock(n, 0);
@@ -2756,11 +2883,18 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     auto lineTM = [&](const Line& L) { TM r; r.t = L.t; r.m = L.m; return r; };
     std::vector<Para> paras;
     {
-        Para cur{lineTM(lines[0]), lines[0].sym ? 2 : lines[0].head ? 1 : 0, 0};
+        Para cur{lineTM(lines[0]), lines[0].sym ? 2 : lines[0].head ? 1 : 0, preserve ? lines[0].gap : 0};
         int parts = 1;
         for (int i = 1; i < n; ++i) {
-            if (!brk[i] && shouldJoin(lines[i - 1], lines[i])) {
-                cur.x.add(joinSep(lines[i - 1], lines[i]), lines[i].m[0]);
+            bool attach = preserve && !brk[i] && strongAttach(lines[i - 1], lines[i], parts > 1);
+            if (!brk[i] && (preserve ? preserveJoin(lines[i - 1], lines[i], attach) : shouldJoin(lines[i - 1], lines[i]))) {
+                S sep = joinSep(lines[i - 1], lines[i]);
+                if (preserve && opt.spaceMode == 0 && lines[i].sym && visText(lines[i].t) == U"\"") sep.clear();
+                // 기존 나누기 모드도 이미 접합하는 경계에서만 확실한 낱말 내부 공백을 막는다.
+                // 사용자가 직접 선택한 띄어쓰기, 실제 원문 공백, 문단 경계는 바꾸지 않는다.
+                if (opt.spaceMode == 0 && !sep.empty() && lines[i].gap == 0 &&
+                    (attach || (!preserve && strongAttach(lines[i - 1], lines[i], parts > 1)))) sep.clear();
+                cur.x.add(sep, lines[i].m[0]);
                 cur.x.add(lineTM(lines[i]));
                 parts++;
                 R.joined = true;
@@ -2779,7 +2913,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         paras.push_back(std::move(cur));
     }
     // 회차 번호 줄 + 부제 줄 → 한 줄 ("제2장" / "두번째 이야기" → "제2장 두번째 이야기") (v2.5.8)
-    {
+    if (!preserve) {
         std::vector<Para> tmp;
         tmp.reserve(paras.size());
         for (auto& p : paras) {
@@ -2797,7 +2931,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
 
     // 7) 문장/대사 나누기
     // 장면 전환 판정: 문단 사이 간격(빈 줄 수) 중 가장 흔한 값보다 넓은 곳이 "드물게" 있으면 의도된 장면 전환
-    if (paras.size() >= 4) {
+    if (!preserve && paras.size() >= 4) {
         int hist[4] = {0, 0, 0, 0};
         int total = 0;
         // 원문 간격이 아닌 곳(문단 안 줄바꿈, 긴 덩어리에서 뗀 줄)은 세지 않음 — 원래 빈 줄 하나인 곳이 "넓은 간격"으로 보이지 않게
@@ -2836,7 +2970,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     }
 
     // 두 칸 공백 문단 나누기 (긴 문단만)
-    {
+    if (!preserve) {
         // 자기 줄에 따로 쓴 회차 제목(글 앞 목차 포함): 본문과 한 줄에 붙은 같은 제목의 끝을 정확히 찾는 데 씀 (v2.5.8)
         std::vector<S> known;
         for (auto& p : paras) {
@@ -2908,7 +3042,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         return false;
     };
     // 여러 줄에 걸친 대사: 앞 문단 끝에서 열린 따옴표가 이 문단에서 닫히면 이어진 대사로 봄
-    {
+    if (!preserve) {
         // 따옴표 수 세기: 곧은 따옴표 수, 여는 둥근 따옴표 수, 닫는 둥근 따옴표 수
         // 둥근·낫표 따옴표는 문단 안에서 짝이 맞는 것(대사 속 인용 ‘침대 시중 도구’ 등)은 세지 않음 —
         // 여러 줄 대사 중간 줄에 짧은 인용이 있어도 대사가 이어지게
@@ -3250,7 +3384,9 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     for (size_t pi = 0; pi < outP.size(); ++pi) {
         auto& p = outP[pi];
         int f = p.x.first();
-        if (prevKind >= 0 && (frameLink(pi) || inBox[pi])) {
+        if (preserve) {
+            for (int k = 0; k < p.gap + (prevKind >= 0 ? 1 : 0); ++k) out.add(U'\n', f);
+        } else if (prevKind >= 0 && (frameLink(pi) || inBox[pi])) {
             out.add(U"\n", f);
         } else if (prevKind >= 0 && boxEnd[pi - 1] && p.kind == 2) {
             out.add(U"\n\n", f);  // 안내 상자 다음에 바로 다음 상자
@@ -3296,7 +3432,11 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         prevDlg = p.kind == 0 && (isDialogue(p.x.t) || p.speechEnd);
         prevSpecial = pi + 1 < outP.size() && outP[pi + 1].cont && outP[pi + 1].fromLong && special(p);  // 다음 줄이 이어진 줄일 때만 필요
     }
-    out.add(U'\n', (int)in.size());
+    if (preserve) {
+        size_t tail = in.size();
+        while (tail > 0 && (isWS(in[tail - 1]) || lineBreak(in[tail - 1]))) --tail;
+        addBreaks(out, tail, in.size());
+    } else out.add(U'\n', (int)in.size());
 
     R.outParas = (int)outP.size();
     R.doubleSpaced = dbl && opt.blankMode == 0;
@@ -4101,17 +4241,19 @@ static std::u32string TidyBody(const std::u32string& inRaw, const TidyOptions& o
     // 곧은 홑따옴표(')의 닫는 것이 다음 줄 첫머리로 밀린 글도 큰따옴표와 같은 규칙으로 먼저 바로잡음
     // (그래야 아래에서 짝을 맞춰 ‘ ’로 보고 큰따옴표 대사처럼 정리함)
     std::vector<int> permQ;
-    std::u32string inS = fixShiftedQuotes(inRaw, permQ, '\'');
+    const bool preserve = opt.splitMode == 2;
+    std::u32string inS = preserve && opt.joinMode == 1 ? S() : fixShiftedQuotes(inRaw, permQ, '\'');
     const std::u32string& in0 = permQ.empty() ? inRaw : inS;
     std::vector<std::pair<size_t, C>> conv;
     std::u32string inq = normalizeQuotes(in0, conv);
     const std::u32string& in = conv.empty() ? in0 : inq;
     bool needMap = outMap || (!conv.empty() && opt.quoteMode == 0);
     std::vector<int> perm;
-    std::u32string w = splitWideGapLines(in, perm);
+    std::u32string w = preserve ? S() : splitWideGapLines(in, perm);
     std::vector<int> m;
     std::u32string out;
-    if (perm.empty()) out = TidySplit(in, opt, rep, needMap ? &m : nullptr);
+    if (preserve) out = opt.joinMode == 1 ? TidyMixed(in, opt, rep, needMap ? &m : nullptr) : TidyWhole(in, opt, rep, needMap ? &m : nullptr);
+    else if (perm.empty()) out = TidySplit(in, opt, rep, needMap ? &m : nullptr);
     else {
         out = TidySplit(w, opt, rep, needMap ? &m : nullptr);
         if (needMap) {
@@ -4121,7 +4263,7 @@ static std::u32string TidyBody(const std::u32string& inRaw, const TidyOptions& o
             }
         }
     }
-    glueLoneQuotes(out, needMap ? &m : nullptr);
+    if (!preserve) glueLoneQuotes(out, needMap ? &m : nullptr);
     if (!conv.empty() && opt.quoteMode == 0) {  // "그대로": 바꿔 본 따옴표를 원래 모양으로
         for (size_t k = 0; k < out.size() && k < m.size(); ++k) {
             C c = out[k];
@@ -4317,13 +4459,15 @@ std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, 
     };
     auto body = [&](size_t a, size_t b) {
         bool vis = false; for (size_t x = a; x < b; ++x) if (!isInvisible(inRaw[x]) && inRaw[x] != ' ' && inRaw[x] != '\t' && inRaw[x] != '\n' && inRaw[x] != '\r' && inRaw[x] != 0x3000) { vis = true; break; }
-        if (!vis) { for (size_t x = a; x < b; ++x) if (isInvisible(inRaw[x])) { out += inRaw[x]; map.push_back((int)x); } return; }  // 제로폭은 남김
+        if (!vis && opt.splitMode != 2) { for (size_t x = a; x < b; ++x) if (isInvisible(inRaw[x])) { out += inRaw[x]; map.push_back((int)x); } return; }  // 제로폭은 남김
         TidyReport r;
         std::vector<int> m;
         std::u32string part = TidyBody(inRaw.substr(a, b - a), opt, &r, outMap ? &m : nullptr);
-        while (!part.empty() && part.back() == '\n') { part.pop_back(); if (!m.empty()) m.pop_back(); }
+        if (opt.splitMode != 2) {
+            while (!part.empty() && part.back() == '\n') { part.pop_back(); if (!m.empty()) m.pop_back(); }
+        }
         if (part.empty()) return;
-        gap(a);
+        if (opt.splitMode != 2) gap(a);
         out += part;
         if (outMap) for (int v : m) map.push_back(v >= 0 ? v + (int)a : v);
         else map.resize(out.size(), (int)a);
@@ -4336,15 +4480,28 @@ std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, 
     size_t pos = 0;
     for (const auto& bx : boxes) {
         body(pos, bx.first);
-        gap(bx.first);
-        std::vector<int> m;
-        out += tidyBox(inRaw, bx.first, bx.second, m);
-        map.insert(map.end(), m.begin(), m.end());
-        pos = bx.second;
+        if (opt.splitMode == 2) {
+            // 번역기 머리말은 원래 형태 그대로. CRLF의 CR은 LF와 함께 정규화.
+            size_t e = bx.second;
+            if (e > bx.first && e < inRaw.size() && inRaw[e - 1] == '\r' && inRaw[e] == '\n') --e;
+            for (size_t x = bx.first; x < e; ++x) {
+                if (inRaw[x] == '\r' && x + 1 < e && inRaw[x + 1] == '\n') continue;
+                out += inRaw[x]; if (outMap) map.push_back((int)x);
+            }
+            pos = bx.second;
+        } else {
+            gap(bx.first);
+            std::vector<int> m;
+            out += tidyBox(inRaw, bx.first, bx.second, m);
+            map.insert(map.end(), m.begin(), m.end());
+            pos = bx.second;
+        }
     }
     body(pos, inRaw.size());
-    out += '\n';
-    map.push_back((int)inRaw.size());
+    if (opt.splitMode != 2) {
+        out += '\n';
+        map.push_back((int)inRaw.size());
+    }
     if (rep) *rep = sum;
     if (outMap) outMap->swap(map);
     return out;
