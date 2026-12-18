@@ -172,6 +172,20 @@ int main(){
  U words=U"싱\n싱\n한\n \n과\n일\n";
  assert(continuation_repair::characterRows(words).empty());
  }
+ // v2.7.1 ordinary-only CJK fragment fix; explicit preserve options must
+ // not activate the extra preflight and recovery retains its prior rules.
+ {
+ const std::vector<std::pair<U,U>> rows={
+ {U"彼女は小さく息を吐い\n\nた。",U"彼女は小さく息を吐いた。"},
+ {U"机にはまだ古い地図があっ\n\n\nた。",U"机にはまだ古い地図があった。"},
+ {U"ペ\n\nージを開いた。",U"ページを開いた。"},
+ {U"遠方的山影逐漸消失在白霧裡\n\n。",U"遠方的山影逐漸消失在白霧裡。"}};
+ for(auto& p:rows){std::vector<int> map;auto out=TidyProcess(p.first,{},nullptr,&map);
+  assert(out.find(p.second)!=U::npos&&invariant(p.first,out)&&map.size()==out.size());
+ }
+ U normal=U"彼女は窓を開けた。\n\n雨が降った。";
+ auto out=TidyProcess(normal,{},nullptr);assert(out.find(U"開けた。\n\n雨")!=U::npos);
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
 
