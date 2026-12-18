@@ -2,6 +2,7 @@
 #pragma once
 #include "engine.h"
 #include "paragraph_restore.h"
+#include "restore_layout.h"
 inline std::u32string RestoreDocument(const std::u32string& text, const std::vector<size_t>& bounds,
                                       paragraph_restore::Mode mode, TidyReport* report, std::vector<int>* map,
                                       paragraph_restore::Stats* stats=nullptr) {
@@ -9,6 +10,8 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
     U out; if(map)map->clear(); Stats sum;
     auto append=[&](size_t a,size_t b,bool restore){
         auto r=process(text.substr(a,b-a),restore?mode:Mode::Off,map!=nullptr);
+        bool seen=false;int gap=0;for(auto c:r.text){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap)++sum.paragraphs;seen=true;gap=0;}
+        if(restore&&mode!=Mode::Off)r=formatRecoveredSentences(std::move(r),map!=nullptr);
         out+=r.text;
         if(map)for(int i:r.map)map->push_back(i+int(a));
         sum.edits+=r.stats.edits;sum.joined+=r.stats.joined;
@@ -28,7 +31,6 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
         append(0,text.size(),false);sum.rejected=true;
     }else append(0,text.size(),true);
     sum.lines=text.empty()?0:int(std::count(text.begin(),text.end(),U'\n')+1);
-    bool seen=false;int gap=0;for(auto c:out){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap)++sum.paragraphs;seen=true;gap=0;}
     if(report){*report=TidyReport{};report->inLines=sum.lines;report->outParas=sum.paragraphs;int nonempty=0;bool content=false;for(auto c:text){if(c==U'\n'){if(content)++nonempty;content=false;}else if(!ws(c))content=true;}if(content)++nonempty;report->textLines=nonempty;report->joined=sum.joined>0;}
     if(stats)*stats=sum;
     return out;
