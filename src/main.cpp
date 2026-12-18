@@ -112,7 +112,7 @@ static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g
 static HWND g_chkRestore, g_cbRestoreMode;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.7.1 RC1";
+static const wchar_t* kVersion = L"2.7.1";
 static const wchar_t* kDate = L"2026년 12월 18일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
@@ -1306,7 +1306,7 @@ struct AdvSettings {
 static AdvSettings g_adv;
 static wstring g_advPath;
 static wstring g_advWarn;     // 켤 때 잘못된 값·모르는 항목이 있었으면 창이 뜬 뒤 알릴 글 (없으면 빈 글)
-static const wchar_t* const kAdvFileName = L"YamoonCleanReader_TEST271_고급설정.ini";
+static const wchar_t* const kAdvFileName = L"YamoonCleanReader_고급설정.ini";
 
 // 장면 전환 표시로 쓸 수 있는 글자인지: 글자·숫자가 없는 기호 줄이어야 다시 정리해도 구분선으로 남음.
 // 따옴표·괄호(대사·괄호 판단), 마침표·말줄임표(문장 끝·말줄임표 옵션)는 뺌. 여러 칸 띄움은 한 칸으로.
@@ -2367,7 +2367,7 @@ static int g_gen = 0;
 #define WM_APP_OPENFILES (WM_APP + 22)  // 다시 실행해 넘어온 파일 열기
 #define WM_APP_ADVWARN (WM_APP + 23)    // 켤 때 고급 설정에 잘못된 값이 있었음: 창이 뜬 뒤 알림
 static const ULONG_PTR kOpenFilesMagic = 0x59435231;  // "YCR1"
-static const wchar_t* kWndClass = L"TextTidyWnd_TEST271";
+static const wchar_t* kWndClass = L"TextTidyWnd";
 // 앞으로 가져오기 (최소화돼 있으면 되살림). 보조 창이 열려 있으면 그 창을.
 static void BringToFront() {
     if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
@@ -8426,7 +8426,7 @@ void meas::Tick() {
 // (설정·읽던 곳 기록을 여러 창이 서로 덮어쓰지 않게, 번역기의 [클린리더로 열기]도 같은 창으로).
 // 프로그램 폴더와 상관없이 같은 Windows 사용자 안에서 하나. 기존 창을 찾지 못하면 그냥 새로 실행.
 static bool HandOffToRunning() {
-    HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\YamoonCleanReader.TEST271");
+    HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\YamoonCleanReader.Single");
     if (!mtx || GetLastError() != ERROR_ALREADY_EXISTS) return false;  // 첫 실행 (핸들은 끝날 때까지 유지)
     CloseHandle(mtx);
     wstring payload;
@@ -8478,8 +8478,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     wstring base = d == wstring::npos ? ep : ep.substr(0, d);
     size_t sl = ep.find_last_of(L"\\/");
     wstring dir = sl == wstring::npos ? L"" : ep.substr(0, sl + 1);
-    g_ini = dir + L"YamoonCleanReader_TEST271.ini";
-    g_rulesPath = dir + L"YamoonCleanReader_TEST271_rules.txt";
+    g_ini = dir + L"YamoonCleanReader.ini";
+    g_rulesPath = dir + L"YamoonCleanReader_rules.txt";
     // 예전 이름(문단 정리기)의 설정·규칙 파일이 있으면 그대로 이어 씀
     // Test configuration is isolated; never migrate production settings.
     (void)base;
