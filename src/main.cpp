@@ -7098,6 +7098,7 @@ static void OptionChanged() {
 
 // [설정]: 고급 설정 파일을 메모장 등(.ini를 여는 프로그램)으로 엶. 파일이 지워졌으면 지금 쓰는 값으로 다시 만듦
 static void OpenAdvSettings() {
+    if(ReadRestoreMode()!=paragraph_restore::Mode::Off)return; // recovery mode owns its independent pipeline
     if (g_advPath.empty()) return;
     if (GetFileAttributesW(g_advPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
         std::vector<std::pair<wstring, wstring>> cur;
@@ -8187,7 +8188,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case ID_SETTINGS:
-            if(ReadRestoreMode()!=paragraph_restore::Mode::Off)return 0;
             OpenAdvSettings();
             return 0;
         case ID_READENC:
