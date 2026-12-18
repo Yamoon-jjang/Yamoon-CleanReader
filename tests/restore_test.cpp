@@ -142,6 +142,36 @@ int main(){
    if(sample.find(token)!=U::npos)assert(actual.find(token)!=U::npos);
  }
  }
+ // Independent physical fragments: exact retained spaces, multilingual
+ // codepoint rows, local fixed-width fragments and manual-option isolation.
+ {
+ const std::vector<U> texts={
+ U"새벽녘에 유리 공방에서 작은 나침반을 발견했다.",
+ U"The brass instrument clicked twice behind the shutters.",
+ U"夜明け前に岬の測候所に着いた。窓には薄い灰色の砂が積もっていた。",
+ U"遠方的山影逐漸消失在白霧裡，旅人靜靜等候潮水退去。"};
+ for(auto& plain:texts){
+  U broken;for(auto c:plain){if(!broken.empty())broken+=U"\r\n";broken+=c;}
+  auto cuts=continuation_repair::characterRows(broken);assert(cuts.size()==plain.size()-1);
+  std::vector<Edit> e;for(auto g:cuts)e.push_back({g.a,g.b,U""});
+  assert(apply(broken,e,true).text==plain);
+  for(auto m:{Mode::Full,Mode::Smart}){
+   auto restored=RestoreDocument(broken,{},m,nullptr,nullptr);
+   assert(invariant(broken,restored)&&restored.find(U"\r\n")==U::npos);
+   check(broken,m);
+  }
+  auto normal=TidyProcess(broken,{},nullptr);assert(invariant(plain,normal));
+ }
+ U cjk=U"夜明け前に岬の測候所に着いた窓には薄い灰色の砂が積もっていた彼女は小さく息を吐いた。それから古い手紙を机の上に置き静かに外の景色を眺めた。";
+ U cut;for(size_t i=0;i<cjk.size();i+=12){if(i)cut+=U"\n\n";cut+=cjk.substr(i,12);}
+ auto gaps=continuation_repair::fixedShortRows(cut);assert(!gaps.empty());
+ std::vector<Edit> cuts;for(auto g:gaps)cuts.push_back({g.a,g.b,U""});
+ assert(apply(cut,cuts,true).text==cjk);
+ U poem=U"봄\n바\n람\n\n별\n빛\n\n길\n끝";
+ assert(continuation_repair::characterRows(poem).empty()&&continuation_repair::fixedShortRows(poem).empty());
+ U words=U"싱\n싱\n한\n \n과\n일\n";
+ assert(continuation_repair::characterRows(words).empty());
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
 
