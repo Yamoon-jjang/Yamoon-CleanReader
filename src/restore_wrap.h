@@ -26,7 +26,7 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
     // Legacy Korean text often used byte/display-column wrapping, not Unicode
     // character counts. Require repeated local evidence and original spacing cues.
     if(lang==Lang::Korean&&v.size()>=48){
-        std::vector<int> width(v.size()),near(v.size());
+        std::vector<int> width(v.size()),localWidth(v.size());
         std::vector<char> indent(v.size()),trail(v.size());
         for(size_t k=0;k<v.size();++k){
             auto l=v[k];int w=0;
@@ -41,7 +41,7 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
             for(size_t j=a;j<b;++j){int w=width[j];if(w>=48&&w<=160)++hist[w];ind+=indent[j];tr+=trail[j];if(j>a)blank+=nls(s,v[j-1].y,v[j].x)>=2;}
             int best=0,count=0;for(int w=49;w<160;++w){int n=hist[w-1]+hist[w]+hist[w+1];if(n>count){best=w;count=n;}}
             int n=int(b-a);
-            if(count>=24&&count*100>=n*48&&((ind*100>=n*20&&tr*100>=n*8)||(blank*100>=n*18&&tr*100>=n*25)))near[k]=best;
+            if(count>=24&&count*100>=n*48&&((ind*100>=n*20&&tr*100>=n*8)||(blank*100>=n*18&&tr*100>=n*25)))localWidth[k]=best;
         }
         auto safeLine=[&](size_t k){
             auto l=v[k];V t(s.data()+l.x,l.y-l.x);
@@ -50,7 +50,7 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
             return words>=2&&!heading(t)&&!foreignHeading(t)&&!prefix(t,{U"http",U"www.",U"***",U"※",U"◆",U"■",U"- ",U"* ",U"• "});
         };
         for(size_t k=0;k+1<v.size();++k){
-            auto x=v[k],y=v[k+1];int w=near[k];if(!w||!near[k+1]||nls(s,x.y,y.x)!=1||!safeLine(k)||!safeLine(k+1))continue;
+            auto x=v[k],y=v[k+1];int w=localWidth[k];if(!w||!localWidth[k+1]||nls(s,x.y,y.x)!=1||!safeLine(k)||!safeLine(k+1))continue;
             if(indent[k+1]){
                 // Original 2-space first-line indentation is explicit paragraph evidence.
                 U sep=U"\n\n";sep.append(s,y.a,y.x-y.a);edits.push_back({x.y,y.x,std::move(sep)});continue;
