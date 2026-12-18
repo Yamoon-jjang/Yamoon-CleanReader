@@ -129,7 +129,8 @@ inline std::vector<Unit> units(const U&s,const std::vector<Line>&ls,size_t a,siz
     }return u;
 }
 #include "restore_multilingual.h"
-inline Result processSection(const U&raw,Mode mode,bool wantmap=true){
+#include "restore_wrap.h"
+inline Result processSectionCore(const U&raw,Mode mode,bool wantmap=true){
     auto identity=[&](bool unsupported=false,bool rejected=false){auto r=apply(raw,{},wantmap);r.stats.unsupported=unsupported;r.stats.rejected=rejected;r.stats.lines=raw.empty()?0:int(std::count(raw.begin(),raw.end(),U'\n')+1);bool seen=false;int gap=0;for(auto c:raw){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap>=1)++r.stats.paragraphs;seen=true;gap=0;}return r;};
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return identity();
     if(!supported(raw)){auto l=language(raw);if(l==Lang::English||east(l))return foreignProcess(raw,mode,wantmap,l);return identity(true);}
@@ -180,9 +181,12 @@ inline Result processSection(const U&raw,Mode mode,bool wantmap=true){
         mixedScanned=mixedEnd;}
         if(ls[a].sentences>3){
             if(mode==Mode::Full&&ls[a].sentences>=12){auto u=units(s,ls,a,a+1);
+                size_t transitions=0;for(size_t i=1;i<u.size();++i)transitions+=shift(V(s.data()+u[i].a,u[i].b-u[i].a));
+                auto br=transitions*8<u.size()?contextualBreaks(s,u,Lang::Korean):std::vector<char>{};
+                auto confidence=br.empty()?std::vector<double>{}:contextScores(s,u,Lang::Korean);
                 for(size_t i=1;i<u.size();++i){auto p=u[i-1],q=u[i];V x(s.data()+p.a,p.b-p.a),y(s.data()+q.a,q.b-q.a);
                     auto tx=topic(x),ty=topic(y);
-                    if((shift(y)||(!link(y)&&!overlap(x,y)&&!tx.empty()&&!ty.empty()&&tx!=ty))&&onlyws(s,p.b,q.a))edits.push_back({p.b,q.a,U"\n\n"});
+                    if((!br.empty()?(br[i]&&(confidence[i]>=.8||shift(y))):(shift(y)||(!link(y)&&!overlap(x,y)&&!tx.empty()&&!ty.empty()&&tx!=ty)))&&onlyws(s,p.b,q.a))edits.push_back({p.b,q.a,U"\n\n"});
                 }
             }
             ++a;continue;
@@ -210,6 +214,15 @@ inline Result processSection(const U&raw,Mode mode,bool wantmap=true){
             }
             dense=displaced>=size_t(mode==Mode::Smart?3:1)||continuity*3>=len*2;
         }
+        if(!dense&&c==1&&len>=4&&mode==Mode::Smart){
+            auto u=units(s,ls,a,b);auto scores=contextScores(s,u,Lang::Korean);
+            size_t strong=0;for(size_t k=1;k<u.size();++k)strong+=scores[k]<-1.9;
+            if(strong>=3&&strong*2>=u.size()-1){
+                for(size_t k=1;k<u.size();++k)if(scores[k]<-1.9){auto p=u[k-1],q=u[k];
+                    if(onlyws(s,p.b,q.a))edits.push_back({p.b,q.a,U" "});}
+                a=b;continue;
+            }
+        }
         // Full also considers short, single-sentence lines only with explicit continuity.
         if(!dense&&!(mode==Mode::Full&&c==1&&len>=2)){
             if(mode==Mode::Full&&c>=2&&len>=7){bool single=true;for(size_t j=a+1;j<b;++j)single&=nls(s,ls[j-1].b,ls[j].a)==1;
@@ -217,6 +230,12 @@ inline Result processSection(const U&raw,Mode mode,bool wantmap=true){
             a=b;continue;
         }
         auto us=units(s,ls,a,b);if(us.size()<2){a=b;continue;}
+        size_t transitions=0;for(size_t i=1;i<us.size();++i)transitions+=shift(V(s.data()+us[i].a,us[i].b-us[i].a));
+        if(dense&&c==1&&transitions*8<us.size()){
+            auto br=contextualBreaks(s,us,Lang::Korean);
+            for(size_t i=1;i<us.size();++i){auto p=us[i-1],q=us[i];U sep=br[i]?U"\n\n":U" ";if(onlyws(s,p.b,q.a)&&s.compare(p.b,q.a-p.b,sep)!=0)edits.push_back({p.b,q.a,sep});}
+            a=b;continue;
+        }
         // Boundary scoring with short left/right context, not fixed sentence-count chunks.
         std::vector<double> split(us.size(),0.0);
         for(size_t i=1;i<us.size();++i){auto p=us[i-1],q=us[i];V x(s.data()+p.a,p.b-p.a),y(s.data()+q.a,q.b-q.a);
@@ -267,7 +286,23 @@ inline Result processSection(const U&raw,Mode mode,bool wantmap=true){
     out.stats.edits=int(edits.size()+wrap.size());out.stats.joined=int(wrap.size());
     return out;
 }
-inline Result process(const U& raw,Mode mode,bool wantmap=true){
+inline Result processSection(const U& raw,Mode mode,bool wantmap=true){
+    if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processSectionCore(raw,mode,wantmap);
+    auto edits=physicalWrapEdits(raw,mode,language(raw));
+    if(edits.empty())return processSectionCore(raw,mode,wantmap);
+    auto stage=apply(raw,edits,wantmap);
+    if(stage.stats.rejected)return processSectionCore(raw,mode,wantmap);
+    auto out=processSectionCore(stage.text,mode,wantmap);
+    if(out.stats.rejected||!invariant(raw,out.text))return apply(raw,{},wantmap);
+    if(wantmap){
+        for(auto& p:out.map){if(p<0||size_t(p)>=stage.map.size())return apply(raw,{},wantmap);p=stage.map[p];}
+        if(!std::is_sorted(out.map.begin(),out.map.end()))return apply(raw,{},wantmap);
+    }
+    out.stats.edits+=int(edits.size());out.stats.joined+=int(edits.size());
+    out.stats.lines=int(std::count(raw.begin(),raw.end(),U'\n')+1);
+    return out;
+}
+inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processSection(raw,mode,wantmap);
     // Separate mixed-language scenes on explicit large gaps; retain exact
     // gap (including CRLF and spaces), and offset the position map.
@@ -298,6 +333,24 @@ inline Result process(const U& raw,Mode mode,bool wantmap=true){
     out.stats.lines=int(std::count(raw.begin(),raw.end(),U'\n')+1);
     if(!invariant(raw,out.text)){out=apply(raw,{},wantmap);out.stats.rejected=true;}
     return out;
+}
+
+// A restoration must be a fixed point. Verify once, accept at most one
+// additional pass if it converges, and otherwise leave the original alone.
+// Never use a second pass to alter an already stable result.
+inline Result process(const U& raw,Mode mode,bool wantmap=true){
+    auto first=processOnce(raw,mode,wantmap);
+    if(mode==Mode::Off||first.stats.rejected||first.text==raw)return first;
+    auto second=processOnce(first.text,mode,wantmap);
+    if(second.stats.rejected)return apply(raw,{},wantmap);
+    if(second.text==first.text)return first;
+    auto check=processOnce(second.text,mode,false);
+    if(check.stats.rejected||check.text!=second.text||!invariant(raw,second.text))return apply(raw,{},wantmap);
+    if(wantmap){for(auto& p:second.map){if(p<0||size_t(p)>=first.map.size())return apply(raw,{},wantmap);p=first.map[p];}
+        if(second.map.size()!=second.text.size()||!std::is_sorted(second.map.begin(),second.map.end()))return apply(raw,{},wantmap);}
+    second.stats.edits+=first.stats.edits;second.stats.joined+=first.stats.joined;
+    second.stats.lines=first.stats.lines;second.stats.unsupported|=first.stats.unsupported;
+    return second;
 }
 
 }
