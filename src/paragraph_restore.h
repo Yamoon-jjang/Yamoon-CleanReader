@@ -132,6 +132,15 @@ inline std::vector<Unit> units(const U&s,const std::vector<Line>&ls,size_t a,siz
 #include "restore_multilingual.h"
 #include "restore_wrap.h"
 #include "restore_polish.h"
+inline bool legacyFixedWidthDocument(const U& raw){
+    auto rows=polishRows(raw);if(rows.size()<100)return false;
+    int hist[161]={};size_t n=rows.size(),indent=0,trail=0,ko=0,blank=0;
+    for(size_t i=0;i<n;++i){auto r=rows[i];int w=0;for(size_t k=r.a;k<r.b;++k){auto c=raw[k];w+=hg(c)||han(c)||kana(c)||(c>=0xff01&&c<=0xff60)?2:1;ko+=hg(c);}
+        if(w>=48&&w<=160)++hist[w];indent+=r.x-r.a==2;trail+=r.y<r.b;if(i)blank+=nls(raw,rows[i-1].y,r.x)>=2;}
+    int modal=0;for(int w=49;w<160;++w)modal=std::max(modal,hist[w-1]+hist[w]+hist[w+1]);
+    return ko>=n*6&&size_t(modal)*100>=n*45&&
+        ((indent*100>=n*20&&trail*100>=n*8)||(blank*100>=n*18&&trail*100>=n*25));
+}
 inline Result processSectionCore(const U&raw,Mode mode,bool wantmap=true){
     auto identity=[&](bool unsupported=false,bool rejected=false){auto r=apply(raw,{},wantmap);r.stats.unsupported=unsupported;r.stats.rejected=rejected;r.stats.lines=raw.empty()?0:int(std::count(raw.begin(),raw.end(),U'\n')+1);bool seen=false;int gap=0;for(auto c:raw){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap>=1)++r.stats.paragraphs;seen=true;gap=0;}return r;};
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return identity();
@@ -291,16 +300,58 @@ inline Result processSectionCore(const U&raw,Mode mode,bool wantmap=true){
 inline Result processSection(const U& raw,Mode mode,bool wantmap=true){
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processSectionCore(raw,mode,wantmap);
     auto edits=physicalWrapEdits(raw,mode,language(raw));
-    if(edits.empty())return processSectionCore(raw,mode,wantmap);
-    auto stage=apply(raw,edits,wantmap);
-    if(stage.stats.rejected)return processSectionCore(raw,mode,wantmap);
-    auto out=processSectionCore(stage.text,mode,wantmap);
-    if(out.stats.rejected||!invariant(raw,out.text))return apply(raw,{},wantmap);
-    if(wantmap){
-        for(auto& p:out.map){if(p<0||size_t(p)>=stage.map.size())return apply(raw,{},wantmap);p=stage.map[p];}
-        if(!std::is_sorted(out.map.begin(),out.map.end()))return apply(raw,{},wantmap);
+    Result stage;
+    if(!edits.empty())stage=apply(raw,edits,wantmap);
+    const U& source=edits.empty()?raw:stage.text;
+    // Repair clearly interrupted syntax even across arbitrary blank gaps.
+    // Do this before paragraph classification; retain the original index map.
+    auto candidates=continuation_repair::find(source,true);
+    std::vector<Edit> joins;for(auto g:candidates)joins.push_back({g.a,g.b,U" "});
+    // Uniformly destroyed rows can carry no reliable paragraph-gap evidence.
+    // Normalize only homogeneous runs with repeated syntax joins, or sustained
+    // completed single-sentence rows separated by repeated oversized gaps.
+    const auto joinedCount=joins.size();
+    if(joinedCount>=3||source.find(U"\n\n\n")!=U::npos){
+    auto physical=polishRows(source);
+    if(physical.size()>=8){
+        int gap=nls(source,physical[0].y,physical[1].x);bool uniform=gap>=1;
+        size_t prose=0,closedRows=0;
+        auto chapter=chapseries::detect(source);
+        for(size_t i=0;i<physical.size();++i){
+            auto r=physical[i];V t(source.data()+r.x,r.y-r.x);
+            if(i&&nls(source,physical[i-1].y,r.x)!=gap)uniform=false;
+            if(polishPlain(t)&&!special(t,chapter)&&t.find_first_of(U"\"“”‘’「」『』")==V::npos){++prose;closedRows+=closed(t);}
+        }
+        bool flatten=uniform&&prose*5>=physical.size()*4&&
+            (joins.size()>=3||(gap>=3&&closedRows==physical.size()&&physical.size()>=size_t(mode==Mode::Smart?15:7)));
+        if(flatten&&gap!=2){
+            size_t count=joins.size(),j=0;
+            for(size_t i=1;i<physical.size();++i){
+                auto a=physical[i-1],b=physical[i];
+                while(j<count&&joins[j].a<a.y)++j;
+                if(j<count&&joins[j].a==a.y)continue;
+                joins.push_back({a.y,b.x,U"\n\n"});
+            }
+            std::sort(joins.begin(),joins.end(),[](const Edit&a,const Edit&b){return a.a<b.a;});
+        }
     }
-    out.stats.edits+=int(edits.size());out.stats.joined+=int(edits.size());
+    }
+
+    Result joined;
+    if(!joins.empty())joined=apply(source,joins,wantmap);
+    auto out=processSectionCore(joins.empty()?source:joined.text,mode,wantmap);
+    if(out.stats.rejected)return apply(raw,{},wantmap);
+    auto stats=out.stats;
+    if(!joins.empty()){
+        out=remapRecoveryStage(std::move(out),joined,source,wantmap);
+        if(out.stats.rejected)return apply(raw,{},wantmap);
+    }
+    if(!edits.empty()){
+        out=remapRecoveryStage(std::move(out),stage,raw,wantmap);
+        if(out.stats.rejected)return apply(raw,{},wantmap);
+    }
+    out.stats=stats;
+    out.stats.edits+=int(edits.size()+joins.size());out.stats.joined+=int(edits.size()+joinedCount);
     out.stats.lines=int(std::count(raw.begin(),raw.end(),U'\n')+1);
     return out;
 }
@@ -313,7 +364,7 @@ inline Result processOnceBase(const U& raw,Mode mode,bool wantmap=true){
         while(i<raw.size()&&ws(raw[i]))n+=raw[i++]==U'\n';
         if(n>=3&&a>0&&i<raw.size())gaps.push_back({a,i});
     }
-    if(gaps.empty())return processSection(raw,mode,wantmap);
+    if(gaps.empty()||legacyFixedWidthDocument(raw))return processSection(raw,mode,wantmap);
     // Do not split a continuous quotation or change the behavior of same-language
     // prose across scene separators: only separate confidently different scripts.
     bool diverse=false;Lang last=Lang::Unknown;size_t p=0;
@@ -341,48 +392,7 @@ inline Result processOnceBase(const U& raw,Mode mode,bool wantmap=true){
 // safe horizontal whitespace are polished afterward.
 inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processOnceBase(raw,mode,wantmap);
-    // Repair clearly interrupted syntax even across arbitrary blank gaps.
-    // Do this before paragraph classification; retain the original index map.
-    auto candidates=continuation_repair::find(raw,true);
-    std::vector<Edit> joins;for(auto g:candidates)joins.push_back({g.a,g.b,U" "});
-    // Uniformly destroyed rows can carry no reliable paragraph-gap evidence.
-    // Normalize only homogeneous runs with repeated syntax joins, or sustained
-    // completed single-sentence rows separated by repeated oversized gaps.
-    const auto joinedCount=joins.size();
-    if(joinedCount>=3||raw.find(U"\n\n\n")!=U::npos){
-    auto physical=polishRows(raw);
-    if(physical.size()>=8){
-        int gap=nls(raw,physical[0].y,physical[1].x);bool uniform=gap>=1;
-        size_t prose=0,closedRows=0;
-        auto chapter=chapseries::detect(raw);
-        for(size_t i=0;i<physical.size();++i){
-            auto r=physical[i];V t(raw.data()+r.x,r.y-r.x);
-            if(i&&nls(raw,physical[i-1].y,r.x)!=gap)uniform=false;
-            if(polishPlain(t)&&!special(t,chapter)&&t.find_first_of(U"\"“”‘’「」『』")==V::npos){++prose;closedRows+=closed(t);}
-        }
-        bool flatten=uniform&&prose*5>=physical.size()*4&&
-            (joins.size()>=3||(gap>=3&&closedRows==physical.size()&&physical.size()>=size_t(mode==Mode::Smart?15:7)));
-        if(flatten&&gap!=2){
-            size_t count=joins.size(),j=0;
-            for(size_t i=1;i<physical.size();++i){
-                auto a=physical[i-1],b=physical[i];
-                while(j<count&&joins[j].a<a.y)++j;
-                if(j<count&&joins[j].a==a.y)continue;
-                joins.push_back({a.y,b.x,U"\n\n"});
-            }
-            std::sort(joins.begin(),joins.end(),[](const Edit&a,const Edit&b){return a.a<b.a;});
-        }
-    }
-    }
-    Result out;
-    if(joins.empty())out=processOnceBase(raw,mode,wantmap);
-    else {
-        auto stage=apply(raw,joins,wantmap);
-        out=processOnceBase(stage.text,mode,wantmap);
-        auto old=out.stats;out=remapRecoveryStage(std::move(out),stage,raw,wantmap);
-        if(out.stats.rejected)return out;
-        out.stats=old;out.stats.edits+=int(joins.size());out.stats.joined+=int(joinedCount);
-    }
+    Result out=processOnceBase(raw,mode,wantmap);
     if(out.stats.rejected)return out;
     // Physical width detection must see the original line layout; do detached
     // repairs only after it has completed so one repaired line cannot weaken
@@ -407,23 +417,25 @@ inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
     return out;
 }
 
-// A restoration must be a fixed point. Verify once, accept at most one
-// additional pass if it converges, and otherwise leave the original alone.
-// Never use a second pass to alter an already stable result.
+// Verify every pass against the last accepted text and preserve its mapping.
+ // A convergence limit is a latency guard, not a reason to discard valid work.
 inline Result process(const U& raw,Mode mode,bool wantmap=true){
-    auto first=processOnce(raw,mode,wantmap);
-    if(mode==Mode::Off||first.stats.rejected||first.text==raw)return first;
-    auto second=processOnce(first.text,mode,wantmap);
-    if(second.stats.rejected)return apply(raw,{},wantmap);
-    if(second.text==first.text)return first;
-    auto check=processOnce(second.text,mode,false);
-    if(check.stats.rejected||check.text!=second.text||!invariant(raw,second.text))return apply(raw,{},wantmap);
-    if(wantmap){for(auto& p:second.map){if(p<0||size_t(p)>=first.map.size())return apply(raw,{},wantmap);p=first.map[p];}
-        if(second.map.size()!=second.text.size()||!std::is_sorted(second.map.begin(),second.map.end()))return apply(raw,{},wantmap);}
-    second.stats.edits+=first.stats.edits;second.stats.joined+=first.stats.joined;
-    second.stats.lines=first.stats.lines;second.stats.unsupported|=first.stats.unsupported;
-    return second;
+    auto accepted=processOnce(raw,mode,wantmap);
+    if(mode==Mode::Off||accepted.stats.rejected||accepted.text==raw)return accepted;
+    for(int pass=1;pass<6;++pass){
+        auto next=processOnce(accepted.text,mode,wantmap);
+        if(next.stats.rejected||next.text==accepted.text||!invariant(raw,next.text))break;
+        auto stats=next.stats;
+        next=remapRecoveryStage(std::move(next),accepted,raw,wantmap);
+        if(next.stats.rejected)break;
+        next.stats=stats;
+        next.stats.edits+=accepted.stats.edits;next.stats.joined+=accepted.stats.joined;
+        next.stats.lines=accepted.stats.lines;next.stats.unsupported|=accepted.stats.unsupported;
+        accepted=std::move(next);
+    }
+    return accepted;
 }
 
 }
+
 
