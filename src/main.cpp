@@ -27,6 +27,7 @@
 #include <shlwapi.h>
 #include <shlobj.h>
 #include "engine.h"
+#include "restore_adapter.h"
 #include "epub.h"
 #include "reader_tools.h"
 #include "chapter_series.h"
@@ -80,6 +81,7 @@ enum {
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
+    ID_RESTORE, ID_RESTORE_MODE, // v2.7.0 TEST1 전용
     TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -107,9 +109,11 @@ static HWND g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_chkSync, g_cbParaSep, g
 static HWND g_btnPaste, g_btnClear, g_btnCopyAll, g_btnReplace;  // 글 칸 머리의 작은 단추
 static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글이 시작할 수 있는 곳
 static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset, g_btnSet;
+static HWND g_chkRestore, g_cbRestoreMode;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.6.3";
+static const wchar_t* kVersion = L"2.6.3"; // baseline release identity
+static const wchar_t* kRestoreTestVersion = L"2.7.0 TEST1";
 static const wchar_t* kDate = L"2026년 12월 17일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
@@ -1592,6 +1596,17 @@ static TidyOptions ReadOptions() {
     o.regexDeleteLines = g_ruleRegexDel;
     return o;
 }
+static paragraph_restore::Mode ReadRestoreMode() {
+    if (!g_chkRestore || !Checked(g_chkRestore)) return paragraph_restore::Mode::Off;
+    return CbSel(g_cbRestoreMode)==1 ? paragraph_restore::Mode::Smart : paragraph_restore::Mode::Full;
+}
+static void UpdateRestoreControls() {
+    bool on = ReadRestoreMode()!=paragraph_restore::Mode::Off;
+    for(HWND h : {g_cbBlank,g_cbJoin,g_cbSpace,g_cbSplit,g_cbParaSep,g_cbScene,g_cbIndent,g_cbQuote,g_cbEll,
+                   g_chkCollapse,g_chkJunk,g_chkHanja,g_cbTitle,g_btnSet})
+        if(h) {EnableWindow(h,!on);InvalidateRect(h,nullptr,TRUE);}
+    if(g_cbRestoreMode) EnableWindow(g_cbRestoreMode,on);
+}
 static int SaveEncoding(int srcEnc) {
     switch (CbSel(g_cbEnc)) {
         case 1: return E_UTF8BOM;
@@ -2284,7 +2299,7 @@ static void SetStatus(const wstring& msg) {
 }
 
 static void UpdateTitle() {
-    wstring t = L"야문 클린리더";
+    wstring t = wstring(L"야문 클린리더 ") + kRestoreTestVersion;
 #ifdef MEASURE
     t += L" [측정판]";
 #endif
@@ -2353,7 +2368,7 @@ static int g_gen = 0;
 #define WM_APP_OPENFILES (WM_APP + 22)  // 다시 실행해 넘어온 파일 열기
 #define WM_APP_ADVWARN (WM_APP + 23)    // 켤 때 고급 설정에 잘못된 값이 있었음: 창이 뜬 뒤 알림
 static const ULONG_PTR kOpenFilesMagic = 0x59435231;  // "YCR1"
-static const wchar_t* kWndClass = L"TextTidyWnd";
+static const wchar_t* kWndClass = L"TextTidyWnd_RestoreTest1";
 // 앞으로 가져오기 (최소화돼 있으면 되살림). 보조 창이 열려 있으면 그 창을.
 static void BringToFront() {
     if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
@@ -2405,6 +2420,8 @@ struct ProcJob {
     std::shared_ptr<U32> text;
     std::vector<size_t> bounds;
     TidyOptions o;
+    paragraph_restore::Mode restore = paragraph_restore::Mode::Off;
+    paragraph_restore::Stats restoreStats;
     int gen = 0;
     U32 out;
     std::vector<int> map;
@@ -2499,6 +2516,12 @@ static void FinishReprocess(ProcJob& j) {
                 (j.ms >= 1000 ? std::to_wstring(j.ms / 1000) + L"." + std::to_wstring(j.ms % 1000 / 100) + L"초" : std::to_wstring(j.ms) + L"ms");
     if (g_preview) { g_metaSrc += L"  ·  앞부분만 표시"; g_metaDst += L"  ·  저장은 전체"; }  // 크기가 함께 보이므로 "큰 파일이라"는 줄임
     g_chips.clear();
+    if(j.restore!=paragraph_restore::Mode::Off){
+        g_chips.push_back(j.restore==paragraph_restore::Mode::Full?L"전체 복구 TEST1":L"지능형 복구 TEST1");
+        g_chips.push_back(std::to_wstring(j.restoreStats.edits)+L"곳 변경");
+        if(j.restoreStats.unsupported)g_chips.push_back(L"한국어 외 구간 원문 보존");
+        if(j.restoreStats.rejected)g_chips.push_back(L"검증 실패 구간 원문 보존");
+    }
     if (!g_mergeFiles.empty()) g_chips.push_back(std::to_wstring(g_mergeFiles.size()) + L"개 파일 합침");
     if (r.wrapWidth) g_chips.push_back(r.wrapCut ? L"고정폭 " + std::to_wstring(r.wrapWidth) + L"칸 줄바꿈 복원"
                                                  : L"단어 단위 줄바꿈 복원");
@@ -2645,7 +2668,8 @@ static void BusyTick() {
 static DWORD WINAPI ProcThread(LPVOID p) {
     ProcJob* j = (ProcJob*)p;
     auto t0 = std::chrono::steady_clock::now();
-    j->out = TidyParts(*j->text, j->bounds, j->o, &j->r, &j->map);
+    if(j->restore==paragraph_restore::Mode::Off) j->out = TidyParts(*j->text, j->bounds, j->o, &j->r, &j->map);
+    else j->out = RestoreDocument(*j->text, j->bounds, j->restore, &j->r, &j->map, &j->restoreStats);
     j->ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     j->srcChars = CountChars(*j->text);
     j->outChars = CountChars(j->out);
@@ -2657,7 +2681,8 @@ static void StartJob() {
     ProcJob* j = new ProcJob;
     j->text = std::make_shared<U32>(g_text);
     j->bounds = g_mergeBounds;
-    j->o = ReadOptions();
+    j->restore = ReadRestoreMode();
+    if(j->restore==paragraph_restore::Mode::Off) j->o = ReadOptions();
     j->gen = g_gen;
     if (!g_busy) g_busyT0 = GetTickCount();  // 설정을 바꿔 다시 정리할 때도 처음 시작한 때부터 셈
     g_progTotal = (int)std::max<size_t>(1, j->bounds.size());
@@ -2706,9 +2731,11 @@ static void Reprocess() {
     if (g_busy) { g_again = true; return; }
     if (g_text.size() > kAsyncChars) { MEAS_MARK(L"정리 시작 전"); StartJob(); return; }
     ProcJob j;
-    j.o = ReadOptions();
+    j.restore = ReadRestoreMode();
+    if(j.restore==paragraph_restore::Mode::Off) j.o = ReadOptions();
     auto t0 = std::chrono::steady_clock::now();
-    j.out = TidyParts(g_text, g_mergeBounds, j.o, &j.r, &j.map);
+    if(j.restore==paragraph_restore::Mode::Off) j.out = TidyParts(g_text, g_mergeBounds, j.o, &j.r, &j.map);
+    else j.out = RestoreDocument(g_text, g_mergeBounds, j.restore, &j.r, &j.map, &j.restoreStats);
     j.ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     j.srcChars = CountChars(g_text);
     j.outChars = CountChars(j.out);
@@ -3439,7 +3466,7 @@ static std::vector<RECT> g_chipRc;
 static std::vector<int> g_chipIdx;
 
 static bool IsCheck(int id) {
-    return id == ID_COLLAPSE || id == ID_JUNK || id == ID_SYNC || id == ID_HANJA || id == ID_RP_CASE || id == ID_RP_WORD ||
+    return id == ID_COLLAPSE || id == ID_JUNK || id == ID_SYNC || id == ID_RESTORE || id == ID_HANJA || id == ID_RP_CASE || id == ID_RP_WORD ||
            id == ID_RP_UP || id == ID_RP_REGEX || id == ID_RP_JOSA || id == ID_RL_REGEX || id == ID_RL_LINE || id == ID_CHG;
 }
 
@@ -5339,6 +5366,9 @@ static void CreateUI() {
     g_cbTitle = MkCombo(ID_TITLE, {L"그대로", L"번호 통일 (제1화)", L"위아래 점선 넣기", L"번호 통일 + 위아래 점선", L"【 】로 감싸기", L"번호 통일 + 【 】"},
                         IniGet(L"title", 0));
     g_chkSync = MkCheck(ID_SYNC, L"클릭 연동", IniGet(L"sync", 1) != 0);
+    g_chkRestore = MkCheck(ID_RESTORE, L"파괴된 문단 복구", false); // 매 실행 기본 OFF
+    g_cbRestoreMode = MkCombo(ID_RESTORE_MODE, {L"전체 복구",L"지능형 복구"}, IniGet(L"restoreModeTest",0)==1?1:0);
+    UpdateRestoreControls();
     g_chkChg = MkCheck(ID_CHG, L"바뀐 곳 표시", IniGet(L"chgmark", 0) != 0);
     g_btnPaste = MkBtn(ID_PASTE, L"붙여넣기");
     g_btnClear = MkBtn(ID_CLEAR, L"지우기");
@@ -5417,6 +5447,8 @@ static void CreateUI() {
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
         AddTip(g_chkSync, L"클릭 연동", L"원본에서 누른 곳을 결과의 같은 곳에 보여 줌");
+        AddTip(g_chkRestore,L"파괴된 문단 복구 (TEST1)",L"한국어 전용 실험 기능 · 일반 정리 옵션을 적용하지 않음");
+        AddTip(g_cbRestoreMode,L"복구 방식",L"전체: 모든 후보 검사 · 지능형: 반복 파괴 구간 중심");
         AddTip(g_btnFull, L"전체 화면", L"F11");
         FullTip();
         AddTip(g_cbVFont, L"글꼴");
@@ -5519,7 +5551,7 @@ static void Layout() {
     static bool dropDone = false;  // 목록 항목은 바뀌지 않으므로 한 번만 잼 (창 크기를 바꿀 때 느려지지 않게)
     if (!dropDone) {
         for (HWND h : {g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_cbScene, g_cbParaSep, g_cbIndent, g_cbQuote, g_cbEll, g_cbReadEnc, g_cbEnc, g_cbTitle,
-                       g_cbVFont, g_cbVSize, g_cbVColor, g_cbVLine, g_cbVMargin}) dropW(h);
+                       g_cbVFont, g_cbVSize, g_cbVColor, g_cbVLine, g_cbVMargin,g_cbRestoreMode}) dropW(h);
         dropDone = true;
     }
     lwA = labelsW({L"빈 줄", L"끊긴 줄", L"띄어쓰기"}); cwA = combosW({g_cbBlank, g_cbJoin, g_cbSpace});
@@ -5723,7 +5755,7 @@ static void Layout() {
     if (g_reading && !g_fullscreen) {  // 읽기 모드: 결과 창을 왼쪽 끝까지 넓히고, 칸 머리 없이 종이만 (읽기 도구는 보기 설정 줄에)
         g_rcSrcHead = {0, 0, 0, 0};
         g_rcDstHead = {m, top, W - m, top};  // 높이 0: 둥근 종이의 위 끝
-        for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
+        for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkRestore, g_cbRestoreMode, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
         put(g_src, 0, 0, 0, 0, false);
         int topInset = S(4);  // 둥근 위 모서리가 보이게 (아래 모서리와 같게)
         put(g_dst, m + 1, top + topInset, W - m * 2 - 2, bottom - top - topInset - 1 - edBottomInset);
@@ -5736,7 +5768,7 @@ static void Layout() {
             rx += S(30) + S(2);
         }
         g_dstMetaLeft = rx + S(8);
-        for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
+        for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkRestore, g_cbRestoreMode, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
         put(g_src, 0, 0, 0, 0, false);
         put(g_dst, m + 1, top + headH, W - m * 2 - 2, bottom - top - headH - 1 - edBottomInset);
     } else {
@@ -5745,14 +5777,23 @@ static void Layout() {
         int w1 = headBtnW(g_btnPaste), w2 = headBtnW(g_btnClear);
         put(g_btnPaste, cx, by, w1, bh); cx += w1 + S(2);
         put(g_btnClear, cx, by, w2, bh); cx += w2 + S(10);
-        {   // [클릭 연동]: 칸 머리 오른쪽 정보 글(인코딩·크기·글자 수 등)이 잘리게 되면 이름을 숨기고 네모 칸만 둠 (v2.5.8, 이름은 풍선 도움말)
-            int metaW = MeasureW(g_smallFont, g_metaSrc) + S(8);
-            int full = MeasureW(g_uiFont, L"클릭 연동") + S(26), box = S(22);
-            bool roomy = g_metaSrc.empty() || cx + full + S(8) + metaW <= g_rcSrcHead.right - S(12);
-            setText(g_chkSync, roomy ? L"클릭 연동" : L"");
-            int cw = roomy ? full : box;
-            put(g_chkSync, cx, top + (headH - S(22)) / 2, cw, S(22));
-            g_srcMetaLeft = cx + cw + S(8);
+        {   // 복구 조작을 먼저 확보하고, 원본 정보는 남는 폭에 표시
+            int avail=g_rcSrcHead.right-S(10)-cx;
+            int syncFull=MeasureW(g_uiFont,L"클릭 연동")+S(26);
+            int restoreFull=MeasureW(g_uiFont,L"파괴된 문단 복구")+S(26);
+            int restoreShort=MeasureW(g_uiFont,L"문단 복구")+S(26);
+            int modeW=MeasureW(g_uiFont,L"지능형 복구")+S(34);
+            int sw=syncFull,rw=restoreFull;
+            if(avail<sw+rw+modeW+S(12))rw=restoreShort;
+            if(avail<sw+rw+modeW+S(12))sw=S(22);
+            if(avail<sw+rw+modeW+S(12))rw=S(22);
+            if(avail<sw+rw+modeW+S(12))modeW=std::max(S(70),avail-sw-rw-S(12));
+            setText(g_chkSync,sw==syncFull?L"클릭 연동":L"");
+            setText(g_chkRestore,rw==restoreFull?L"파괴된 문단 복구":rw==restoreShort?L"문단 복구":L"");
+            put(g_chkSync,cx,top+(headH-S(22))/2,sw,S(22));cx+=sw+S(5);
+            put(g_chkRestore,cx,top+(headH-S(22))/2,rw,S(22));cx+=rw+S(5);
+            put(g_cbRestoreMode,cx,top+(headH-cbH)/2,modeW,cbH);cx+=modeW;
+            g_srcMetaLeft=cx+S(8);
         }
         int dx = g_rcDstHead.left + S(12) + MeasureW(g_cardFont, L"정리 결과") + S(10);
         int w3 = headBtnW(g_btnCopyAll), w4 = headBtnW(g_btnReplace);
@@ -6131,7 +6172,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
     bool mini = id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS || id == ID_VRESET;  // 옵션·보기 줄의 작은 글자 단추
     bool onHead = id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT || mini ||
                   id == ID_COLLAPSE || id == ID_JUNK || id == ID_HANJA || id == ID_VFG || id == ID_VBG || id == ID_VBOLD || id == ID_VINDENT || id == ID_MODE_TIDY || id == ID_READ;
-    COLORREF bg = (headBtn && g_reading && !g_fullscreen) ? col::head : (id == ID_SYNC || id == ID_CHG || headGhost || headBtn) ? col::paneHead : inPanel ? col::panel : onHead ? col::head : col::win;  // 주 창 메뉴 영역은 head 바탕
+    COLORREF bg = (headBtn && g_reading && !g_fullscreen) ? col::head : (id == ID_SYNC || id == ID_RESTORE || id == ID_CHG || headGhost || headBtn) ? col::paneHead : inPanel ? col::panel : onHead ? col::head : col::win;  // 주 창 메뉴 영역은 head 바탕
     FillRect2(dc, r, bg);
     bool hover = (GetWindowLongPtrW(h, GWLP_USERDATA) & 1) != 0;
     bool down = (d->itemState & ODS_SELECTED) != 0;
@@ -6146,13 +6187,13 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
             g.SetSmoothingMode(SmoothingModeAntiAlias);
             if (on) {
                 FillRound(g, box, S(3), col::field, hover ? col::checkMark : col::checkBorder);
-                DrawCheckMark(g, box, col::checkMark);
+                DrawCheckMark(g, box, disabled ? col::faint : col::checkMark);
             } else {
                 FillRound(g, box, S(3), col::field, hover ? col::checkBorder : col::boxBorder);
             }
         }
         RECT tr = {box.right + S(7), 0, w, hh};
-        DrawTxt(dc, text, tr, g_uiFont, col::text);
+        DrawTxt(dc, text, tr, g_uiFont, disabled ? col::faint : col::text);
     } else if (id == ID_READ || id == ID_MODE_TIDY) {  // [정리 | 읽기] 묶음의 한 칸
         bool active = (id == ID_READ) == g_reading;
         FillRect2(dc, r, col::segBg);
@@ -6494,6 +6535,7 @@ struct BwJob {
     std::vector<wstring> notes;  // 저장 이름을 바꾼 까닭 (같은 이름의 결과가 겹칠 때)
     std::vector<char> skip;
     TidyOptions o;
+    paragraph_restore::Mode restore=paragraph_restore::Mode::Off;
 };
 // v2.4.6: 한 번에 정리하는 파일들의 결과 이름이 겹치면(한 폴더에 모은 A\1.txt와 B\1.txt, 같은 폴더의
 // 책.txt와 책.epub) 뒤 파일이 앞 파일의 결과를 덮어쓰지 않게 이름을 달리함:
@@ -6544,7 +6586,9 @@ static DWORD WINAPI BwThread(LPVOID p) {
                 if (LooksBinary(t)) st = L"지원 안 함: 텍스트 파일이 아님";
             }
             if (st.empty()) {
-                U32 r = TidyProcess(t, j->o, nullptr);
+                paragraph_restore::Stats rs;
+                U32 r = j->restore==paragraph_restore::Mode::Off ? TidyProcess(t,j->o,nullptr)
+                    : RestoreDocument(t,{},j->restore,nullptr,nullptr,&rs);
                 U32().swap(t);
                 wstring rw = U32ToW(r, true);
                 U32().swap(r);
@@ -6556,6 +6600,8 @@ static DWORD WINAPI BwThread(LPVOID p) {
                 if (lossy) ob = Encode(rw, E_UTF8BOM, nullptr);
                 if (!WriteAll(j->outs[i], ob)) st = L"실패: 저장할 수 없음";
                 else st = lossy ? L"완료 (UTF-8로 저장: " + wstring(kEncName[senc]) + L"로 못 쓰는 글자 " + std::to_wstring(lossy) + L"개)" : L"완료";
+                if(rs.unsupported)st+=L" · 한국어 외 원문 보존";
+                if(rs.rejected)st+=L" · 복구 검증 실패 원문 보존";
                 if (!j->notes[i].empty()) st += L" · " + j->notes[i];
             }
         }
@@ -6597,7 +6643,8 @@ static void BwStart() {
         overwrite = r == IDYES;
     }
     for (auto& o : j->outs) j->skip.push_back(!overwrite && FileExists(o));
-    j->o = ReadOptions();
+    j->restore=ReadRestoreMode();
+    if(j->restore==paragraph_restore::Mode::Off)j->o = ReadOptions();
     for (auto& b : g_bw) if (b.status.compare(0, 5, L"지원 안 함") != 0) b.status = L"대기";
     BwRefresh();
     g_bwLastDir = CbSel(g_bwDest) >= 1 ? g_bwDir : DirOf(g_bw[0].path);
@@ -6991,6 +7038,7 @@ static void SaveSettings() {
     IniSet(L"optver", 2);
     IniSet(L"split", SplitMode());
     IniSet(L"sync", Checked(g_chkSync));
+    IniSet(L"restoreModeTest",CbSel(g_cbRestoreMode));
     IniSet(L"chgmark", Checked(g_chkChg));
     IniSet(L"parasep", CbSel(g_cbParaSep));
     IniSet(L"scene", CbSel(g_cbScene));
@@ -7033,6 +7081,7 @@ static void ResetOptions() {
     SetToggle(g_chkJunk, false);
     SetToggle(g_chkHanja, false);
     SetToggle(g_chkSync, true);
+    SetToggle(g_chkRestore,false);sel(g_cbRestoreMode,0);CbRemember(g_cbRestoreMode);UpdateRestoreControls();
     bool encChanged = CbSel(g_cbReadEnc) != 0;
     sel(g_cbReadEnc, 0);
     g_forceEnc = 0;
@@ -7614,7 +7663,7 @@ static LRESULT CALLBACK AboutProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         RECT r1 = {x, S(30), W - S(20), S(62)};
         DrawTxt(dc, kAppName, r1, g_aboutTitle, col::text);
         RECT r2 = {x, S(64), W - S(20), S(86)};
-        DrawTxt(dc, wstring(L"버전 ") + kVersion + L"   ·   " + kDate, r2, g_uiFont, col::sub);
+        DrawTxt(dc, wstring(L"버전 ") + kRestoreTestVersion + L"   ·   " + kDate, r2, g_uiFont, col::sub);
         RECT r2b = {x, S(84), W - S(20), S(104)};
         DrawTxt(dc, L"Windows 7 이상  ·  설치 없이 실행", r2b, g_uiFont, col::sub);
 
@@ -7640,7 +7689,7 @@ static LRESULT CALLBACK AboutProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             y += S(22);
         };
         kv(L"제작", L"야문 짱  &  Claude  (협동작)");
-        kv(L"버전", wstring(kVersion) + L"  (" + kDate + L")");
+        kv(L"버전", wstring(kRestoreTestVersion) + L"  (" + kDate + L")");
         kv(L"빌드", BuildDisplay());
         kv(L"라이선스", L"MIT License (무료)");
         {   // 고급 설정: 바꾼 것이 있으면 이름을 보여 줌 (결과가 다르게 나올 때 원인을 바로 알 수 있게)
@@ -8150,6 +8199,19 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!g_path.empty()) Reload();
             }
             return 0;
+        case ID_RESTORE:
+            if(code==BN_CLICKED||code==BN_DOUBLECLICKED){
+                if(!ConfirmDiscardEdits())return 0;
+                SetToggle(g_chkRestore,!Checked(g_chkRestore));UpdateRestoreControls();Layout();OptionChanged();
+            }
+            return 0;
+        case ID_RESTORE_MODE:
+            if(code==CBN_SELCHANGE){
+                HWND cb=(HWND)lp;if(CbSel(cb)==CbApplied(cb))return 0;
+                if(!Checked(g_chkRestore)||!ConfirmDiscardEdits()){CbRevert(cb);return 0;}
+                CbRemember(cb);OptionChanged();
+            }
+            return 0;
         case ID_BLANK: case ID_JOIN: case ID_SPACE: case ID_SPLIT: case ID_PARASEP: case ID_SCENE: case ID_INDENT: case ID_QUOTE: case ID_ELLIPSIS: case ID_TITLE:
             if (code == CBN_SELCHANGE) {
                 HWND cb = (HWND)lp;
@@ -8348,7 +8410,7 @@ void meas::Tick() {
 // (설정·읽던 곳 기록을 여러 창이 서로 덮어쓰지 않게, 번역기의 [클린리더로 열기]도 같은 창으로).
 // 프로그램 폴더와 상관없이 같은 Windows 사용자 안에서 하나. 기존 창을 찾지 못하면 그냥 새로 실행.
 static bool HandOffToRunning() {
-    HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\YamoonCleanReader.Single");
+    HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\YamoonCleanReader.RestoreTest1.Single");
     if (!mtx || GetLastError() != ERROR_ALREADY_EXISTS) return false;  // 첫 실행 (핸들은 끝날 때까지 유지)
     CloseHandle(mtx);
     wstring payload;
@@ -8400,12 +8462,12 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     wstring base = d == wstring::npos ? ep : ep.substr(0, d);
     size_t sl = ep.find_last_of(L"\\/");
     wstring dir = sl == wstring::npos ? L"" : ep.substr(0, sl + 1);
-    g_ini = dir + L"YamoonCleanReader.ini";
-    g_rulesPath = dir + L"YamoonCleanReader_rules.txt";
+    g_ini = dir + L"YamoonCleanReader_restore_TEST1.ini";
+    g_rulesPath = dir + L"YamoonCleanReader_restore_TEST1_rules.txt";
     // 예전 이름(문단 정리기)의 설정·규칙 파일이 있으면 그대로 이어 씀
-    CopyFileW((dir + L"YamoonTextTidy.ini").c_str(), g_ini.c_str(), TRUE);
+    // TEST1: do not import or overwrite production settings.
     (void)base;
-    g_advPath = dir + kAdvFileName;  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
+    g_advPath = dir + L"YamoonCleanReader_restore_TEST1_고급설정.ini";  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
     AdvLoad();
 
     HDC sdc = GetDC(nullptr);
