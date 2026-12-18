@@ -90,6 +90,49 @@ int main(){
    assert(out==expect);}
  }
  }
+ // Test2: short auxiliary continuation, and full-document legacy width precedence.
+ {
+ U split=U"오래된 가방 속에서 발견한 물건을 조심스럽게 만져\n\n보았다.";
+ auto tidy=TidyProcess(split,{},nullptr);assert(tidy.find(U"만져 보았다.")!=U::npos);
+ for(auto m:{Mode::Full,Mode::Smart}) {
+   auto r=RestoreDocument(split,{},m,nullptr,nullptr);assert(r.find(U"만져 보았다.")!=U::npos);
+ }
+ U legacy=U"漢字 標題\n\n\n";
+ U lead=U"  그는 오래된 지도에 그려진 길을 찾아 깊은 숲으로";
+ int width=0;for(auto c:lead)width+=hg(c)||han(c)?2:1;
+ assert(width<65);lead.append(65-width,U' ');
+ for(int k=0;k<120;++k)legacy+=lead+U"\n조심스럽게 걸어갔다. 나무 사이에는 등불이 흔들리고 있었다.\n";
+ assert(legacyFixedWidthDocument(legacy));
+ for(auto m:{Mode::Full,Mode::Smart}){
+   auto r=RestoreDocument(legacy,{},m,nullptr,nullptr);
+   assert(r!=legacy&&invariant(legacy,r)&&r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
+ }
+ }
+ // Mixed scripts, protected grapheme clusters, nested wrappers, and symbol rows.
+ {
+ const std::vector<U> samples={
+ U"그는 조\u200B용했다.\uFEFF 그녀는 돌아왔다. 👩‍💻 👍🏽 ❤️ 🇰🇷 1️⃣ (^_^) ㅋㅋ",
+ U"《책》 〈제목〉 【상태】 ［항목］ ｛정보｝ 〔주석〕 〖기록〗 『「대화」』",
+ U"“그는 ‘괜찮아?’라고 물었다.” James’ book. 007’s code. Dr. Lee paid $3.14.",
+ U"◆ ◆ ◆\n※ 참고\n① 첫째\n② 둘째\n| 이름 | 점수 |\n@name https://example.org/a.b",
+ U"{{\n    제1권\n}}\n[[\n    제2장\n]]\n【\n    제3화\n】",
+ U"그는 길을 걷다가\n\n\n문을 열었다.\n\n「こんにちは！」\n她说：“你好！”"
+ };
+ for(auto& sample:samples)for(auto m:{Mode::Full,Mode::Smart}){
+  check(sample,m);
+  auto actual=RestoreDocument(sample,{},m,nullptr,nullptr);
+  assert(invariant(sample,actual));
+  for(auto token:{U"👩‍💻",U"👍🏽",U"❤️",U"🇰🇷",U"1️⃣",U"007’s",U"3.14",U"(^_^)"}){
+   if(sample.find(token)!=U::npos)assert(actual.find(token)!=U::npos);
+  }
+ }
+ for(auto& sample:samples){
+  auto actual=TidyProcess(sample,{},nullptr);
+  for(auto token:{U"👩‍💻",U"👍🏽",U"❤️",U"🇰🇷",U"1️⃣",U"007’s",U"3.14",U"(^_^)"})
+   if(sample.find(token)!=U::npos)assert(actual.find(token)!=U::npos);
+ }
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
+
 
