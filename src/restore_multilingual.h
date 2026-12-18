@@ -96,6 +96,7 @@ inline std::vector<Line> foreignLines(const U& s,Lang lang){
  }
  return ls;
 }
+#include "restore_context.h"
 inline Result foreignProcess(const U& raw,Mode mode,bool wantmap,Lang lang){
  auto ls=foreignLines(raw,lang);std::vector<Edit> wrap;
  // Repeat-width evidence inside existing paragraphs, not just two stray lines.
@@ -155,9 +156,11 @@ inline Result foreignProcess(const U& raw,Mode mode,bool wantmap,Lang lang){
   if(count>3){
    if(mode==Mode::Full&&count>=12&&len==1){
     auto u=foreignUnits(s,ls[a],a,lang);
+    size_t transitions=0;for(size_t j=1;j<u.size();++j)transitions+=foreignShift(V(s.data()+u[j].a,u[j].b-u[j].a),lang);
+    auto br=transitions*8<u.size()?contextualBreaks(s,u,lang):std::vector<char>{};
     for(size_t j=1;j<u.size();++j){auto p=u[j-1],q=u[j];
      V x(s.data()+p.a,p.b-p.a),y(s.data()+q.a,q.b-q.a);
-     if((foreignShift(y,lang)||(!foreignLink(y,lang)&&!foreignOverlap(x,y,lang)))&&onlyws(s,p.b,q.a))
+     if((!br.empty()?br[j]:(foreignShift(y,lang)||(!foreignLink(y,lang)&&!foreignOverlap(x,y,lang))))&&onlyws(s,p.b,q.a))
       edits.push_back({p.b,q.a,U"\n\n"});
     }
    }
@@ -169,6 +172,11 @@ inline Result foreignProcess(const U& raw,Mode mode,bool wantmap,Lang lang){
    size_t displaced=0;for(size_t j=a;j<b;++j){auto u=foreignUnits(s,ls[j],j,lang);for(size_t k=1;k<u.size();++k)if(foreignShift(V(s.data()+u[k].a,u[k].b-u[k].a),lang))++displaced;}
    dense=displaced>=size_t(mode==Mode::Smart?2:2);
   }
+  if(!dense&&count==1&&len>=4&&mode==Mode::Smart){
+   std::vector<Unit> u;for(size_t j=a;j<b;++j){auto z=foreignUnits(s,ls[j],j,lang);u.insert(u.end(),z.begin(),z.end());}
+   auto scores=contextScores(s,u,lang);size_t strong=0;for(size_t k=1;k<u.size();++k)strong+=scores[k]<-1.9;
+   if(strong>=3&&strong*2>=u.size()-1){for(size_t k=1;k<u.size();++k)if(scores[k]<-1.9){auto p=u[k-1],q=u[k];if(onlyws(s,p.b,q.a))edits.push_back({p.b,q.a,east(lang)?U"":U" "});}a=b;continue;}
+  }
   bool weak=mode==Mode::Full&&count==1&&len>=2;
   if(!dense&&!weak){
    if(mode==Mode::Full&&count>=2&&len>=7){bool single=true;for(size_t j=a+1;j<b;++j)single&=nls(s,ls[j-1].b,ls[j].a)==1;
@@ -176,6 +184,13 @@ inline Result foreignProcess(const U& raw,Mode mode,bool wantmap,Lang lang){
    a=b;continue;
   }
   std::vector<Unit> u;for(size_t j=a;j<b;++j){auto z=foreignUnits(s,ls[j],j,lang);u.insert(u.end(),z.begin(),z.end());}
+  size_t transitions=0;for(size_t j=1;j<u.size();++j)transitions+=foreignShift(V(s.data()+u[j].a,u[j].b-u[j].a),lang);
+  if(dense&&count==1&&transitions*8<u.size()){
+    auto br=contextualBreaks(s,u,lang);
+    for(size_t j=1;j<u.size();++j){auto p=u[j-1],q=u[j];U sep=br[j]?U"\n\n":east(lang)?U"":U" ";
+      if(onlyws(s,p.b,q.a)&&s.compare(p.b,q.a-p.b,sep)!=0)edits.push_back({p.b,q.a,sep});}
+    a=b;continue;
+  }
   size_t paragraphStart=0;
   for(size_t j=1;j<u.size();++j){
    auto p=u[j-1],q=u[j];bool old=p.line!=q.line;V x(s.data()+p.a,p.b-p.a),y(s.data()+q.a,q.b-q.a);
