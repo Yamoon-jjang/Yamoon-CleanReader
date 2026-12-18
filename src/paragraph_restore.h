@@ -2,6 +2,7 @@
 #pragma once
 #include "chapter_series.h"
 #include "repair_lexicon.h"
+#include "continuation_repair.h"
 #include <algorithm>
 #include <climits>
 #include <numeric>
@@ -340,7 +341,48 @@ inline Result processOnceBase(const U& raw,Mode mode,bool wantmap=true){
 // safe horizontal whitespace are polished afterward.
 inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processOnceBase(raw,mode,wantmap);
-    Result out=processOnceBase(raw,mode,wantmap);
+    // Repair clearly interrupted syntax even across arbitrary blank gaps.
+    // Do this before paragraph classification; retain the original index map.
+    auto candidates=continuation_repair::find(raw,true);
+    std::vector<Edit> joins;for(auto g:candidates)joins.push_back({g.a,g.b,U" "});
+    // Uniformly destroyed rows can carry no reliable paragraph-gap evidence.
+    // Normalize only homogeneous runs with repeated syntax joins, or sustained
+    // completed single-sentence rows separated by repeated oversized gaps.
+    const auto joinedCount=joins.size();
+    if(joinedCount>=3||raw.find(U"\n\n\n")!=U::npos){
+    auto physical=polishRows(raw);
+    if(physical.size()>=8){
+        int gap=nls(raw,physical[0].y,physical[1].x);bool uniform=gap>=1;
+        size_t prose=0,closedRows=0;
+        auto chapter=chapseries::detect(raw);
+        for(size_t i=0;i<physical.size();++i){
+            auto r=physical[i];V t(raw.data()+r.x,r.y-r.x);
+            if(i&&nls(raw,physical[i-1].y,r.x)!=gap)uniform=false;
+            if(polishPlain(t)&&!special(t,chapter)&&t.find_first_of(U"\"“”‘’「」『』")==V::npos){++prose;closedRows+=closed(t);}
+        }
+        bool flatten=uniform&&prose*5>=physical.size()*4&&
+            (joins.size()>=3||(gap>=3&&closedRows==physical.size()&&physical.size()>=size_t(mode==Mode::Smart?15:7)));
+        if(flatten&&gap!=2){
+            size_t count=joins.size(),j=0;
+            for(size_t i=1;i<physical.size();++i){
+                auto a=physical[i-1],b=physical[i];
+                while(j<count&&joins[j].a<a.y)++j;
+                if(j<count&&joins[j].a==a.y)continue;
+                joins.push_back({a.y,b.x,U"\n\n"});
+            }
+            std::sort(joins.begin(),joins.end(),[](const Edit&a,const Edit&b){return a.a<b.a;});
+        }
+    }
+    }
+    Result out;
+    if(joins.empty())out=processOnceBase(raw,mode,wantmap);
+    else {
+        auto stage=apply(raw,joins,wantmap);
+        out=processOnceBase(stage.text,mode,wantmap);
+        auto old=out.stats;out=remapRecoveryStage(std::move(out),stage,raw,wantmap);
+        if(out.stats.rejected)return out;
+        out.stats=old;out.stats.edits+=int(joins.size());out.stats.joined+=int(joinedCount);
+    }
     if(out.stats.rejected)return out;
     // Physical width detection must see the original line layout; do detached
     // repairs only after it has completed so one repaired line cannot weaken
@@ -384,3 +426,4 @@ inline Result process(const U& raw,Mode mode,bool wantmap=true){
 }
 
 }
+
