@@ -23,6 +23,49 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
         while(x<y&&ws(s[x]))++x;while(y>x&&ws(s[y-1]))--y;
         if(x<y)v.push_back({a,e,x,y});a=b==s.size()?b:b+1;
     }
+    // Legacy Korean text often used byte/display-column wrapping, not Unicode
+    // character counts. Require repeated local evidence and original spacing cues.
+    if(lang==Lang::Korean&&v.size()>=48){
+        std::vector<int> width(v.size()),near(v.size());
+        std::vector<char> indent(v.size()),trail(v.size());
+        for(size_t k=0;k<v.size();++k){
+            auto l=v[k];int w=0;
+            for(size_t j=l.a;j<l.b;++j){auto c=s[j];w+=hg(c)||(c>=0x3000&&c<=0x9fff)||(c>=0xff01&&c<=0xff60)?2:1;}
+            width[k]=w;indent[k]=(l.x-l.a==2);trail[k]=l.y<l.b;
+        }
+        // 97-line windows, not one document-wide decision. Strong modal width
+        // and repeated original indentation or blank/trailing-space evidence.
+        for(size_t k=0;k<v.size();++k){
+            size_t a=k>48?k-48:0,b=std::min(v.size(),k+49);
+            int hist[161]={},ind=0,tr=0,blank=0;
+            for(size_t j=a;j<b;++j){int w=width[j];if(w>=48&&w<=160)++hist[w];ind+=indent[j];tr+=trail[j];if(j>a)blank+=nls(s,v[j-1].y,v[j].x)>=2;}
+            int best=0,count=0;for(int w=49;w<160;++w){int n=hist[w-1]+hist[w]+hist[w+1];if(n>count){best=w;count=n;}}
+            int n=int(b-a);
+            if(count>=24&&count*100>=n*48&&((ind*100>=n*20&&tr*100>=n*8)||(blank*100>=n*18&&tr*100>=n*25)))near[k]=best;
+        }
+        auto safeLine=[&](size_t k){
+            auto l=v[k];V t(s.data()+l.x,l.y-l.x);
+            if(l.x-l.a>2||t.find_first_of(U"\t\u200B\u200C\u200D\uFEFF")!=V::npos)return false;
+            int words=0;for(auto c:t)words+=hg(c);
+            return words>=2&&!heading(t)&&!foreignHeading(t)&&!prefix(t,{U"http",U"www.",U"***",U"※",U"◆",U"■",U"- ",U"* ",U"• "});
+        };
+        for(size_t k=0;k+1<v.size();++k){
+            auto x=v[k],y=v[k+1];int w=near[k];if(!w||!near[k+1]||nls(s,x.y,y.x)!=1||!safeLine(k)||!safeLine(k+1))continue;
+            if(indent[k+1]){
+                // Original 2-space first-line indentation is explicit paragraph evidence.
+                U sep=U"\n\n";sep.append(s,y.a,y.x-y.a);edits.push_back({x.y,y.x,std::move(sep)});continue;
+            }
+            if(y.x!=y.a||width[k]<w-2||width[k]>w+2)continue;
+            // A new dialogue at a line start is not a continuation.
+            if(V(U"\"“‘「『[【").find(s[y.x])!=V::npos&&closed(V(s.data()+x.x,x.y-x.x)))continue;
+            U sep;for(size_t j=x.y;j<y.x;++j)if(s[j]!=U'\r'&&s[j]!=U'\n')sep+=s[j];
+            // If the previous physical row ends in terminal punctuation, a space
+            // is needed even when the old byte-wrap omitted it.
+            if(sep.empty()&&term(s[x.y-1]))sep=U" ";
+            edits.push_back({x.y,y.x,std::move(sep)});
+        }
+        if(!edits.empty())return edits;
+    }
     std::vector<PhysicalBlock> blocks;auto series=chapseries::detect(s);
     for(size_t a=0;a<v.size();){size_t b=a+1;while(b<v.size()&&nls(s,v[b-1].y,v[b].x)==1)++b;
         if(b-a<2||b-a>500){a=b;continue;}
