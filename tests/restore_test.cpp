@@ -60,5 +60,133 @@ int main(){
   assert(output==formatRecoveredSentences(e,true).text+U"\n\n\n"+formatRecoveredSentences(z,true).text+U"\n\n\n"+formatRecoveredSentences(j,true).text+U"\n\n\n"+formatRecoveredSentences(process(many,mode),true).text);
   assert(invariant(multilingual,output)&&std::is_sorted(map.begin(),map.end()));
  }
+ // v2.7.1: real-world style broken clauses, arbitrary gaps and quote protection.
+ {
+ U a=U"그는 오래된 지도에 그려진 길을 찾아 깊은 숲으로",b=U"천천히 걸음을 옮겼다.";
+ U c=U"오래된 나무들 사이에서 발견한 희미한 불빛을",d=U"지켜보며 조심스럽게 다가갔다.";
+ for(int n:{1,2,3,6}){
+  U gap(n,U'\n'),input=a+gap+b+U"\n\n"+c+gap+d;
+  for(auto m:{Mode::Full,Mode::Smart}){
+   auto r=RestoreDocument(input,{},m,nullptr,nullptr);
+   assert(r.find(a+U" "+b)!=U::npos&&r.find(c+U" "+d)!=U::npos);
+   check(input,m);
+  }
+  if(n>=2){auto r=TidyProcess(input,{},nullptr);assert(r.find(a+U" "+b)!=U::npos&&r.find(c+U" "+d)!=U::npos);}
+ }
+ U quotedGap=U"“나는 오래전부터 당신에게 꼭 전하고 싶었던 이야기를\n\n지금 이 자리에서 모두 털어놓으려 합니다. 하지만 시간이 없군요.”\n\n그녀는 잠시 침묵했다.";
+ for(auto m:{Mode::Full,Mode::Smart}){
+  auto r=RestoreDocument(quotedGap,{},m,nullptr,nullptr);
+  assert(r.find(U"이야기를 지금")!=U::npos&&r.find(U"합니다. 하지만")!=U::npos);
+ }
+ U quotedRows=U"“그는 잠시 멈췄다.\n나는 기다렸다. 시간이 흘렀다.\n드디어 돌아왔다.”";
+ assert(formatRecoveredSentences(apply(quotedRows,{},true),true).text==quotedRows);
+ U uniformBase;for(int k=0;k<4;++k)uniformBase+=U"민수는 산길에 도착했다.\n그는 산길을 따라 걸었다.\n그는 산길 주위를 살폈다.\n한편 지연은 강에 도착했다.\n지연은 강물을 바라보았다.\n그녀는 강물 소리를 들었다.\n";
+ for(auto m:{Mode::Full,Mode::Smart}){
+  auto expected=RestoreDocument(uniformBase,{},m,nullptr,nullptr);
+  for(int n:{2,3}){U broken;for(auto ch:uniformBase){broken+=ch;if(ch==U'\n')broken.append(n-1,U'\n');}
+   auto out=RestoreDocument(broken,{},m,nullptr,nullptr);
+   while(!out.empty()&&out.back()==U'\n')out.pop_back();
+   U expect=expected;while(!expect.empty()&&expect.back()==U'\n')expect.pop_back();
+   assert(out==expect);}
+ }
+ }
+ // Test2: short auxiliary continuation, and full-document legacy width precedence.
+ {
+ U split=U"오래된 가방 속에서 발견한 물건을 조심스럽게 만져\n\n보았다.";
+ auto tidy=TidyProcess(split,{},nullptr);assert(tidy.find(U"만져 보았다.")!=U::npos);
+ for(auto m:{Mode::Full,Mode::Smart}) {
+   auto r=RestoreDocument(split,{},m,nullptr,nullptr);assert(r.find(U"만져 보았다.")!=U::npos);
+ }
+ U legacy=U"漢字 標題\n\n\n";
+ U lead=U"  그는 오래된 지도에 그려진 길을 찾아 깊은 숲으로";
+ int width=0;for(auto c:lead)width+=hg(c)||han(c)?2:1;
+ assert(width<65);lead.append(65-width,U' ');
+ for(int k=0;k<120;++k)legacy+=lead+U"\n조심스럽게 걸어갔다. 나무 사이에는 등불이 흔들리고 있었다.\n";
+ // Short suffix inside an actually measured physical wrap, plus a
+ // padded continuation with extra blank rows and a genuine scene boundary.
+ U cutLead=U"  그는 오래된 지도에 그려진 길을 찾아 소리를 질러 댔";
+ int cutWidth=0;for(auto c:cutLead)cutWidth+=hg(c)||han(c)?2:1;
+ assert(cutWidth<=65);cutLead.insert(6,65-cutWidth,U' ');
+ legacy+=cutLead+U"\n다.\n"+lead+U"\n\n\n조심스럽게 걸어갔다.\n"+
+         U"  그날의 일은 여기서 끝났다.\n\n\n제2화 새 길\n";
+ assert(legacyFixedWidthDocument(legacy));
+ for(auto m:{Mode::Full,Mode::Smart}){
+   auto r=RestoreDocument(legacy,{},m,nullptr,nullptr);
+   assert(r!=legacy&&invariant(legacy,r)&&r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
+   assert(r.find(U"질러 댔다.")!=U::npos);
+   assert(r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
+   assert(r.find(U"끝났다.\n\n\n제2화")!=U::npos);
+ }
+ }
+ // Mixed scripts, protected grapheme clusters, nested wrappers, and symbol rows.
+ {
+ const std::vector<U> samples={
+ U"그는 조\u200B용했다.\uFEFF 그녀는 돌아왔다. 👩‍💻 👍🏽 ❤️ 🇰🇷 1️⃣ (^_^) ㅋㅋ",
+ U"《책》 〈제목〉 【상태】 ［항목］ ｛정보｝ 〔주석〕 〖기록〗 『「대화」』",
+ U"“그는 ‘괜찮아?’라고 물었다.” James’ book. 007’s code. Dr. Lee paid $3.14.",
+ U"◆ ◆ ◆\n※ 참고\n① 첫째\n② 둘째\n| 이름 | 점수 |\n@name https://example.org/a.b",
+ U"{{\n    제1권\n}}\n[[\n    제2장\n]]\n【\n    제3화\n】",
+ U"그는 길을 걷다가\n\n\n문을 열었다.\n\n「こんにちは！」\n她说：“你好！”"
+ };
+ for(auto& sample:samples)for(auto m:{Mode::Full,Mode::Smart}){
+  check(sample,m);
+  auto actual=RestoreDocument(sample,{},m,nullptr,nullptr);
+  assert(invariant(sample,actual));
+  for(auto token:{U"👩‍💻",U"👍🏽",U"❤️",U"🇰🇷",U"1️⃣",U"007’s",U"3.14",U"(^_^)"}){
+   if(sample.find(token)!=U::npos)assert(actual.find(token)!=U::npos);
+  }
+ }
+ for(auto& sample:samples){
+  auto actual=TidyProcess(sample,{},nullptr);
+  for(auto token:{U"👩‍💻",U"👍🏽",U"❤️",U"🇰🇷",U"1️⃣",U"007’s",U"3.14",U"(^_^)"})
+   if(sample.find(token)!=U::npos)assert(actual.find(token)!=U::npos);
+ }
+ }
+ // Independent physical fragments: exact retained spaces, multilingual
+ // codepoint rows, local fixed-width fragments and manual-option isolation.
+ {
+ const std::vector<U> texts={
+ U"새벽녘에 유리 공방에서 작은 나침반을 발견했다.",
+ U"The brass instrument clicked twice behind the shutters.",
+ U"夜明け前に岬の測候所に着いた。窓には薄い灰色の砂が積もっていた。",
+ U"遠方的山影逐漸消失在白霧裡，旅人靜靜等候潮水退去。"};
+ for(auto& plain:texts){
+  U broken;for(auto c:plain){if(!broken.empty())broken+=U"\r\n";broken+=c;}
+  auto cuts=continuation_repair::characterRows(broken);assert(cuts.size()==plain.size()-1);
+  std::vector<Edit> e;for(auto g:cuts)e.push_back({g.a,g.b,U""});
+  assert(apply(broken,e,true).text==plain);
+  for(auto m:{Mode::Full,Mode::Smart}){
+   auto restored=RestoreDocument(broken,{},m,nullptr,nullptr);
+   assert(invariant(broken,restored)&&restored.find(U"\r\n")==U::npos);
+   check(broken,m);
+  }
+  auto normal=TidyProcess(broken,{},nullptr);assert(invariant(plain,normal));
+ }
+ U cjk=U"夜明け前に岬の測候所に着いた窓には薄い灰色の砂が積もっていた彼女は小さく息を吐いた。それから古い手紙を机の上に置き静かに外の景色を眺めた。";
+ U cut;for(size_t i=0;i<cjk.size();i+=12){if(i)cut+=U"\n\n";cut+=cjk.substr(i,12);}
+ auto gaps=continuation_repair::fixedShortRows(cut);assert(!gaps.empty());
+ std::vector<Edit> cuts;for(auto g:gaps)cuts.push_back({g.a,g.b,U""});
+ assert(apply(cut,cuts,true).text==cjk);
+ U poem=U"봄\n바\n람\n\n별\n빛\n\n길\n끝";
+ assert(continuation_repair::characterRows(poem).empty()&&continuation_repair::fixedShortRows(poem).empty());
+ U words=U"싱\n싱\n한\n \n과\n일\n";
+ assert(continuation_repair::characterRows(words).empty());
+ }
+ // v2.7.1 ordinary-only CJK fragment fix; explicit preserve options must
+ // not activate the extra preflight and recovery retains its prior rules.
+ {
+ const std::vector<std::pair<U,U>> rows={
+ {U"彼女は小さく息を吐い\n\nた。",U"彼女は小さく息を吐いた。"},
+ {U"机にはまだ古い地図があっ\n\n\nた。",U"机にはまだ古い地図があった。"},
+ {U"ペ\n\nージを開いた。",U"ページを開いた。"},
+ {U"遠方的山影逐漸消失在白霧裡\n\n。",U"遠方的山影逐漸消失在白霧裡。"}};
+ for(auto& p:rows){std::vector<int> map;auto out=TidyProcess(p.first,{},nullptr,&map);
+  assert(out.find(p.second)!=U::npos&&invariant(p.first,out)&&map.size()==out.size());
+ }
+ U normal=U"彼女は窓を開けた。\n\n雨が降った。";
+ auto out=TidyProcess(normal,{},nullptr);assert(out.find(U"開けた。\n\n雨")!=U::npos);
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
+
+

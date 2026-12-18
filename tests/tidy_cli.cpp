@@ -48,6 +48,14 @@ int main(int argc, char** argv) {
         else if (a == "--blank2") opt.blankMode = 2;
         else if (a == "--scene2") opt.sceneMode = 2;
         else if (a == "--no-collapse") opt.collapseSp = false;
+        else if (a == "--indent1") opt.indent=1;
+        else if (a == "--indent2") opt.indent=2;
+        else if (a == "--indent3") opt.indent=3;
+        else if (a == "--ellipsis1") opt.ellipsisMode=1;
+        else if (a == "--ellipsis2") opt.ellipsisMode=2;
+        else if (a == "--ellipsis3") opt.ellipsisMode=3;
+        else if (a == "--hanja") opt.stripHanja=true;
+        else if (a == "--fullhalf") opt.fullToHalf=true;
         else if (a == "--mapcheck") mapcheck = true;
         else if (a == "--junk") opt.removeJunk = true;
         else if (a == "--chapnorm") opt.chapNorm = true;
@@ -73,3 +81,4 @@ int main(int argc, char** argv) {
     std::cout << Enc(result);
     return 0;
 }
+

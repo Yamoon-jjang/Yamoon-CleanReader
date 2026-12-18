@@ -36,7 +36,13 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
         }
         int globalWidth=0,globalCount=0;
         for(int w=49;w<160;++w){int count=globalHist[w-1]+globalHist[w]+globalHist[w+1];if(count>globalCount){globalWidth=w;globalCount=count;}}
-        bool legacyDocument=v.size()>=500&&size_t(globalCount)*100>=v.size()*45;
+        size_t globalInd=0,globalTrail=0,globalBlank=0;
+        for(size_t k=0;k<v.size();++k){globalInd+=indent[k];globalTrail+=trail[k];
+            if(k)globalBlank+=nls(s,v[k-1].y,v[k].x)>=2;}
+        const size_t total=v.size();
+        const bool globalSpacing=(globalInd*100>=total*20&&globalTrail*100>=total*8)||
+            (globalBlank*100>=total*18&&globalTrail*100>=total*25);
+        bool legacyDocument=v.size()>=100&&size_t(globalCount)*100>=v.size()*45&&globalSpacing;
         // 97-line windows, not one document-wide decision. Strong modal width
         // and repeated original indentation or blank/trailing-space evidence.
         for(size_t k=0;k<v.size();++k){
@@ -47,16 +53,27 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
             int n=int(b-a);
             bool spacing=(ind*100>=n*20&&tr*100>=n*8)||(blank*100>=n*18&&tr*100>=n*25);
             if(count>=24&&count*100>=n*48&&spacing)localWidth[k]=best;
-            else if(legacyDocument&&spacing&&count>=16&&count*100>=n*30&&std::abs(best-globalWidth)<=1)localWidth[k]=globalWidth;
+            else if(legacyDocument&&count>=16&&count*100>=n*30&&std::abs(best-globalWidth)<=1)localWidth[k]=globalWidth;
         }
-        auto safeLine=[&](size_t k){
+        auto safeLine=[&](size_t k,bool trailingFragment=false){
             auto l=v[k];V t(s.data()+l.x,l.y-l.x);
             if(l.x-l.a>2||t.find_first_of(U"\t\u200B\u200C\u200D\uFEFF")!=V::npos)return false;
             int words=0;for(auto c:t)words+=hg(c);
-            return words>=2&&!heading(t)&&!foreignHeading(t)&&!prefix(t,{U"http",U"www.",U"***",U"※",U"◆",U"■",U"- ",U"* ",U"• "});
+            return (words>=2||(trailingFragment&&words==1&&closed(t)&&t.size()<=5&&hg(t.front())))&&!heading(t)&&!foreignHeading(t)&&!prefix(t,{U"http",U"www.",U"***",U"※",U"◆",U"■",U"- ",U"* ",U"• "});
         };
         for(size_t k=0;k+1<v.size();++k){
-            auto x=v[k],y=v[k+1];int w=localWidth[k];if(!w||!localWidth[k+1]||nls(s,x.y,y.x)!=1||!safeLine(k)||!safeLine(k+1))continue;
+            auto x=v[k],y=v[k+1];int w=localWidth[k];int gap=nls(s,x.y,y.x);
+            V left(s.data()+x.x,x.y-x.x),right(s.data()+y.x,y.y-y.x);
+            if(!w||!localWidth[k+1]||!safeLine(k)||!safeLine(k+1,legacyDocument&&!closed(left)))continue;
+            // Blank lines between physical rows are not necessarily paragraphs.
+            // Override only on the verified padded byte-wrap pattern, with a
+            // full-width unfinished source row, actual trailing space and an
+            // unindented continuation. A real scene/dialogue boundary is kept.
+            bool lostGap=legacyDocument&&gap>=2&&trail[k]&&width[k]>=w-1&&width[k]<=w+2&&
+                !closed(left)&&y.x==y.a&&right.size()>=2&&
+                V(U"\"“‘「『[【<〈《").find(right.front())==V::npos&&
+                !shift(right)&&!heading(right)&&!foreignHeading(right);
+            if(gap!=1&&!lostGap)continue;
             if(indent[k+1]){
                 // Original 2-space first-line indentation is explicit paragraph evidence.
                 U sep=U"\n\n";sep.append(s,y.a,y.x-y.a);edits.push_back({x.y,y.x,std::move(sep)});continue;
@@ -67,6 +84,7 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
             U sep;for(size_t j=x.y;j<y.x;++j)if(s[j]!=U'\r'&&s[j]!=U'\n')sep+=s[j];
             // If the previous physical row ends in terminal punctuation, a space
             // is needed even when the old byte-wrap omitted it.
+            if(lostGap){sep=U" ";} // padding is spacing evidence, never glue words
             if(sep.empty()&&term(s[x.y-1]))sep=U" ";
             edits.push_back({x.y,y.x,std::move(sep)});
         }
@@ -137,3 +155,4 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
     }
     return edits;
 }
+
