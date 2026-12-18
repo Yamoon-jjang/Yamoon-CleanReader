@@ -12,6 +12,7 @@ static void check(const U& s,Mode mode){
  for(size_t i=0;i<r.text.size();++i)if(!ws(r.text[i])) assert(r.map[i]>=0&&size_t(r.map[i])<s.size()&&s[r.map[i]]==r.text[i]);
  auto no=process(s,mode,false);assert(no.text==r.text&&no.map.empty());
  assert(process(s,Mode::Off).text==s);
+ assert(process(r.text,mode,false).text==r.text);
 }
 int main(){
  U normal=U"제1화 숲길\n\n하늘은 맑았다. 구름이 천천히 흘렀다.\n\n소년은 길을 걸었다. 그는 고개를 들었다.\n\n\"안녕?\"\n\n아무도 없었다.\n\n문이 열렸다.\n\n고요했다.\n\n[상태창]\n이름: 철수\n체력: 50\n***\n";
