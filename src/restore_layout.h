@@ -93,8 +93,20 @@ inline Result formatLegacySpacing(Result recovered,bool wantmap){
         // Legacy alignment is not semantic spacing, except for structured rows.
         if(t.find_first_of(U"\t|=\\")!=V::npos||t.find(U"://")!=V::npos||!safeKoreanAngles(t))continue;
         if(r.x>r.a)edits.push_back({r.a,r.x,U""});
+        // A legacy framed heading is laid out on three lines, not melted into
+        // narration. Require matching star runs and a short non-sentence title.
+        size_t frame=0;
+        if(t.size()>=12&&t.size()<=80&&starts(t,U"*** ")&&ends(t,U" ***")){
+            V middle=t.substr(4,t.size()-8);size_t letters=0;for(auto c:middle)letters+=proseChar(c);
+            if(!middle.empty()&&letters>=4&&middle.find(U'*')==V::npos&&!term(middle.back()))frame=3;
+        }
         for(size_t j=r.x;j<r.y;){if(s[j]!=U' '){++j;continue;}size_t a=j;while(j<r.y&&s[j]==U' ')++j;
-            if(j-a>1)edits.push_back({a,j,U" "});}
+            bool hanEdge=(a>r.x&&j<r.y&&
+                ((V(U"(（").find(s[a-1])!=V::npos&&han(s[j]))||
+                 (han(s[a-1])&&V(U")）").find(s[j])!=V::npos)));
+            if(frame&&(a==r.x+frame||j==r.y-frame))edits.push_back({a,j,U"\n"});
+            else if(hanEdge)edits.push_back({a,j,U""});
+            else if(j-a>1)edits.push_back({a,j,U" "});}
         if(r.b>r.y)edits.push_back({r.y,r.b,U""});
     }
     if(rows.back().b<s.size())edits.push_back({rows.back().b,s.size(),U"\n"});
