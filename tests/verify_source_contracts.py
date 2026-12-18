@@ -223,7 +223,9 @@ before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32str
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 assert actual == "435f568b9d818465d5f4ee7cc95d3c5f7d2b8458", actual
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
-assert b"if(opt.joinMode!=0||opt.splitMode==2" in extra
+assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
+# TEST5: preserve mode does not bypass the narrowly scoped detached-wrapper pass.
+assert b"opt.splitMode==2" not in extra
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
