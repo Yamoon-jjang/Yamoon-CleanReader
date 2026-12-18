@@ -42,5 +42,5 @@ def main():
  for n in sorted(set(r['case'] for r in rows)):
   a=[r for r in rows if r['case']==n];print(n,len(a),sum(r['old_exact'] for r in a),sum(r['exact'] for r in a))
  for r in [r for r in rows if not r['exact']][:12]: print('miss',r['lang'],r['case'],repr(r['input']),repr(r['result']),repr(r['gold']))
-    assert all(r['exact'] for r in rows), 'precision or protection regression'
+ assert all(r['exact'] for r in rows), 'precision or protection regression'
 if __name__=='__main__':main()
