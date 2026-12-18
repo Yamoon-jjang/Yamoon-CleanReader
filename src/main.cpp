@@ -8481,7 +8481,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     g_ini = dir + L"YamoonCleanReader.ini";
     g_rulesPath = dir + L"YamoonCleanReader_rules.txt";
     // 예전 이름(문단 정리기)의 설정·규칙 파일이 있으면 그대로 이어 씀
-    // Test configuration is isolated; never migrate production settings.
+    CopyFileW((dir + L"YamoonTextTidy.ini").c_str(), g_ini.c_str(), TRUE);
     (void)base;
     g_advPath = dir + kAdvFileName;  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
     AdvLoad();
