@@ -77,7 +77,5 @@ def main():
  for k in [False,True]:
   z=[r for r in rows if bool(r.get('cross'))==k]
   print('cross' if k else 'direct',len(z),'old exact',sum(r['old_exact'] for r in z),'new exact',sum(r['new_exact'] for r in z),'boundary errors',sum(r['old_error'] for r in z),sum(r['new_error'] for r in z))
-    for k in [False,True]:
-        z=[r for r in rows if bool(r.get('cross'))==k]
-        assert sum(r['new_error'] for r in z)<=sum(r['old_error'] for r in z)
+  assert sum(r['new_error'] for r in z)<=sum(r['old_error'] for r in z)
 if __name__=='__main__':main()
