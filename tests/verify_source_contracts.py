@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.7.0"' in main
-assert "FILEVERSION 2,7,0,0" in rc and "PRODUCTVERSION 2,7,0,0" in rc and 'VALUE "ProductVersion", "2.7.0"' in rc
-assert "야문 클린리더 v2.7.0" in manual
+assert 'kVersion = L"2.7.1 TEST1"' in main
+assert "FILEVERSION 2,7,1,0" in rc and "PRODUCTVERSION 2,7,1,0" in rc and 'VALUE "ProductVersion", "2.7.1 TEST1"' in rc
+assert "야문 클린리더 v2.7.1 TEST1" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -462,5 +462,5 @@ assert "3-1. 파괴된 문단 복구" in manual
 assert (root / ".github/release-notes/v2.7.0.md").exists()
 assert (root / "tests/restore_layout_test.cpp").exists()
 assert "formatRecoveredSentences" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
-assert 'L"YamoonCleanReader.ini"' in main and 'L"restoreMode"' in main
+assert 'L"YamoonCleanReader_TEST271.ini"' in main and 'L"restoreMode"' in main
 print("v2.7.0 production release and recovery layout contracts: PASS")
