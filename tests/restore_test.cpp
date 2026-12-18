@@ -1,6 +1,7 @@
 #include "../src/restore_adapter.h"
 #include <cassert>
 #include <iostream>
+#include <random>
 using namespace paragraph_restore;
 static void check(const U& s,Mode mode){
  auto r=process(s,mode,true);
@@ -10,6 +11,7 @@ static void check(const U& s,Mode mode){
  assert(std::is_sorted(r.map.begin(),r.map.end()));
  for(size_t i=0;i<r.text.size();++i)if(!ws(r.text[i])) assert(r.map[i]>=0&&size_t(r.map[i])<s.size()&&s[r.map[i]]==r.text[i]);
  auto no=process(s,mode,false);assert(no.text==r.text&&no.map.empty());
+ assert(process(s,Mode::Off).text==s);
 }
 int main(){
  U normal=U"제1화 숲길\n\n하늘은 맑았다. 구름이 천천히 흘렀다.\n\n소년은 길을 걸었다. 그는 고개를 들었다.\n\n\"안녕?\"\n\n아무도 없었다.\n\n문이 열렸다.\n\n고요했다.\n\n[상태창]\n이름: 철수\n체력: 50\n***\n";
@@ -40,5 +42,22 @@ int main(){
   assert(map.size()==o.size()&&std::is_sorted(map.begin(),map.end()));
   assert(RestoreDocument(combined,{0,1},m,&rep,&map,&stats)==combined&&stats.rejected);
  }
- std::cout<<"24 input/mode integrity-map checks (including no-map comparison), normal and structured text, CJK/English gate, repeated groups, merged-file boundaries PASS\n";
+ // Direct punctuation, multilingual scene isolation and randomized Unicode/whitespace stress.
+ const std::vector<U> fragments={
+ U"007’s code was 3.14.",U"James' book was here.",U"Don't touch it.",U"Dr. Lee met Mr. Fox.",U"U.S.A. and e.g. are abbreviations.",UR"("He said, ‘Really?’")",U"“A quote with \n an embedded line.”",
+ U"그는 조용히 말했다.",U"민수는 역으로 향했다.",U"한편 바람이 불었다.",U"제13화 새 길",U"「本当？」",U"図書館には古い本があった。",U"翌日、彼は町に行った。",U"村庄下起了雪。",U"与此同时他回去了。",U"【状态】",U"HP: 100/100",U"***",U"…",U"**bold**",U"https://example.org/a.b",U"🧭\u200B\u200D\u00A0",U"　",U"₩3,000",U"《書名》",U"（注）",U"※",U"12\" screen"};
+ const std::vector<U> gaps={U" ",U"\n",U"\n\n",U"\n \n",U"\r\n",U"\r\n\r\n",U"\n\n\n",U"\t",U""};
+ std::mt19937 rng(7302);
+ for(int n=0;n<1000;++n){U s;int count=1+rng()%45;for(int i=0;i<count;++i){s+=fragments[rng()%fragments.size()];s+=gaps[rng()%gaps.size()];}for(auto mode:{Mode::Full,Mode::Smart})check(s,mode);}
+ U en,zh,ja;for(int i=0;i<12;++i){en+=U"The clock in the station was ticking.\n\nThe station clock had been there for years.\n\nShe watched it carefully from the bench.\n\nMeanwhile, the wind rose over the village.\n\n";zh+=U"花园被雨水打湿了。\n\n水滴落进花园里的池塘。\n\n那里一个人也没有。\n\n";ja+=U"彼は図書館の廊下を歩いた。\n\n図書館の窓から日差しが入った。\n\n彼は図書館で古い本を読んだ。\n\n";}
+ for(auto mode:{Mode::Full,Mode::Smart}){
+  auto e=process(en,mode),z=process(zh,mode),j=process(ja,mode);assert(e.text!=en&&z.text!=zh&&j.text!=ja);
+  U multilingual=en+U"\n\n\n"+zh+U"\n\n\n"+ja+U"\n\n\n"+many;
+  check(multilingual,mode);
+  TidyReport rep;std::vector<int> map;Stats stats;
+  auto output=RestoreDocument(multilingual,{0,en.size()+3,en.size()+3+zh.size()+3,en.size()+3+zh.size()+3+ja.size()+3},mode,&rep,&map,&stats);
+  assert(output==e.text+U"\n\n\n"+z.text+U"\n\n\n"+j.text+U"\n\n\n"+process(many,mode).text);
+  assert(invariant(multilingual,output)&&std::is_sorted(map.begin(),map.end()));
+ }
+ std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
