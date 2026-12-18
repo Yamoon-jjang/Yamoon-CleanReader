@@ -58,6 +58,10 @@ inline bool grammatical(V t,V next){
  if(w.size()>=2&&anyEnd(w,{U"의",U"과",U"와",U"을",U"를",U"에",U"로",U"고",U"며",U"한"}))return true;
  return w==U"의"&&a>0&&V(U")）").find(t[a-1])!=V::npos;
 }
+inline bool auxiliary(V x,V y){
+    return anyEnd(x,{U"만져",U"살펴",U"잡아",U"열어",U"들어",U"먹어",U"읽어",U"물어",U"찾아",U"말해",U"생각해",U"느껴",U"들여다",U"확인해",U"다가가",U"나서"})&&
+        (y==U"보았다."||y==U"봤다."||y==U"보기로 했다."||y==U"보았다가"||y==U"보려고 했다."||y==U"보았다!"||y==U"보았다?");
+}
 inline std::vector<Gap> find(const U& s,bool includeSingle){
  std::vector<Row> rows;auto series=chapseries::detect(s);
  for(size_t a=0;a<s.size();){size_t b=s.find(U'\n',a);if(b==U::npos)b=s.size();size_t x=a,y=b;while(x<y&&ws(s[x]))++x;while(y>x&&ws(s[y-1]))--y;
@@ -66,8 +70,10 @@ inline std::vector<Gap> find(const U& s,bool includeSingle){
  std::vector<char> candidate(rows.size()),openQuote(rows.size()),validQuote(rows.size());
  for(size_t i=0;i+1<rows.size();++i){
   auto a=rows[i],b=rows[i+1];V x=text(i),y=text(i+1);
-  if(a.ko<12||a.spaces<3||b.ko<4||a.x-a.a>=2||b.x-b.a>=2||structural(x,series)||structural(y,series)||shift(y)||quoteStart(y)||quoteEnd(x)||terminal(x))continue;
-  if(grammatical(x,y))candidate[i]=1;
+  bool aux=auxiliary(x,y);
+  if(a.ko<12||a.spaces<3||(b.ko<4&&!aux)||a.x-a.a>=2||b.x-b.a>=2||structural(x,series)||structural(y,series)||shift(y)||quoteStart(y)||quoteEnd(x)||terminal(x))continue;
+  if(aux)candidate[i]=3;
+  else if(grammatical(x,y))candidate[i]=1;
   else if(a.ko>=20&&anyEnd(x,{U"가",U"이",U"은",U"는"})&&terminal(y))candidate[i]=2;
  }
  // Matched multiline quotation only; never join two separately quoted rows.
@@ -96,10 +102,11 @@ inline std::vector<Gap> find(const U& s,bool includeSingle){
   // or a sufficiently long prose clause ending in a clear dependency.
   int nearby=0;for(size_t j=i>6?i-6:0;j<std::min(rows.size(),i+7);++j)nearby+=candidate[j];
   bool strong=a.ko>=22&&a.spaces>=5&&b.ko>=5&&(terminal(y)||grammatical(y,i+2<rows.size()?text(i+2):V{}));
-  if(nearby<2&&!strong&&!openQuote[i])continue;
+  if(nearby<2&&!strong&&!openQuote[i]&&candidate[i]!=3)continue;
   if(candidate[i]==2&&(nearby<3||(!blank&&!includeSingle&&a.y==a.b)))continue;
   out.push_back({a.y,b.x});
  }
  return out;
 }
 }
+
