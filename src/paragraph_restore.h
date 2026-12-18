@@ -130,6 +130,7 @@ inline std::vector<Unit> units(const U&s,const std::vector<Line>&ls,size_t a,siz
 }
 #include "restore_multilingual.h"
 #include "restore_wrap.h"
+#include "restore_polish.h"
 inline Result processSectionCore(const U&raw,Mode mode,bool wantmap=true){
     auto identity=[&](bool unsupported=false,bool rejected=false){auto r=apply(raw,{},wantmap);r.stats.unsupported=unsupported;r.stats.rejected=rejected;r.stats.lines=raw.empty()?0:int(std::count(raw.begin(),raw.end(),U'\n')+1);bool seen=false;int gap=0;for(auto c:raw){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap>=1)++r.stats.paragraphs;seen=true;gap=0;}return r;};
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return identity();
@@ -302,7 +303,7 @@ inline Result processSection(const U& raw,Mode mode,bool wantmap=true){
     out.stats.lines=int(std::count(raw.begin(),raw.end(),U'\n')+1);
     return out;
 }
-inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
+inline Result processOnceBase(const U& raw,Mode mode,bool wantmap=true){
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processSection(raw,mode,wantmap);
     // Separate mixed-language scenes on explicit large gaps; retain exact
     // gap (including CRLF and spaces), and offset the position map.
@@ -332,6 +333,35 @@ inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
     }
     out.stats.lines=int(std::count(raw.begin(),raw.end(),U'\n')+1);
     if(!invariant(raw,out.text)){out=apply(raw,{},wantmap);out.stats.rejected=true;}
+    return out;
+}
+
+// Keep original physical evidence until recovery. Detached wrappers and
+// safe horizontal whitespace are polished afterward.
+inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
+    if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processOnceBase(raw,mode,wantmap);
+    Result out=processOnceBase(raw,mode,wantmap);
+    if(out.stats.rejected)return out;
+    // Physical width detection must see the original line layout; do detached
+    // repairs only after it has completed so one repaired line cannot weaken
+    // the measured wrap evidence of nearby dialogue.
+    auto pre=detachedRecoveryEdits(out.text);
+    if(!pre.empty()){
+        auto old=out.stats;
+        auto fixed=remapRecoveryStage(apply(out.text,pre,wantmap),out,raw,wantmap);
+        if(fixed.stats.rejected)return fixed;
+        fixed.stats=old;fixed.stats.edits+=int(pre.size());fixed.stats.joined+=int(pre.size());
+        out=std::move(fixed);
+    }
+    auto post=recoveryPolishEdits(out.text);
+    if(!post.empty()){
+        auto old=out.stats;
+        auto polished=remapRecoveryStage(apply(out.text,post,wantmap),out,raw,wantmap);
+        if(polished.stats.rejected)return polished;
+        polished.stats=old;polished.stats.edits+=int(post.size());
+        out=std::move(polished);
+    }
+    out.stats.lines=int(std::count(raw.begin(),raw.end(),U'\n')+1);
     return out;
 }
 
