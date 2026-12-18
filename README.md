@@ -20,18 +20,6 @@
 
 ---
 
-## v2.7.0 — 파괴된 문단 복구
-
-원본 칸의 **[파괴된 문단 복구]**를 켜면 반복 줄바꿈, 빈 줄, 정상/파괴 혼합 구간에 특화된 독립 복구 엔진을 사용합니다.
-
-- **전체 복구**: 문서 전체의 후보를 검사하는 기본 방식.
-- **지능형 복구**: 반복 패턴과 주변 근거를 우선하는 보수적인 방식.
-- 일반 정리 옵션은 잠시 비활성화되며 해제하면 이전 선택값으로 돌아갑니다.
-- 복구 문단 내부의 완결 문장은 한 번 줄바꿈, 문단 사이는 빈 줄로 구분합니다.
-- 일반 정리의 중첩 괄호 내부 줄 깨짐도 보완했습니다. 기존 읽기·저장 기능은 유지합니다.
-
-오래 걸리는 작업에는 진행 안내가 표시됩니다. 자동 복구는 원래 문단을 항상 완벽히 추론하지는 못하므로 원본을 보관하고 결과를 확인하세요. 저장된 복구 결과의 반복 복구는 경계가 달라질 수 있습니다. 상세 사용법은 [매뉴얼 3-1장](dist/README.txt)과 [릴리즈 노트](.github/release-notes/v2.7.0.md)를 참고하세요.
-
 ## 정리기와 리더기, 한 창에서
 
 <table>
@@ -69,7 +57,29 @@
 
 여러 줄에 걸친 대사는 닫는 따옴표까지 한 덩어리로 묶고(긴 대사는 한 덩어리 안에서 문장마다 줄만 바꾸되 짧은 말은 묶어 둠), 말줄임표 · 문장 속 인용 · 괄호 안에서는 문장을 나누지 않으며, `1,000`이나 `3.14` 같은 숫자와 `Mr.` 같은 약어도 구별합니다.
 
-**v2.6.3:** 원문 문단 유지 모드에서 명백한 줄 깨짐과 낱말 내부 공백을 보다 정확하게 복원하며, 정상적인 빈 줄·대사 간격은 우선 보호합니다. 줄 깨짐만 복원하려면 [원문 문단 유지] + [자동으로 합치기] + [자동 띄어쓰기]를 선택하세요. 불확실한 경계는 원문을 우선합니다.
+끊긴 줄은 일본어의 홀로 떨어진 어미 · 장음기호(`ー`), 다음 줄로 밀린 중국어 · 일본어 문장부호까지 앞줄에 이어 붙이고, 문장 중간에 빈 줄이 끼어 끊긴 글도 잇습니다.
+
+**원래 문단은 그대로 두고 줄 깨짐만 고치려면** 옵션에서 [원문 문단 유지] + [자동으로 합치기] + 띄어쓰기 [자동]을 고르세요. 빈 줄과 대사 간격은 원문대로 두고 분명히 끊긴 줄과 낱말 속 공백만 되살리며, 애매한 곳은 원문을 따릅니다.
+
+## 파괴된 문단 복구
+
+문장마다 빈 줄이 들어가거나 두세 줄마다 기계적으로 띄어져 **원래 문단을 알아볼 수 없게 된 글**에는 전용 복구 기능이 있습니다. 원본 칸 위의 **[파괴된 문단 복구]** 를 켜고 방식을 고르면 됩니다.
+
+<img src="docs/screenshots/06-paragraph-recovery.png" alt="파괴된 문단 복구 — 문장마다 빈 줄이 낀 소설을 문단으로 다시 묶기" width="100%">
+
+<sub>문장마다 빈 줄이 낀 글을 이어지는 문장끼리 문단으로 다시 묶고, 대사와 회차 제목은 따로 둡니다</sub>
+
+| 방식 | 하는 일 | 어울리는 글 |
+|---|---|---|
+| **전체 복구** (처음 선택값) | 글 전체를 검사해 짧게 망가진 구간까지 복구 | 전체가 잘못 줄바꿈된 글 |
+| **지능형 복구** | 되풀이되는 파괴 패턴과 앞뒤 문맥의 근거가 뚜렷한 곳을 우선 복구 | 멀쩡한 문단과 망가진 구간이 섞인 글, 일부러 짧게 쓴 줄이 있는 글 |
+
+- 한국어 · 중국어 · 일본어 · 영어 글의 문장 끝 · 대사 · 장면 · 회차 제목 · 목록을 살펴 문단을 다시 짭니다.
+- 옛 모바일 글처럼 **일정 폭으로 잘려 문장 중간이 끊긴 글**은 일반 정리가 더 잘 맞는 경우가 많으니 먼저 일반 정리로 열어 보세요.
+- 일반 정리와는 따로 움직입니다. 켜 둔 동안 일반 정리 옵션은 쉬고, 끄면 고르던 옵션 그대로 돌아옵니다.
+- 여러 파일 변환 · 합치기에서도 파일마다 따로 판단하고, 오래 걸리면 지난 시간과 진행 표시가 나옵니다.
+
+> 이 기능은 **망가진 문단을 찾아 다시 짜는 일**에 중점을 둡니다. 마지막 모양 정리는 일반 정리보다 아직 부족하므로, 필요하면 복구 결과를 따로 저장한 뒤 일반 정리로 한 번 더 정리하세요. 원래 문단을 늘 완벽하게 알아낼 수는 없으니 원본은 보관해 두세요. 자세한 사용법은 [매뉴얼 3-1장](dist/README.txt)에 있습니다.
 
 ## 여러 나라 글도 그 언어답게
 
@@ -125,6 +135,9 @@
 ## 주요 기능
 
 **정리 엔진**
+- 파괴된 문단 복구 — 문단이 무너진 글을 전용 엔진으로 다시 짜기, 전체 복구 · 지능형 복구 ([파괴된 문단 복구](#파괴된-문단-복구))
+- 나누기 방식 세 가지 — 문장마다 줄바꿈 · 긴 문단만 나누기 · 원문 문단 유지
+- 괄호 · 겹친 기호(`[ ]` `{{ }}` 등) 안에서 깨진 줄과 공백 복원
 - 줄바꿈 습관 자동 판별 (빈 줄형 · 줄바꿈형 · 고정폭 · 한 줄형 · 목록형)
 - 글자 단위로 잘린 줄(`익 / 숙한`)은 붙이고, 단어 단위로 잘린 줄은 띄어서 합치기
 - 서술 중간에 박힌 대사를 새 줄로 떼기, 대사 뒤 같은 줄의 서술은 붙여 두기
@@ -164,7 +177,7 @@
 | | |
 |---|---|
 | 구현 | C++17, Win32 API 직접 사용 (프레임워크 없음) |
-| 실행 파일 | exe 하나, 약 1.5MB, **설치 불필요** |
+| 실행 파일 | exe 하나, 약 3MB, **설치 불필요** |
 | 의존성 | 런타임 정적 링크 — Windows 기본 DLL 외에 아무것도 필요 없음 |
 | 네트워크 | **인터넷 연결 기능 없음** — 고른 파일을 열고 저장하는 일만 함 |
 | 보안 | DEP · ASLR(High-Entropy) 적용, 관리자 권한 요청 안 함, 실행 파일 압축(패킹) 없음 |
@@ -196,6 +209,8 @@
 Instead of blindly removing line breaks, it first analyzes how the whole file breaks its lines, then cleans it accordingly.
 
 - **Paragraph restoration** — detects blank-line, hard-wrapped, fixed-width (old mobile TXT), single-line and list-style text; keeps multi-line dialogue together and leaves poems, lyrics and letters intact
+- **Destroyed-paragraph recovery** — a separate engine for text whose original paragraphs are no longer recognizable (for example, a blank line after every sentence or every few lines); for text cut at a fixed width, try the normal cleanup first. **Full** recovery checks the whole file; **Smart** recovery is more conservative and suits files that mix intact and broken parts. It works independently of the normal cleanup options and focuses on rebuilding paragraphs, so final formatting is still less polished than normal cleanup — keep the original file
+- **Keep original paragraphs** — repairs only clearly broken lines and spaces inside words, leaving the original line breaks and blank lines as they are
 - **Chapter detection** — finds chapter titles even when buried inside a single long line, recognizes numbered headings without a unit word (`【Arc】01`, `01｜Title`) when the same pattern repeats in order through the whole text, and builds a table of contents
 - **Chapter titles** — joins a subtitle that fell onto the next line, always separates titles from the text with a blank line, and can optionally unify chapter numbering in the text's own language (`제N화` for Korean, `第N章`/`第N話` for Chinese/Japanese, `Chapter N` for English) and frame titles with fixed-length dotted rules that fit on a phone screen or `【 】`; titles are highlighted in reading mode
 - **Korean-specific fixes** — joins decomposed jamo (NFD text from macOS), restores text spaced out letter by letter, removes Hanja in parentheses, converts full-width to half-width (advanced setting)
@@ -207,7 +222,7 @@ Instead of blindly removing line breaks, it first analyzes how the whole file br
 - **Files** — EPUB support (DRM-free), batch conversion (optionally into another folder under the original file names), files up to 100 MB, saved in the original encoding; originals are never modified. A recent-files list (20 files, with reading progress) and an option to reopen the last file where you left off
 - **Advanced settings** — rarely changed settings (long-paragraph threshold, title rule length, scene-break mark such as `~~~` or `◇ ◇ ◇`, full-width to half-width, recent-file count, remembered reading positions, an extra auto page-turn interval) live in `YamoonCleanReader_고급설정.ini`, opened with the **Settings** button; every item is explained in the file and applies on the next start. Reset can restore the on-screen options only, or the advanced settings too
 
-Native C++17 / Win32, a single ~1.5 MB exe — no installation, no runtime dependencies, no network access. Windows 7 or later (64-bit). Download from [Releases](https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest).
+Native C++17 / Win32, a single ~3 MB exe — no installation, no runtime dependencies, no network access. Windows 7 or later (64-bit). Download from [Releases](https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest).
 
 Companion app: **[Yamoon Novel Translator](https://github.com/Yamoon-jjang/Yamoon-Novel-Translator)** translates Chinese, Japanese and English novels into Korean.
 
