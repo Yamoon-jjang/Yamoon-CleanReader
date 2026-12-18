@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.6.3).
+"""Build-time checks for the current release (v2.7.0).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.6.3"' in main
-assert "FILEVERSION 2,6,3,0" in rc and "PRODUCTVERSION 2,6,3,0" in rc and 'VALUE "ProductVersion", "2.6.3"' in rc
-assert "야문 클린리더 v2.6.3" in manual
+assert 'kVersion = L"2.7.0"' in main
+assert "FILEVERSION 2,7,0,0" in rc and "PRODUCTVERSION 2,7,0,0" in rc and 'VALUE "ProductVersion", "2.7.0"' in rc
+assert "야문 클린리더 v2.7.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -455,3 +455,12 @@ assert (root / "third_party/repair_lexicon/NOTICE").exists()
 notices = (root / "dist/THIRD_PARTY_NOTICES.txt").read_text(encoding="utf-8-sig")
 assert "kiwipiepy-model 0.26.0" in notices and "Apache License" in notices
 print("v2.6.3 source contracts (lexical data, language isolation and notices): PASS")
+
+# v2.7.0 release isolation, layout and manual
+assert "34. v2.7.0" in manual and manual.index("33. v2.6.3") < manual.index("34. v2.7.0")
+assert "3-1. 파괴된 문단 복구" in manual
+assert (root / ".github/release-notes/v2.7.0.md").exists()
+assert (root / "tests/restore_layout_test.cpp").exists()
+assert "formatRecoveredSentences" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
+assert 'L"YamoonCleanReader.ini"' in main and 'L"restoreMode"' in main
+print("v2.7.0 production release and recovery layout contracts: PASS")
