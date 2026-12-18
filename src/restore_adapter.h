@@ -11,7 +11,10 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
     auto append=[&](size_t a,size_t b,bool restore){
         auto r=process(text.substr(a,b-a),restore?mode:Mode::Off,map!=nullptr);
         bool seen=false;int gap=0;for(auto c:r.text){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap)++sum.paragraphs;seen=true;gap=0;}
-        if(restore&&mode!=Mode::Off)r=formatRecoveredSentences(std::move(r),map!=nullptr);
+        if(restore&&mode!=Mode::Off){
+            if(legacyFixedWidthDocument(text.substr(a,b-a)))r=formatLegacySpacing(std::move(r),map!=nullptr);
+            r=formatRecoveredSentences(std::move(r),map!=nullptr);
+        }
         out+=r.text;
         if(map)for(int i:r.map)map->push_back(i+int(a));
         sum.edits+=r.stats.edits;sum.joined+=r.stats.joined;
@@ -35,3 +38,4 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
     if(stats)*stats=sum;
     return out;
 }
+
