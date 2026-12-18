@@ -140,10 +140,10 @@ inline Result processSection(const U&raw,Mode mode,bool wantmap=true){
         bool exact=cross(x,y), comma=ends(x,U",")||ends(x,U"،");
         int similar=0;for(size_t j=i>4?i-4:0;j<std::min(ls.size(),i+4);++j)if(!ls[j].hard&&!closed(part(raw,ls[j]))&&std::abs(int(ls[j].b-ls[j].a)-int(x.size()))<=2)++similar;
         bool edgeSpace=(a.b<raw.size()&&(raw[a.b]==U' '||raw[a.b]==U'\t'))||(b.a>0&&(raw[b.a-1]==U' '||raw[b.a-1]==U'\t'));
-        size_t near=0,equal=0,blocks=0;
+        size_t neighborCount=0,equal=0,blocks=0;
         for(size_t j=i>18?i-18:0;j+1<std::min(ls.size(),i+18);++j)if(!ls[j].hard&&!ls[j+1].hard&&nls(raw,ls[j].b,ls[j+1].a)==1&&!closed(part(raw,ls[j]))){
-            auto w=ls[j].b-ls[j].a;if(w>=18&&std::abs(int(w)-int(x.size()))<=8){++near;equal+=w==x.size();if(j==0||nls(raw,ls[j-1].b,ls[j].a)>=2)++blocks;}}
-        bool ragged=near>=size_t(mode==Mode::Smart?6:4)&&equal*2<near&&blocks>=2&&lex(lastword(x))&&lex(firstword(y));
+            auto w=ls[j].b-ls[j].a;if(w>=18&&std::abs(int(w)-int(x.size()))<=8){++neighborCount;equal+=w==x.size();if(j==0||nls(raw,ls[j-1].b,ls[j].a)>=2)++blocks;}}
+        bool ragged=neighborCount>=size_t(mode==Mode::Smart?6:4)&&equal*2<neighborCount&&blocks>=2&&lex(lastword(x))&&lex(firstword(y));
         if(exact||(comma&&x.size()>=16)||(similar>=2&&edgeSpace)||ragged){wrap.push_back({a.b,b.a,exact?U"":U" "});}
     }
     auto stage=apply(raw,wrap,wantmap);if(stage.stats.rejected)return identity(false,true);
