@@ -39,7 +39,7 @@ int main(){
   TidyReport rep;Stats stats;std::vector<int> map;
   U combined=normal+U"\n\n\n"+many;
   auto o=RestoreDocument(combined,{0,normal.size()+3},m,&rep,&map,&stats);
-  assert(o==normal+U"\n\n\n"+process(many,m).text);
+  assert(o==formatRecoveredSentences(process(normal,m),true).text+U"\n\n\n"+formatRecoveredSentences(process(many,m),true).text);
   assert(map.size()==o.size()&&std::is_sorted(map.begin(),map.end()));
   assert(RestoreDocument(combined,{0,1},m,&rep,&map,&stats)==combined&&stats.rejected);
  }
@@ -57,7 +57,7 @@ int main(){
   check(multilingual,mode);
   TidyReport rep;std::vector<int> map;Stats stats;
   auto output=RestoreDocument(multilingual,{0,en.size()+3,en.size()+3+zh.size()+3,en.size()+3+zh.size()+3+ja.size()+3},mode,&rep,&map,&stats);
-  assert(output==e.text+U"\n\n\n"+z.text+U"\n\n\n"+j.text+U"\n\n\n"+process(many,mode).text);
+  assert(output==formatRecoveredSentences(e,true).text+U"\n\n\n"+formatRecoveredSentences(z,true).text+U"\n\n\n"+formatRecoveredSentences(j,true).text+U"\n\n\n"+formatRecoveredSentences(process(many,mode),true).text);
   assert(invariant(multilingual,output)&&std::is_sorted(map.begin(),map.end()));
  }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
