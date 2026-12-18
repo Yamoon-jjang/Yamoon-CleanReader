@@ -81,7 +81,7 @@ enum {
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
-    ID_RESTORE, ID_RESTORE_MODE, // v2.7.0 TEST3 전용
+    ID_RESTORE, ID_RESTORE_MODE, // v2.7.0 TEST4 전용
     TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -113,7 +113,7 @@ static HWND g_chkRestore, g_cbRestoreMode;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
 static const wchar_t* kVersion = L"2.6.3"; // baseline release identity
-static const wchar_t* kRestoreTestVersion = L"2.7.0 TEST3";
+static const wchar_t* kRestoreTestVersion = L"2.7.0 TEST4";
 static const wchar_t* kDate = L"2026년 12월 17일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
@@ -2517,7 +2517,7 @@ static void FinishReprocess(ProcJob& j) {
     if (g_preview) { g_metaSrc += L"  ·  앞부분만 표시"; g_metaDst += L"  ·  저장은 전체"; }  // 크기가 함께 보이므로 "큰 파일이라"는 줄임
     g_chips.clear();
     if(j.restore!=paragraph_restore::Mode::Off){
-        g_chips.push_back(j.restore==paragraph_restore::Mode::Full?L"전체 복구 TEST3":L"지능형 복구 TEST3");
+        g_chips.push_back(j.restore==paragraph_restore::Mode::Full?L"전체 복구 TEST4":L"지능형 복구 TEST4");
         g_chips.push_back(std::to_wstring(j.restoreStats.edits)+L"곳 변경");
         if(j.restoreStats.unsupported)g_chips.push_back(L"지원되지 않는 구간 원문 보존");
         if(j.restoreStats.rejected)g_chips.push_back(L"검증 실패 구간 원문 보존");
@@ -2588,6 +2588,7 @@ static HWND g_busyWnd = nullptr;
 static DWORD g_busyT0 = 0;
 static wstring g_busyMsg;
 static bool g_busyShown = false;
+static bool g_busyRestore = false;
 static LRESULT CALLBACK BusyNoteProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_PAINT) {
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
@@ -2601,11 +2602,23 @@ static LRESULT CALLBACK BusyNoteProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         SetBkMode(dc, TRANSPARENT); SetTextColor(dc, col::editText);
         HGDIOBJ of = SelectObject(dc, g_uiFont);
         RECT tr = rc; InflateRect(&tr, -12, -8);
+        if (g_busyRestore) tr.bottom -= 16;
         RECT cr = tr;  // 여러 줄 글은 높이를 재서 세로 가운데에
         DrawTextW(dc, g_busyMsg.c_str(), -1, &cr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
         int th = cr.bottom - cr.top, off = ((tr.bottom - tr.top) - th) / 2;
         if (off > 0) tr.top += off;
         DrawTextW(dc, g_busyMsg.c_str(), -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+        if (g_busyRestore) {
+            RECT track = {rc.left+18, rc.bottom-16, rc.right-18, rc.bottom-8};
+            HBRUSH rail = CreateSolidBrush(col::editText); FrameRect(dc, &track, rail); DeleteObject(rail);
+            InflateRect(&track, -1, -1);
+            int span = int(track.right-track.left), chunk = std::max(1,span/4);
+            int range = std::max(1,span-chunk);
+            int phase = int(((GetTickCount()-g_busyT0)/8) % DWORD(2*range));
+            int pos = phase<=range?phase:2*range-phase;
+            RECT bar = {track.left+pos,track.top,track.left+pos+chunk,track.bottom};
+            HBRUSH fill = CreateSolidBrush(col::editText); FillRect(dc,&bar,fill); DeleteObject(fill);
+        }
         SelectObject(dc, of);
         EndPaint(h, &ps);
         return 0;
@@ -2617,7 +2630,7 @@ static LRESULT CALLBACK BusyNoteProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 static void BusyPlace() {
     if (!g_busyWnd || !g_dst) return;
     RECT r; GetWindowRect(g_dst, &r);
-    int w = std::min<int>(r.right - r.left - 20, 420), hh = 76;
+    int w = std::min<int>(r.right - r.left - 20, 420), hh = g_busyRestore ? 96 : 76;
     if (w < 200) w = 200;
     SetWindowPos(g_busyWnd, nullptr, (r.left + r.right - w) / 2, (r.top + r.bottom - hh) / 2, w, hh, SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -2627,9 +2640,9 @@ static void BusyText(const wstring& msg) {
 }
 static wstring BusyLine() {
     DWORD sec = (GetTickCount() - g_busyT0) / 1000;
-    wstring m = L"정리하는 중입니다…";
+    wstring m = g_busyRestore ? L"문단 복구 중입니다…" : L"정리하는 중입니다…";
     int tot = g_progTotal.load(), done = g_progDone.load();
-    if (tot > 1) m += L"  (" + std::to_wstring(std::min(done, tot)) + L" / " + std::to_wstring(tot) + L" 파일)";
+    if (tot > 1 && !g_busyRestore) m += L"  (" + std::to_wstring(std::min(done, tot)) + L" / " + std::to_wstring(tot) + L" 파일)";
     m += L"\n" + std::to_wstring(sec) + L"초 지남 · 큰 글은 잠시 걸립니다. 그동안 설정을 바꿔도 됩니다.";
     return m;
 }
@@ -2648,7 +2661,7 @@ static void BusyShow(bool on) {
         g_busyWnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"YCRBusyNote", L"", WS_POPUP, 0, 0, 10, 10,
                                     g_hwnd, nullptr, wc.hInstance, nullptr);
     }
-    SetTimer(g_hwnd, TIMER_BUSY, 500, nullptr);  // 0.5초가 넘게 걸릴 때만 보임 (짧은 정리는 깜빡이지 않게)
+    SetTimer(g_hwnd, TIMER_BUSY, g_busyRestore ? 100 : 500, nullptr);  // 0.5초가 넘게 걸릴 때만 보임 (짧은 정리는 깜빡이지 않게)
 }
 static void BusyTick() {
     if (!g_busy) { BusyShow(false); return; }
@@ -2661,7 +2674,7 @@ static void BusyTick() {
     if (g_busyShown) {
         BusyPlace();
         BusyText(BusyLine());
-        SetStatus(L"정리하는 중입니다… " + std::to_wstring((GetTickCount() - g_busyT0) / 1000) + L"초");
+        SetStatus((g_busyRestore ? wstring(L"문단 복구 중입니다… ") : wstring(L"정리하는 중입니다… ")) + std::to_wstring((GetTickCount() - g_busyT0) / 1000) + L"초");
     }
 }
 
@@ -2685,6 +2698,7 @@ static void StartJob() {
     if(j->restore==paragraph_restore::Mode::Off) j->o = ReadOptions();
     j->gen = g_gen;
     if (!g_busy) g_busyT0 = GetTickCount();  // 설정을 바꿔 다시 정리할 때도 처음 시작한 때부터 셈
+    g_busyRestore = j->restore != paragraph_restore::Mode::Off;
     g_progTotal = (int)std::max<size_t>(1, j->bounds.size());
     g_progDone = 0;
     g_busy = true;
@@ -2729,7 +2743,7 @@ static void Reprocess() {
         return;
     }
     if (g_busy) { g_again = true; return; }
-    if (g_text.size() > kAsyncChars) { MEAS_MARK(L"정리 시작 전"); StartJob(); return; }
+    if (g_text.size() > kAsyncChars || (ReadRestoreMode()!=paragraph_restore::Mode::Off && g_text.size()>20000)) { MEAS_MARK(L"정리 시작 전"); StartJob(); return; }
     ProcJob j;
     j.restore = ReadRestoreMode();
     if(j.restore==paragraph_restore::Mode::Off) j.o = ReadOptions();
@@ -5447,7 +5461,7 @@ static void CreateUI() {
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
         AddTip(g_chkSync, L"클릭 연동", L"원본에서 누른 곳을 결과의 같은 곳에 보여 줌");
-        AddTip(g_chkRestore,L"파괴된 문단 복구 (TEST3)",L"한·중·일·영 실험 기능 · 일반 정리 옵션을 적용하지 않음");
+        AddTip(g_chkRestore,L"파괴된 문단 복구 (TEST4)",L"한·중·일·영 실험 기능 · 일반 정리 옵션을 적용하지 않음");
         AddTip(g_cbRestoreMode,L"복구 방식",L"전체: 모든 후보 검사 · 지능형: 반복 파괴 구간 중심");
         AddTip(g_btnFull, L"전체 화면", L"F11");
         FullTip();
@@ -8465,12 +8479,12 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     wstring base = d == wstring::npos ? ep : ep.substr(0, d);
     size_t sl = ep.find_last_of(L"\\/");
     wstring dir = sl == wstring::npos ? L"" : ep.substr(0, sl + 1);
-    g_ini = dir + L"YamoonCleanReader_restore_TEST3.ini";
-    g_rulesPath = dir + L"YamoonCleanReader_restore_TEST3_rules.txt";
+    g_ini = dir + L"YamoonCleanReader_restore_TEST4.ini";
+    g_rulesPath = dir + L"YamoonCleanReader_restore_TEST4_rules.txt";
     // 예전 이름(문단 정리기)의 설정·규칙 파일이 있으면 그대로 이어 씀
-    // TEST3: do not import or overwrite production settings.
+    // TEST4: do not import or overwrite production settings.
     (void)base;
-    g_advPath = dir + L"YamoonCleanReader_restore_TEST3_고급설정.ini";  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
+    g_advPath = dir + L"YamoonCleanReader_restore_TEST4_고급설정.ini";  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
     AdvLoad();
 
     HDC sdc = GetDC(nullptr);
