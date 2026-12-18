@@ -46,6 +46,67 @@ inline bool quoteScan(V t,U& stack){
   else if(V(U"”’」』").find(c)!=V::npos)return false;
  }return true;
 }
+// Pure physical evidence shared by both engines. Does not inspect options
+// or perform sentence/paragraph decisions. Only delete proved line separators.
+inline bool fragmentEast(char32_t c){return (c>=0x3040&&c<=0x30ff)||(c>=0x3400&&c<=0x9fff)||(c>=0x20000&&c<=0x2fa1f);}
+inline bool fragmentLetter(char32_t c){return hg(c)||fragmentEast(c)||(c>=U'A'&&c<=U'Z')||(c>=U'a'&&c<=U'z');}
+inline std::vector<Gap> characterRows(const U& raw){
+    struct Row{size_t a,b;};
+    std::vector<Row> run;std::vector<Gap> edits;
+    auto flush=[&](){
+        size_t letters=0,spaces=0,east=0,ends=0;
+        for(auto l:run){auto ch=raw[l.a];letters+=fragmentLetter(ch);east+=fragmentEast(ch);spaces+=ch==U' ';
+            ends+=V(U".!?。！？…").find(ch)!=V::npos;}
+        if(run.size()>=24&&letters*100>=run.size()*58&&ends>=1&&
+            (spaces>=3||east*100>=letters*70)){
+            for(size_t i=1;i<run.size();++i)edits.push_back({run[i-1].b,run[i].a});
+        }
+        run.clear();
+    };
+    for(size_t a=0;a<raw.size();){
+        size_t next=raw.find(U'\n',a);if(next==U::npos)next=raw.size();
+        size_t b=next;if(b>a&&raw[b-1]==U'\r')--b;
+        if(b-a==1&&raw[a]!=U'\t'&&raw[a]!=U'\r')run.push_back({a,b});
+        else flush();
+        a=next==raw.size()?next:next+1;
+    }
+    flush();return edits;
+}
+inline std::vector<Gap> fixedShortRows(const U& raw){
+    struct R{size_t a,b;};
+    std::vector<R> rows;std::vector<Gap> edits;
+    auto series=chapseries::detect(raw);
+    for(size_t a=0;a<raw.size();){
+        size_t next=raw.find(U'\n',a);if(next==U::npos)next=raw.size();
+        size_t b=next;if(b>a&&raw[b-1]==U'\r')--b;
+        bool any=false;for(size_t k=a;k<b;++k)any|=!ws(raw[k]);
+        if(any)rows.push_back({a,b});
+        a=next==raw.size()?next:next+1;
+    }
+    auto gap=[&](size_t i){size_t n=0;for(size_t k=rows[i-1].b;k<rows[i].a;++k)n+=raw[k]==U'\n';return n;};
+    auto t=[&](size_t i){return V(raw).substr(rows[i].a,rows[i].b-rows[i].a);};
+    auto stripped=[](V v){while(!v.empty()&&ws(v.front()))v.remove_prefix(1);while(!v.empty()&&ws(v.back()))v.remove_suffix(1);return v;};
+    for(size_t a=0;a+3<rows.size();){
+        size_t w=t(a).size(),g=gap(a+1),b=a+1;
+        if(w<12||w>32||g<1||g>2){++a;continue;}
+        while(b<rows.size()&&t(b).size()==w&&gap(b)==g&&b-a<80)++b;
+        // Three or more full rows followed by a shorter completed tail.
+        if(b-a<3||b>=rows.size()||gap(b)!=g||t(b).size()>=w||!terminal(stripped(t(b)))){++a;continue;}
+        size_t letters=0,east=0,chars=0,edgeSpaces=0,unfinished=0;bool safe=true;
+        for(size_t j=a;j<=b;++j){V q=t(j),v=stripped(q);if(v.empty()||q.find_first_of(U"\t|=<>\\")!=V::npos||series.match(U(v))||
+            (j==a&&structural(v,series))||q.size()-v.size()>2||anyStart(v,{U"※",U"◆",U"■",U"***",U"http",U"www."})){safe=false;break;}
+            // Do not flatten list/scene headings or independent dialogue runs.
+            if(j>a&&j<b&&terminal(stripped(t(j-1)))&&quoteStart(v)){safe=false;break;}
+            for(auto c:q){letters+=fragmentLetter(c);east+=fragmentEast(c);++chars;}
+            if(j<b){edgeSpaces+=q.back()==U' '||t(j+1).front()==U' ';unfinished+=!terminal(v);}
+        }
+        if(safe&&letters*100>=chars*65&&unfinished*3>=(b-a)*2&&(edgeSpaces>=1||east*100>=letters*80)){
+            for(size_t j=a+1;j<=b;++j)edits.push_back({rows[j-1].b,rows[j].a});
+            a=b+1;
+        }else ++a;
+    }
+    return edits;
+}
 inline bool grammatical(V t,V next){
  if(t.empty()||next.empty()||terminal(t))return false;
  if(anyEnd(t,{U",",U"，",U"、"}))return true;
