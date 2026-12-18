@@ -5100,6 +5100,19 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     // Explicit blank-line preservation and manual spacing modes keep their existing meaning.
     bool gapJoined=false;
     if(opt.blankMode!=1 && opt.splitMode!=2) {
+        if(opt.blankMode==0){
+            const S& src=perm.empty()?inRaw:fixed;
+            auto chars=continuation_repair::characterRows(src);
+            auto shortRows=continuation_repair::fixedShortRows(src);
+            chars.insert(chars.end(),shortRows.begin(),shortRows.end());
+            std::sort(chars.begin(),chars.end(),[](auto a,auto b){return a.a<b.a;});
+            if(!chars.empty()){
+                S next;std::vector<int> map;size_t at=0;
+                auto copy=[&](size_t end){for(;at<end;++at){next+=src[at];map.push_back(perm.empty()?int(at):perm[at]);}};
+                for(auto g:chars)if(g.a>=at){copy(g.a);at=g.b;}
+                copy(src.size());fixed.swap(next);perm.swap(map);gapJoined=true;
+            }
+        }
         const S& src=perm.empty()?inRaw:fixed;
         auto gaps=continuation_repair::find(src,false);
         if(!gaps.empty()){
@@ -5115,4 +5128,5 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     if(rep){rep->inLines+=int(std::count(inRaw.begin(),inRaw.end(),U'\n')-std::count(fixed.begin(),fixed.end(),U'\n'));rep->joined|=gapJoined;}
     return out;
 }
+
 
