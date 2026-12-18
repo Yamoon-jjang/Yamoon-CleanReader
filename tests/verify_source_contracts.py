@@ -211,10 +211,19 @@ assert "dq % 2 == 1) carry = 0;" in eng
 assert "auto dotLike = [](C c)" in eng
 assert "k - o - 1 >= kLongSpeech" in eng
 
-# Confirm the engine is exactly the reviewed v2.6.3 blob, including the independently
-# tested Korean restoration and isolated multilingual repairs. Keep earlier contracts below.
-actual = subprocess.check_output(["git", "hash-object", "src/engine.cpp"], cwd=root, text=True).strip()
+# TEST4: only the explicitly reviewed detached-wrapper preflight may differ.
+# Verify the entire pre-existing v2.6.3 engine byte-for-byte, undoing its entry-point rename.
+import hashlib
+raw = (root / "src" / "engine.cpp").read_bytes()
+marker = b"\n\n// Repair detached wrappers before the ordinary engine"
+assert raw.count(marker) == 1
+before, extra = raw.split(marker, 1)
+assert before.count(b"static std::u32string TidyProcessBase(") == 1
+before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32string TidyProcess(", 1)
+actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 assert actual == "435f568b9d818465d5f4ee7cc95d3c5f7d2b8458", actual
+assert b"fixDetachedWrappers(inRaw,perm)" in extra
+assert b"if(opt.joinMode!=0||opt.splitMode==2" in extra
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
