@@ -196,6 +196,26 @@ int main(){
    assert(RestoreDocument(cut,{},mode,nullptr,nullptr)==out);}
  }
  assert(!restore_fixed::widthCut(U(U"비가 왔다.\n\n문을 열었다.\n\n그는 웃었다.\n\n밤이 깊었다.\n\n불을 껐다.\n\n잠이 들었다.\n\n새가 울었다.\n\n아침이 왔다.\n\n길을 나섰다.\n\n해가 떴다.\n\n바람이 불었다.")));
+ // v2.7.2: preserve paragraph edges and invisible glyphs; only fix selected padded joins.
+ {
+  U broken=U"바닷바람에 낡은 등대의 창틀이 덜컹거렸\t\n다. 유리에는 밤새 소금기가 내려앉아 뿌\n\n\n옇게 변해 있었다.\t\n 윤서는 젖은 천으로 유리를 닦\n\n\n으며 멀리 떠 있는 배의 불빛을 세었다. 예상\n\u3000보다 한 척이 적었다.\n\n지하 작업실의 발전기는 일주\n\n일 전부터 불규칙한 소리를 냈다. 정비 일지에\n는 원인을 찾지 못했다는\n\u3000 기록이 남아 있었다.\n\n윤서는 계기판을 가만히 내려다보\n았다. 전압이 서서히 떨\n\n\n어지고 있었다. 그녀는 여분의 배\t\n터리를 꺼내 연결했다.\n\n그런데 무전기에서 웅웅\n\u3000거리는 잡음이 들려왔다. 윤서는 볼륨\t\n을 낮추고 안테나의 각도를 바꾸었다. 잡\t\n음 사이로 알아들을 수 없는 말이 \n\u3000섞여 흘러나왔다.\n\n기상 관측소에는 전날 밤 도착한\n\n\n 자료가 쌓여 있었\n\n다. 자료에는 바\n\n\n람의 방향이 갑자기 \n바뀐 시간이 표시되어 있었다. 관측원은\n\n 그 시간을 지도\n\u3000 위에 옮겨 적었다.\n\n서쪽 창고의 문은 반쯤 열린 \n\n상태였다.\n\n창고 안쪽에는 오래된 밧줄과 기름통이 놓여\t\n 있었다. 밧줄의 한\n쪽 끝은 아직 젖어 \n\n\n있었다. 그 흔적은 사다리 밑에서 \n\u3000끊어졌다.\n\n오후가 되자 바다의 색이 조금씩 \n\u3000달라졌다. 회색이었던 \n\n파도가 푸른빛을 되찾았다.\n\n등대에 돌아온 윤서는 따뜻한 국물\n\n\n을 한 모금 마셨다. 찬바람을 맞은 손이 \n\n조금씩 풀렸다. 그녀\n\n는 책상에 남겨 둔 기록을 다시 펼쳤다\n\n. 기록에는 여전히 설명할 수 없는\n 빈칸이 있었다.\n\n이튿날 구조대가 작은 선착장에 \n도착했다. 구조대원들은 바닥에 장비를 내려놓\n\n고 상황을 물었다.\n\n등대지기와 구조대원은 해\n\n안선을 따라 걸으며\n\n 밤새 남은 흔적을 \n\u3000조사했다. 조수의 높이가 낮아지자 바위\t\n 사이에서 작은 금속 조각이 드러났다. 그 조\n\u3000각에는 선박의 번호가 희미하게 \n\n\n새겨져 있었다.\n\n모든 기록을 정리한 뒤 윤서는 마지막 페이\n지에 날짜를 적었다. 그날의 보고서는 평소보\n\n\n다 두 장이나 길었다.";
+  auto tidy=TidyProcess(broken,TidyOptions{},nullptr);
+  for(const auto* word:{U"덜컹거렸다.",U"볼륨을",U"잡음 사이로",U"그 조각에는"})
+   assert(tidy.find(word)!=U::npos);
+  for(auto mode:{Mode::Full,Mode::Smart}){
+   for(int variant=0;variant<2;++variant){
+    U src=broken;
+    if(variant){auto at=src.find(U"잡\t\n");assert(at!=U::npos);src.insert(at+2,1,0x200b);}
+    std::vector<int> map;Stats st;auto out=RestoreDocument(src,{},mode,nullptr,&map,&st);
+    assert(!st.rejected&&restore_fixed::sameText(src,out));
+    assert(out==RestoreDocument(src,{},mode,nullptr,nullptr));
+    assert(map.size()==out.size()&&std::is_sorted(map.begin(),map.end()));
+    assert(std::count(out.begin(),out.end(),0x200b)==std::count(src.begin(),src.end(),0x200b));
+    assert(out.find(U"덜컹거렸다.")!=U::npos&&out.find(U"볼륨을")!=U::npos&&out.find(U"그 조각에는")!=U::npos);
+    if(!variant)assert(out.find(U"잡음 사이로")!=U::npos);
+   }
+  }
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
 

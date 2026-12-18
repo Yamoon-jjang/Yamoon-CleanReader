@@ -74,8 +74,8 @@ inline bool innerEnd(V t){
     }
     return false;
 }
-template<class Cross,class Alone>
-inline std::vector<Edit> find(const U& s,Cross cross,Alone alone){
+template<class Cross,class Alone,class Padded>
+inline std::vector<Edit> find(const U& s,Cross cross,Alone alone,Padded padded){
     std::vector<Row> r;std::vector<Edit> out;bool bar=false;
     for(size_t a=0;a<s.size();){
         size_t n=s.find(U'\n',a);if(n==U::npos)n=s.size();size_t x=a,y=n;int l=0,t=0;
@@ -139,7 +139,19 @@ inline std::vector<Edit> find(const U& s,Cross cross,Alone alone){
             char32_t x=s[r[j].y-1],y=s[r[j+1].x];const int l=r[j].trail,m=r[j+1].lead;bool space=false;
             if(kind[j]==1)space=false;
             else if(east(x)||east(y)||in(x,U"，、"))space=(hg(x)||hg(y)||lat(x)||lat(y))&&l+m>0;
-            else if(l+m==1)space=true;
+            else if(l+m==1){
+                space=true;
+                if(hg(x)&&hg(y)){
+                    bool padding=false,normalSpace=false;
+                    for(size_t z=r[j].y;z<r[j+1].x;++z){
+                        padding|=s[z]==U'\t'||s[z]==0x3000;
+                        normalSpace|=s[z]==U' ';
+                    }
+                    // Only a previously accepted Korean join with a single layout pad.
+                    // Leave ordinary word spaces and the non-whitespace characters untouched.
+                    if(padding&&!normalSpace&&padded(last(j),first(j+1),text(j+1),s,r[j].y-last(j).size(),charCut,bound(first(j+1))))space=false;
+                }
+            }
             else if(hg(x)&&hg(y)){
                 const U p=last(j),q=first(j+1);
                 if(l+m==0&&charCut)space=!bound(q)&&!cross(p,q)&&alone(p)&&alone(q)&&p.size()>1&&q.size()>1;
