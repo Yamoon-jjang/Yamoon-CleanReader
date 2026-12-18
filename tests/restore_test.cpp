@@ -60,5 +60,36 @@ int main(){
   assert(output==formatRecoveredSentences(e,true).text+U"\n\n\n"+formatRecoveredSentences(z,true).text+U"\n\n\n"+formatRecoveredSentences(j,true).text+U"\n\n\n"+formatRecoveredSentences(process(many,mode),true).text);
   assert(invariant(multilingual,output)&&std::is_sorted(map.begin(),map.end()));
  }
+ // v2.7.1: real-world style broken clauses, arbitrary gaps and quote protection.
+ {
+ U a=U"그는 오래된 지도에 그려진 길을 찾아 깊은 숲으로",b=U"천천히 걸음을 옮겼다.";
+ U c=U"오래된 나무들 사이에서 발견한 희미한 불빛을",d=U"지켜보며 조심스럽게 다가갔다.";
+ for(int n:{1,2,3,6}){
+  U gap(n,U'\n'),input=a+gap+b+U"\n\n"+c+gap+d;
+  for(auto m:{Mode::Full,Mode::Smart}){
+   auto r=RestoreDocument(input,{},m,nullptr,nullptr);
+   assert(r.find(a+U" "+b)!=U::npos&&r.find(c+U" "+d)!=U::npos);
+   check(input,m);
+  }
+  if(n>=2){auto r=TidyProcess(input,{},nullptr);assert(r.find(a+U" "+b)!=U::npos&&r.find(c+U" "+d)!=U::npos);}
+ }
+ U quotedGap=U"“나는 오래전부터 당신에게 꼭 전하고 싶었던 이야기를\n\n지금 이 자리에서 모두 털어놓으려 합니다. 하지만 시간이 없군요.”\n\n그녀는 잠시 침묵했다.";
+ for(auto m:{Mode::Full,Mode::Smart}){
+  auto r=RestoreDocument(quotedGap,{},m,nullptr,nullptr);
+  assert(r.find(U"이야기를 지금")!=U::npos&&r.find(U"합니다. 하지만")!=U::npos);
+ }
+ U quotedRows=U"“그는 잠시 멈췄다.\n나는 기다렸다. 시간이 흘렀다.\n드디어 돌아왔다.”";
+ assert(formatRecoveredSentences(apply(quotedRows,{},true),true).text==quotedRows);
+ U uniformBase;for(int k=0;k<4;++k)uniformBase+=U"민수는 산길에 도착했다.\n그는 산길을 따라 걸었다.\n그는 산길 주위를 살폈다.\n한편 지연은 강에 도착했다.\n지연은 강물을 바라보았다.\n그녀는 강물 소리를 들었다.\n";
+ for(auto m:{Mode::Full,Mode::Smart}){
+  auto expected=RestoreDocument(uniformBase,{},m,nullptr,nullptr);
+  for(int n:{2,3}){U broken;for(auto ch:uniformBase){broken+=ch;if(ch==U'\n')broken.append(n-1,U'\n');}
+   auto out=RestoreDocument(broken,{},m,nullptr,nullptr);
+   while(!out.empty()&&out.back()==U'\n')out.pop_back();
+   U expect=expected;while(!expect.empty()&&expect.back()==U'\n')expect.pop_back();
+   assert(out==expect);}
+ }
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
+
