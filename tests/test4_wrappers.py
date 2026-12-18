@@ -26,10 +26,10 @@ for x in controls:
     assert run(new,x)==run(old,x),(x,run(new,x),run(old,x))
     count+=1
 for x in ['[[\n     新作 1권\n]]','[아직 끝나지 않고\n…….]']:
-    for op in ('--preserve','--join1','--space1','--space2','--no-collapse'):
+    for op in ('--join1','--space1','--space2','--no-collapse'):
         assert run(new,x,op)==run(old,x,op),(x,op)
         count+=1
-for opt in ('--blank1','--junk'):
+for opt in ('--blank1','--junk','--preserve'):
     for x,expected in [('[[\n     新作 1권\n]]','[[新作 1권]]'),('[아직 끝나지 않고\n…….]','[아직 끝나지 않고…….]')]:
         assert run(new,x,opt).strip()==expected,(opt,x,run(new,x,opt))
         count+=1
