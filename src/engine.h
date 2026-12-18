@@ -62,5 +62,6 @@ struct TidyReport {
 };
 
 // outMap(선택): 결과의 각 글자가 원본 in의 몇 번째 글자에서 왔는지 (원본↔결과 위치 연동용)
+size_t TidyMixedBreaks(const std::u32string& s);  // 불규칙하게 끊긴 문장의 이음 자리 수 (복구 모드의 판단용)
 std::u32string TidyProcess(const std::u32string& in, const TidyOptions& opt, TidyReport* rep,
                            std::vector<int>* outMap = nullptr);
