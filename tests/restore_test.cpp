@@ -186,6 +186,16 @@ int main(){
  U normal=U"彼女は窓を開けた。\n\n雨が降った。";
  auto out=TidyProcess(normal,{},nullptr);assert(out.find(U"開けた。\n\n雨")!=U::npos);
  }
+ // 일정 폭으로 잘린 글(줄마다 빈 줄 포함)은 문장 중간 끊김이 남지 않고, 문장마다 빈 줄인 글은 이 경로를 타지 않음
+ for(auto sep:{U"\n",U"\n\n"}){
+  U prose=U"바닷가 마을의 작은 우체국에는 창구가 하나뿐이었다. 민서는 매일 아침 그 창구를 열고 먼지를 털었다. 편지를 부치러 오는 사람은 하루에 서너 명이 전부였다. 그래도 그녀는 한 번도 문을 늦게 연 적이 없었다. 그날은 비가 조금 내리고 있었다. 낡은 우산을 든 노인이 천천히 안으로 들어왔다. 손에는 빛이 바랜 봉투 한 장이 들려 있었다.",cut;prose+=U" "+U(prose);
+  for(size_t i=0;i<prose.size();i+=16){U l=prose.substr(i,16);while(!l.empty()&&l.back()==U' ')l.pop_back();while(!l.empty()&&l.front()==U' ')l.erase(0,1);if(!cut.empty())cut+=sep;cut+=l;}
+  assert(restore_fixed::widthCut(cut));
+  for(auto mode:{Mode::Full,Mode::Smart}){std::vector<int> map;auto out=RestoreDocument(cut,{},mode,nullptr,&map);
+   assert(restore_fixed::measure(out).open<=2&&restore_fixed::measure(cut).open>=15&&invariant(cut,out)&&map.size()==out.size());
+   assert(RestoreDocument(cut,{},mode,nullptr,nullptr)==out);}
+ }
+ assert(!restore_fixed::widthCut(U(U"비가 왔다.\n\n문을 열었다.\n\n그는 웃었다.\n\n밤이 깊었다.\n\n불을 껐다.\n\n잠이 들었다.\n\n새가 울었다.\n\n아침이 왔다.\n\n길을 나섰다.\n\n해가 떴다.\n\n바람이 불었다.")));
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
 
