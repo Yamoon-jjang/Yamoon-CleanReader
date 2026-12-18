@@ -75,7 +75,7 @@
 | **지능형 복구** | 되풀이되는 파괴 패턴과 앞뒤 문맥의 근거가 뚜렷한 곳을 우선 복구 | 멀쩡한 문단과 망가진 구간이 섞인 글, 일부러 짧게 쓴 줄이 있는 글 |
 
 - 한국어 · 중국어 · 일본어 · 영어 글의 문장 끝 · 대사 · 장면 · 회차 제목 · 목록을 살펴 문단을 다시 짭니다.
-- 옛 모바일 글처럼 **일정 폭으로 잘려 문장 중간이 끊긴 글**은 일반 정리가 더 잘 맞는 경우가 많으니 먼저 일반 정리로 열어 보세요.
+- 일정한 폭으로 잘려 문장 중간이 끊긴 한국어 글도 잇습니다. 다만 폭으로 잘리기만 한 글이라면 옵션을 고를 수 있는 일반 정리를 먼저 권합니다.
 - 일반 정리와는 따로 움직입니다. 켜 둔 동안 일반 정리 옵션은 쉬고, 끄면 고르던 옵션 그대로 돌아옵니다.
 - 여러 파일 변환 · 합치기에서도 파일마다 따로 판단하고, 오래 걸리면 지난 시간과 진행 표시가 나옵니다.
 
@@ -209,7 +209,7 @@
 Instead of blindly removing line breaks, it first analyzes how the whole file breaks its lines, then cleans it accordingly.
 
 - **Paragraph restoration** — detects blank-line, hard-wrapped, fixed-width (old mobile TXT), single-line and list-style text; keeps multi-line dialogue together and leaves poems, lyrics and letters intact
-- **Destroyed-paragraph recovery** — a separate engine for text whose original paragraphs are no longer recognizable (for example, a blank line after every sentence or every few lines); for text cut at a fixed width, try the normal cleanup first. **Full** recovery checks the whole file; **Smart** recovery is more conservative and suits files that mix intact and broken parts. It works independently of the normal cleanup options and focuses on rebuilding paragraphs, so final formatting is still less polished than normal cleanup — keep the original file
+- **Destroyed-paragraph recovery** — a separate engine for text whose original paragraphs are no longer recognizable (for example, a blank line after every sentence or every few lines). Korean text cut at a fixed width is handled too, though normal cleanup with its full options is the better first choice there. **Full** recovery checks the whole file; **Smart** recovery is more conservative and suits files that mix intact and broken parts. It works independently of the normal cleanup options and focuses on rebuilding paragraphs, so final formatting is still less polished than normal cleanup — keep the original file
 - **Keep original paragraphs** — repairs only clearly broken lines and spaces inside words, leaving the original line breaks and blank lines as they are
 - **Chapter detection** — finds chapter titles even when buried inside a single long line, recognizes numbered headings without a unit word (`【Arc】01`, `01｜Title`) when the same pattern repeats in order through the whole text, and builds a table of contents
 - **Chapter titles** — joins a subtitle that fell onto the next line, always separates titles from the text with a blank line, and can optionally unify chapter numbering in the text's own language (`제N화` for Korean, `第N章`/`第N話` for Chinese/Japanese, `Chapter N` for English) and frame titles with fixed-length dotted rules that fit on a phone screen or `【 】`; titles are highlighted in reading mode

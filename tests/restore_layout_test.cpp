@@ -1,3 +1,4 @@
+#include "../src/engine.cpp"  // RestoreDocument가 일반 엔진 결과와 견주므로 함께 빌드
 #include "../src/restore_adapter.h"
 #include <cassert>
 #include <iostream>
