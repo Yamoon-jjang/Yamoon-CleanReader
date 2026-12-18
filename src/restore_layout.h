@@ -14,10 +14,20 @@ inline bool layoutAbbrev(V t,size_t p){
 inline bool layoutSentenceStart(char32_t c){
     return proseChar(c)||digit(c)||polishClose(c)||c==U'"'||c==39;
 }
+inline bool safeKoreanAngles(V t){
+    size_t a=0;
+    while((a=t.find_first_of(U"<>",a))!=V::npos){
+        if(t[a]!=U'<')return false;
+        size_t b=t.find(U'>',a+1);if(b==V::npos||b-a>90)return false;
+        V inside=t.substr(a+1,b-a-1);bool east=false;
+        for(auto c:inside){east|=hg(c)||han(c)||kana(c);if(c==U'<'||c==U'='||c==U'/'||c==U'\\')return false;}
+        if(!east)return false;a=b+1;
+    }return true;
+}
 inline bool layoutEligible(V t,const chapseries::Series& series,size_t indent){
     if(t.empty()||indent>=4||heading(t)||foreignHeading(t)||series.match(U(t))||chapseries::endMarker(U(t)))return false;
     if(prefix(t,{U"- ",U"* ",U"• ",U"· ",U"※",U"◆",U"■",U"#",U"//",U"　",U"\t"}))return false;
-    if(t.find_first_of(U"\t\u200B\u200C\u200D\uFEFF|=<>\\")!=V::npos||
+    if(t.find_first_of(U"\t|=\\")!=V::npos||!safeKoreanAngles(t)||
         t.find(U"://")!=V::npos||t.find(U"www.")!=V::npos||t.find(U"@")!=V::npos)return false;
     size_t n=0;while(n<t.size()&&digit(t[n]))++n;
     if(n&&n<t.size()&&V(U".):、").find(t[n])!=V::npos)return false;
@@ -54,11 +64,12 @@ inline std::vector<Edit> recoverySentenceEdits(const U& s){
             }
             if(!stack.empty()&&c==stack.back()){stack.pop_back();continue;}
             if(c==U'"'){stack+=c;continue;}
+            if(c==U'<'){stack+=U'>';continue;}
             if(auto close=polishClose(c)){stack+=close;continue;}
             if(polishCloser(c)){valid=false;break;}
             if(!term(c)||c==U'…'||c==U'⋯'||!stack.empty())continue;
             if(c==U'.'&&((i&&t[i-1]==U'.')||(i+1<t.size()&&t[i+1]==U'.')||layoutAbbrev(t,i)))continue;
-            size_t q=i+1;while(q<t.size()&&term(t[q]))++q;
+            size_t q=i+1;while(q<t.size()&&(term(t[q])||chapseries::invisible(t[q])))++q;
             size_t k=q;while(k<t.size()&&t[k]==U' ')++k;
             if(k>=t.size()||!layoutSentenceStart(t[k])){i=q-1;continue;}
             // Adjacent Korean/CJK sentences need no preexisting space.
@@ -73,6 +84,25 @@ inline std::vector<Edit> recoverySentenceEdits(const U& s){
     }
     return edits;
 }
+inline Result formatLegacySpacing(Result recovered,bool wantmap){
+    auto& s=recovered.text;auto rows=polishRows(s);if(rows.empty())return recovered;
+    std::vector<Edit> edits;
+    if(rows.front().a>0)edits.push_back({0,rows.front().a,U""});
+    for(auto r:rows){
+        V t(s.data()+r.x,r.y-r.x);
+        // Legacy alignment is not semantic spacing, except for structured rows.
+        if(t.find_first_of(U"\t|=\\")!=V::npos||t.find(U"://")!=V::npos||!safeKoreanAngles(t))continue;
+        if(r.x>r.a)edits.push_back({r.a,r.x,U""});
+        for(size_t j=r.x;j<r.y;){if(s[j]!=U' '){++j;continue;}size_t a=j;while(j<r.y&&s[j]==U' ')++j;
+            if(j-a>1)edits.push_back({a,j,U" "});}
+        if(r.b>r.y)edits.push_back({r.y,r.b,U""});
+    }
+    if(rows.back().b<s.size())edits.push_back({rows.back().b,s.size(),U"\n"});
+    if(edits.empty())return recovered;
+    auto out=remapRecoveryStage(apply(s,edits,wantmap),recovered,s,wantmap);
+    if(out.stats.rejected)return recovered;
+    out.stats=recovered.stats;out.stats.edits+=int(edits.size());return out;
+}
 inline Result formatRecoveredSentences(Result recovered,bool wantmap){
     if(recovered.stats.rejected||recovered.text.empty())return recovered;
     auto edits=recoverySentenceEdits(recovered.text);if(edits.empty())return recovered;
@@ -83,4 +113,5 @@ inline Result formatRecoveredSentences(Result recovered,bool wantmap){
     out.stats=recovered.stats;out.stats.edits+=int(edits.size());return out;
 }
 }
+
 
