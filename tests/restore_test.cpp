@@ -102,10 +102,20 @@ int main(){
  int width=0;for(auto c:lead)width+=hg(c)||han(c)?2:1;
  assert(width<65);lead.append(65-width,U' ');
  for(int k=0;k<120;++k)legacy+=lead+U"\n조심스럽게 걸어갔다. 나무 사이에는 등불이 흔들리고 있었다.\n";
+ // Short suffix inside an actually measured physical wrap, plus a
+ // padded continuation with extra blank rows and a genuine scene boundary.
+ U cutLead=U"  그는 오래된 지도에 그려진 길을 찾아 소리를 질러 댔";
+ int cutWidth=0;for(auto c:cutLead)cutWidth+=hg(c)||han(c)?2:1;
+ assert(cutWidth<=65);cutLead.insert(6,65-cutWidth,U' ');
+ legacy+=cutLead+U"\n다.\n"+lead+U"\n\n\n조심스럽게 걸어갔다.\n"+
+         U"  그날의 일은 여기서 끝났다.\n\n\n제2화 새 길\n";
  assert(legacyFixedWidthDocument(legacy));
  for(auto m:{Mode::Full,Mode::Smart}){
    auto r=RestoreDocument(legacy,{},m,nullptr,nullptr);
    assert(r!=legacy&&invariant(legacy,r)&&r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
+   assert(r.find(U"질러 댔다.")!=U::npos);
+   assert(r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
+   assert(r.find(U"끝났다.\n\n\n제2화")!=U::npos);
  }
  }
  // Mixed scripts, protected grapheme clusters, nested wrappers, and symbol rows.
