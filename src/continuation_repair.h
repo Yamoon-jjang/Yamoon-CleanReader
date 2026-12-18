@@ -1,0 +1,105 @@
+#pragma once
+// Shared, pure evidence-only whitespace candidates. No engine calls or settings.
+// Only clear Korean prose continuations; structural and uncertain rows remain intact.
+#include <string>
+#include <string_view>
+#include <vector>
+#include <algorithm>
+#include "chapter_series.h"
+namespace continuation_repair {
+using U=std::u32string; using V=std::u32string_view;
+struct Gap {size_t a,b;};
+struct Row {size_t a,x,y,b;int ko,spaces;};
+inline bool ws(char32_t c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';}
+inline bool hg(char32_t c){return c>=0xac00&&c<=0xd7a3;}
+inline bool ends(V a,V b){return a.size()>=b.size()&&a.substr(a.size()-b.size())==b;}
+inline bool starts(V a,V b){return a.size()>=b.size()&&a.substr(0,b.size())==b;}
+inline bool anyEnd(V a,std::initializer_list<V> xs){for(V x:xs)if(ends(a,x))return true;return false;}
+inline bool anyStart(V a,std::initializer_list<V> xs){for(V x:xs)if(starts(a,x))return true;return false;}
+inline bool terminal(V t){
+ while(!t.empty()&&V(U"\"'”’」』）)]】").find(t.back())!=V::npos)t.remove_suffix(1);
+ return !t.empty()&&anyEnd(t,{U".",U"!",U"?",U"…",U"。",U"！",U"？",U"⋯"});
+}
+inline bool structural(V t,const chapseries::Series& series){
+ if(t.empty()||series.match(U(t))||chapseries::endMarker(U(t)))return true;
+ if(anyStart(t,{U"제목",U"목차",U"프롤로그",U"에필로그",U"작가의 말",U"후기",U"외전",U"Chapter",U"제 ",U"※",U"◆",U"■",U"●",U"★",U"- ",U"* ",U"• ",U"[",U"【",U"{",U"<",U"#",U"http",U"www."}))return true;
+ if(t.find_first_of(U"\t|=<>\\\u200b\u200c\u200d\ufeff")!=V::npos)return true;
+ auto col=t.find_first_of(U":：");if(col!=V::npos&&col<16)return true;
+ size_t k=t.front()==U'제'?1:0;while(k<t.size()&&t[k]==U' ')++k;size_t a=k;
+ while(k<t.size()&&t[k]>=U'0'&&t[k]<=U'9')++k;
+ return k>a&&k<t.size()&&V(U"화장편권회.:)").find(t[k])!=V::npos;
+}
+inline bool shift(V t){return anyStart(t,{U"한편 ",U"그 시각 ",U"다음 날 ",U"이튿날 ",U"며칠 후 ",U"며칠 뒤 ",U"그로부터 ",U"그날 밤 ",U"반면 "});}
+inline bool quoteStart(V t){return !t.empty()&&V(U"\"'“‘「『").find(t.front())!=V::npos;}
+inline bool quoteEnd(V t){return !t.empty()&&V(U"\"'”’」』").find(t.back())!=V::npos;}
+inline bool apostrophe(V t,size_t j){auto letter=[](char32_t c){return (c>=U'a'&&c<=U'z')||(c>=U'A'&&c<=U'Z')||(c>=U'0'&&c<=U'9');};
+ return j>0&&j+1<t.size()&&letter(t[j-1])&&letter(t[j+1]);}
+inline bool quoteScan(V t,U& stack){
+ for(size_t j=0;j<t.size();++j){auto c=t[j];
+  if((c==U'\''||c==U'’')&&apostrophe(t,j))continue;
+  if((c==U'\''||c==U'’')&&(stack.empty()||stack.back()!=c)&&j>0&&
+     ((t[j-1]>=U'a'&&t[j-1]<=U'z')||(t[j-1]>=U'A'&&t[j-1]<=U'Z'))&&
+     (j+1==t.size()||ws(t[j+1])))continue;
+  if(!stack.empty()&&stack.back()==c){stack.pop_back();continue;}
+  auto n=V(U"\"'“‘「『").find(c);
+  if(n!=V::npos){if(stack.size()>=8)return false;stack+=V(U"\"'”’」』")[n];}
+  else if(V(U"”’」』").find(c)!=V::npos)return false;
+ }return true;
+}
+inline bool grammatical(V t,V next){
+ if(t.empty()||next.empty()||terminal(t))return false;
+ if(anyEnd(t,{U",",U"，",U"、"}))return true;
+ // Do not regard a bare Korean final syllable as evidence unless the row
+ // contains several words. Strong inflections and particles at its edge.
+ size_t a=t.size();while(a&&hg(t[a-1]))--a;V w=t.substr(a);
+ if(w.empty())return anyEnd(t,{U")",U"）"})&&anyStart(next,{U"사람으로",U"출신으로",U"에서 ",U"의 ",U"은 ",U"는 "});
+ if(anyEnd(w,{U"하면서",U"하였으며",U"지만",U"으며",U"으로",U"에게",U"에서",U"까지",U"처럼",U"보다",U"은후",U"은 후",U"한후",U"한 후",U"한테",U"하고",U"라고",U"이러한",U"그러한",U"위한",U"대한",U"강한",U"있는",U"없는",U"라는",U"했던",U"하는",U"된",U"진"}))return true;
+ if(w==U"큰"||w==U"작은"||w==U"새로운"||w==U"낡은"||w==U"어떤")return true;
+ if(w.size()>=2&&anyEnd(w,{U"의",U"과",U"와",U"을",U"를",U"에",U"로",U"고",U"며",U"한"}))return true;
+ return w==U"의"&&a>0&&V(U")）").find(t[a-1])!=V::npos;
+}
+inline std::vector<Gap> find(const U& s,bool includeSingle){
+ std::vector<Row> rows;auto series=chapseries::detect(s);
+ for(size_t a=0;a<s.size();){size_t b=s.find(U'\n',a);if(b==U::npos)b=s.size();size_t x=a,y=b;while(x<y&&ws(s[x]))++x;while(y>x&&ws(s[y-1]))--y;
+  if(x<y){int ko=0,sp=0;for(size_t j=x;j<y;++j){ko+=hg(s[j]);sp+=s[j]==U' '&&(j==x||s[j-1]!=U' ');}rows.push_back({a,x,y,b,ko,sp});}a=b==s.size()?b:b+1;}
+ auto text=[&](size_t i){return V(s).substr(rows[i].x,rows[i].y-rows[i].x);};
+ std::vector<char> candidate(rows.size()),openQuote(rows.size()),validQuote(rows.size());
+ for(size_t i=0;i+1<rows.size();++i){
+  auto a=rows[i],b=rows[i+1];V x=text(i),y=text(i+1);
+  if(a.ko<12||a.spaces<3||b.ko<4||a.x-a.a>=2||b.x-b.a>=2||structural(x,series)||structural(y,series)||shift(y)||quoteStart(y)||quoteEnd(x)||terminal(x))continue;
+  if(grammatical(x,y))candidate[i]=1;
+  else if(a.ko>=20&&anyEnd(x,{U"가",U"이",U"은",U"는"})&&terminal(y))candidate[i]=2;
+ }
+ // Matched multiline quotation only; never join two separately quoted rows.
+ for(size_t i=0;i<rows.size();++i){
+  V x=text(i);if(!quoteStart(x)||structural(x,series))continue;U stack;
+  if(!quoteScan(x,stack)||stack.empty())continue;
+  size_t end=i;for(size_t j=i+1;j<rows.size()&&j<=i+12;++j){
+   if(structural(text(j),series)||quoteStart(text(j))||!quoteScan(text(j),stack))break;
+   if(stack.empty()){end=j;break;}
+  }
+  if(end>i){for(size_t j=i;j<end;++j){openQuote[j]=1;validQuote[j]=1;}i=end;}
+ }
+ std::vector<Gap> out;
+ for(size_t i=0;i+1<rows.size();++i){
+  if(!candidate[i])continue;auto a=rows[i],b=rows[i+1];V x=text(i),y=text(i+1);
+  bool blank=false;int n=0;for(size_t j=a.y;j<b.x;++j)if(s[j]==U'\n')++n;blank=n>1;
+  if(!blank&&!includeSingle){
+      bool localGap=false;for(size_t j=i>6?i-6:0;j+1<rows.size()&&j<=i+6;++j)if(candidate[j]){
+          int g=0;for(size_t k=rows[j].y;k<rows[j+1].x;++k)g+=s[k]==U'\n';
+          if(g>1){localGap=true;break;}
+      }
+      if(!localGap)continue;
+  }
+  if(quoteStart(x)&&!validQuote[i]){U stack;if(!quoteScan(x,stack)||!stack.empty())continue;}
+  // More than one nearby syntactic continuation, original trailing space
+  // or a sufficiently long prose clause ending in a clear dependency.
+  int nearby=0;for(size_t j=i>6?i-6:0;j<std::min(rows.size(),i+7);++j)nearby+=candidate[j];
+  bool strong=a.ko>=22&&a.spaces>=5&&b.ko>=5&&(terminal(y)||grammatical(y,i+2<rows.size()?text(i+2):V{}));
+  if(nearby<2&&!strong&&!openQuote[i])continue;
+  if(candidate[i]==2&&(nearby<3||(!blank&&!includeSingle&&a.y==a.b)))continue;
+  out.push_back({a.y,b.x});
+ }
+ return out;
+}
+}
