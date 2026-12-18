@@ -25,9 +25,16 @@ inline bool layoutEligible(V t,const chapseries::Series& series,size_t indent){
     size_t letters=0;for(auto c:t)letters+=proseChar(c);return letters>=4;
 }
 inline std::vector<Edit> recoverySentenceEdits(const U& s){
-    auto rows=polishRows(s);auto series=chapseries::detect(s);std::vector<Edit> edits;
+    auto rows=polishRows(s);auto series=chapseries::detect(s);std::vector<Edit> edits; U carriedQuote;size_t carriedRows=0;
     for(auto r:rows){
         V t(s.data()+r.x,r.y-r.x);
+        // A physical row in a multiline quotation must never be split as
+        // ordinary narration. Reset on malformed/structural boundaries.
+        if(carriedRows>=12||heading(t)||foreignHeading(t)||series.match(U(t))||prefix(t,{U"***",U"※",U"◆",U"■"})){carriedQuote.clear();carriedRows=0;}
+        bool inside=!carriedQuote.empty();
+        if(!continuation_repair::quoteScan(t,carriedQuote))carriedQuote.clear();
+        if(!carriedQuote.empty())++carriedRows;else carriedRows=0;
+        if(inside||!carriedQuote.empty())continue;
         if(!layoutEligible(t,series,r.x-r.a))continue;
         // A malformed quotation/bracket row is left as-is, rather than making
         // ambiguous splits. Valid quotations are tracked without changing glyphs.
@@ -76,3 +83,4 @@ inline Result formatRecoveredSentences(Result recovered,bool wantmap){
     out.stats=recovered.stats;out.stats.edits+=int(edits.size());return out;
 }
 }
+
