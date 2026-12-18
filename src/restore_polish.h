@@ -102,6 +102,7 @@ inline std::vector<Edit> recoveryPolishEdits(const U& s){
         if(asciiIndent&&((plain&&((t.size()>=8&&completed)||(t.size()>=16&&paragraphStart)))||shortDialogue))edits.push_back({r.a,r.x,U""});
         if(!plain)continue;
         Lang lang=language(t);if(lang==Lang::Unknown)continue;
+        int repeatedSpaces=0;for(size_t k=r.x;k+1<r.y;++k)if(s[k]==U' '&&s[k+1]==U' '&&(k==r.x||s[k-1]!=U' '))++repeatedSpaces;
         for(size_t j=r.x+1;j<r.y;){
             if(s[j]!=U' '){++j;continue;}size_t a=j;while(j<r.y&&s[j]==U' ')++j;
             if(j==r.y)break;
@@ -110,7 +111,7 @@ inline std::vector<Edit> recoveryPolishEdits(const U& s){
                 size_t k=j+1;while(k<r.y&&s[k]==U' ')++k;
                 remove=k==r.y||k!=j+1||polishCloser(s[k])||s[k]==U'"'||term(s[k]);
             }
-            bool collapse=j-a==2&&((proseChar(x)&&proseChar(y))||(term(x)&&proseChar(y)));
+            bool collapse=(j-a==2||(j-a>2&&repeatedSpaces>=3&&lang==Lang::Korean))&&((proseChar(x)&&proseChar(y))||(term(x)&&proseChar(y)));
             if(remove)edits.push_back({a,j,U""});else if(collapse)edits.push_back({a,j,U" "});
         }
     }
@@ -124,3 +125,4 @@ inline Result remapRecoveryStage(Result out,const Result& stage,const U& raw,boo
     }
     return out;
 }
+
