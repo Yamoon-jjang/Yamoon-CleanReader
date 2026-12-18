@@ -32,6 +32,12 @@ inline Rows measure(const std::u32string& s,bool chars=false){
 inline bool widthCut(const Rows& r){
     return r.rows>=10&&r.hangul*10>=r.rows*8&&r.full>=8&&r.full*100>=r.rows*45&&r.over*100<=r.rows*3&&r.fullOpen*100>=r.full*60;
 }
+// 전각 공백까지 공백으로 보고 글자가 모두 같은지 확인
+inline bool sameText(const std::u32string& a,const std::u32string& b){
+    auto sp=[](char32_t c){return paragraph_restore::ws(c)||c==0x3000||c==0xa0||c==0x2028||c==0x2029||c==0x85||c==0x0b||c==0x0c||(c>=0x2000&&c<=0x200a)||c==0x202f;};
+    size_t i=0,j=0;for(;;){while(i<a.size()&&sp(a[i]))++i;while(j<b.size()&&sp(b[j]))++j;
+        if(i==a.size()||j==b.size())return i==a.size()&&j==b.size();if(a[i++]!=b[j++])return false;}
+}
 inline bool widthCut(const std::u32string& s){return widthCut(measure(s))||widthCut(measure(s,true));}
 }
 inline std::u32string RestoreDocument(const std::u32string& text, const std::vector<size_t>& bounds,
@@ -47,13 +53,14 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
             const U part=text.substr(a,b-a);
             if(!legacyFixedWidthDocument(part)){
                 const auto before=restore_fixed::measure(part);
-                if(restore_fixed::widthCut(part)){
+                const bool mixed=TidyMixedBreaks(part)>=3;
+                if(mixed||restore_fixed::widthCut(part)){
                     const int left=restore_fixed::measure(r.text).open;
-                    if(left>=3&&left*5>=before.open){
+                    if(mixed?left>=1:(left>=3&&left*5>=before.open)){
                         std::vector<int> m;TidyReport rep;
                         U alt=TidyProcess(part,TidyOptions{},&rep,map?&m:nullptr);
                         const int altLeft=restore_fixed::measure(alt).open;
-                        if(altLeft*2<=left&&invariant(part,alt)&&(!map||m.size()==alt.size())){
+                        if((mixed?altLeft*4<=left*3:altLeft*2<=left)&&restore_fixed::sameText(part,alt)&&(!map||m.size()==alt.size())){
                             r.text=std::move(alt);r.map=std::move(m);
                             r.stats.joined=r.stats.edits=std::max(1,before.open-altLeft);r.stats.rejected=false;
                         }

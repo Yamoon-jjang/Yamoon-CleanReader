@@ -5093,6 +5093,12 @@ static S fixDetachedWrappers(const S& in,std::vector<int>& perm) {
 }
 #include "continuation_repair.h"
 #include "normal_fragment_repair.h"
+#include "mixed_break_repair.h"
+static std::vector<mixed_break::Edit> mixedBreaks(const std::u32string& s){
+    return mixed_break::find(s,[](const S& a,const S& b){return repairStrictCross(a,b)||repairLexicalCross(a,b);},
+                             [](const S& w){return repairStandaloneShape(w);});
+}
+size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
        !opt.deleteLines.empty()||!opt.regexDeleteLines.empty())
@@ -5104,6 +5110,8 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         if(opt.blankMode==0){
             const S& src=perm.empty()?inRaw:fixed;
             auto chars=continuation_repair::characterRows(src);
+            auto runs=mixed_break::characterRuns(src);
+            chars.insert(chars.end(),runs.begin(),runs.end());
             auto shortRows=continuation_repair::fixedShortRows(src);
             chars.insert(chars.end(),shortRows.begin(),shortRows.end());
             auto eastFragments=normalEastFragmentGaps(src);
@@ -5114,6 +5122,17 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
                 auto copy=[&](size_t end){for(;at<end;++at){next+=src[at];map.push_back(perm.empty()?int(at):perm[at]);}};
                 for(auto g:chars)if(g.a>=at){copy(g.a);at=g.b;}
                 copy(src.size());fixed.swap(next);perm.swap(map);gapJoined=true;
+            }
+            const S& now=perm.empty()?inRaw:fixed;
+            auto mixed=mixedBreaks(now);
+            if(!mixed.empty()){
+                S next;std::vector<int> map;size_t at=0;
+                auto put=[&](char32_t c,size_t i){next+=c;map.push_back(perm.empty()?int(i):perm[i]);};
+                for(auto& g:mixed){for(;at<g.a;++at)put(now[at],at);
+                    size_t k=g.a;for(char32_t c:g.sep){if(c!=U' ')while(k<g.b&&now[k]!=c)++k;put(c,k<g.b?k:g.a);if(c!=U' ')++k;}
+                    at=g.b;}
+                for(;at<now.size();++at)put(now[at],at);
+                fixed.swap(next);perm.swap(map);gapJoined=true;
             }
         }
         const S& src=perm.empty()?inRaw:fixed;
