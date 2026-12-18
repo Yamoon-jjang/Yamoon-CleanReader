@@ -5092,7 +5092,7 @@ static S fixDetachedWrappers(const S& in,std::vector<int>& perm) {
     return out;
 }
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
-    if(opt.joinMode!=0||opt.splitMode==2||opt.spaceMode!=0||!opt.collapseSp||
+    if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
        !opt.deleteLines.empty()||!opt.regexDeleteLines.empty())
         return TidyProcessBase(inRaw,opt,rep,outMap);
     std::vector<int> perm;S fixed=fixDetachedWrappers(inRaw,perm);
