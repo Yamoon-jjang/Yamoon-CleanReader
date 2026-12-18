@@ -5096,7 +5096,35 @@ static S fixDetachedWrappers(const S& in,std::vector<int>& perm) {
 #include "mixed_break_repair.h"
 static std::vector<mixed_break::Edit> mixedBreaks(const std::u32string& s){
     return mixed_break::find(s,[](const S& a,const S& b){return repairStrictCross(a,b)||repairLexicalCross(a,b);},
-                             [](const S& w){return repairStandaloneShape(w);});
+                             [](const S& w){return repairStandaloneShape(w);},
+       [](const S& p,const S& q,std::u32string_view next,const S& src,size_t pos,bool cut,bool bound){
+        // Already accepted joins only. Do not change paragraph decisions, ordinary spaces,
+        // lexical tables, or independent words. Context is bounded to the preceding 240 characters.
+        if(p.empty()||q.empty())return false;
+        bool tense=(p.back()-0xac00)%28==20&&q==U"다"&&next.size()>1&&mixed_break::term(next[1]);
+        if(tense)return true;
+        bool strict=repairStrictCross(p,q);
+        if(bound&&(strict||repairLexicalCross(p,q))&&!repairStandaloneShape(q))return true;
+        if(!cut||!strict||(repairStandaloneShape(p)&&repairStandaloneShape(q)))return false;
+        S w=p+q;
+        if(w.size()>18)return false;
+        size_t start=pos>240?pos-240:0;
+        std::u32string_view local(src.data()+start,pos-start);
+        for(size_t k=p.size()+1;k<=w.size()&&k<=8;++k){
+            S root=w.substr(0,k), tail=w.substr(k);
+            if(k<2||!(repairLex(root)&1)||(!tail.empty()&&!repairNominalTail(tail)))continue;
+            size_t f=local.find(root);
+            while(f!=S::npos&&f+k<=local.size()){
+                if((f>0&&!isHangul(local[f-1]))||(f==0&&start==0)){
+                    size_t end=f+k;while(end<local.size()&&isHangul(local[end]))++end;
+                    S suffix(local.substr(f+k,end-f-k));
+                    if(suffix.empty()||repairNominalTail(suffix))return true;
+                }
+                f=local.find(root,f+1);
+            }
+        }
+        return false;
+       });
 }
 size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
