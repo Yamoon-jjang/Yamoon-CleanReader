@@ -81,7 +81,7 @@ enum {
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
-    ID_RESTORE, ID_RESTORE_MODE, // v2.7.0 TEST1 전용
+    ID_RESTORE, ID_RESTORE_MODE, // v2.7.0 TEST2 전용
     TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -113,7 +113,7 @@ static HWND g_chkRestore, g_cbRestoreMode;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
 static const wchar_t* kVersion = L"2.6.3"; // baseline release identity
-static const wchar_t* kRestoreTestVersion = L"2.7.0 TEST1";
+static const wchar_t* kRestoreTestVersion = L"2.7.0 TEST2";
 static const wchar_t* kDate = L"2026년 12월 17일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
@@ -2368,7 +2368,7 @@ static int g_gen = 0;
 #define WM_APP_OPENFILES (WM_APP + 22)  // 다시 실행해 넘어온 파일 열기
 #define WM_APP_ADVWARN (WM_APP + 23)    // 켤 때 고급 설정에 잘못된 값이 있었음: 창이 뜬 뒤 알림
 static const ULONG_PTR kOpenFilesMagic = 0x59435231;  // "YCR1"
-static const wchar_t* kWndClass = L"TextTidyWnd_RestoreTest1";
+static const wchar_t* kWndClass = L"TextTidyWnd_RestoreTest2";
 // 앞으로 가져오기 (최소화돼 있으면 되살림). 보조 창이 열려 있으면 그 창을.
 static void BringToFront() {
     if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
@@ -2517,9 +2517,9 @@ static void FinishReprocess(ProcJob& j) {
     if (g_preview) { g_metaSrc += L"  ·  앞부분만 표시"; g_metaDst += L"  ·  저장은 전체"; }  // 크기가 함께 보이므로 "큰 파일이라"는 줄임
     g_chips.clear();
     if(j.restore!=paragraph_restore::Mode::Off){
-        g_chips.push_back(j.restore==paragraph_restore::Mode::Full?L"전체 복구 TEST1":L"지능형 복구 TEST1");
+        g_chips.push_back(j.restore==paragraph_restore::Mode::Full?L"전체 복구 TEST2":L"지능형 복구 TEST2");
         g_chips.push_back(std::to_wstring(j.restoreStats.edits)+L"곳 변경");
-        if(j.restoreStats.unsupported)g_chips.push_back(L"한국어 외 구간 원문 보존");
+        if(j.restoreStats.unsupported)g_chips.push_back(L"지원되지 않는 구간 원문 보존");
         if(j.restoreStats.rejected)g_chips.push_back(L"검증 실패 구간 원문 보존");
     }
     if (!g_mergeFiles.empty()) g_chips.push_back(std::to_wstring(g_mergeFiles.size()) + L"개 파일 합침");
@@ -5447,7 +5447,7 @@ static void CreateUI() {
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
         AddTip(g_chkSync, L"클릭 연동", L"원본에서 누른 곳을 결과의 같은 곳에 보여 줌");
-        AddTip(g_chkRestore,L"파괴된 문단 복구 (TEST1)",L"한국어 전용 실험 기능 · 일반 정리 옵션을 적용하지 않음");
+        AddTip(g_chkRestore,L"파괴된 문단 복구 (TEST2)",L"한·중·일·영 실험 기능 · 일반 정리 옵션을 적용하지 않음");
         AddTip(g_cbRestoreMode,L"복구 방식",L"전체: 모든 후보 검사 · 지능형: 반복 파괴 구간 중심");
         AddTip(g_btnFull, L"전체 화면", L"F11");
         FullTip();
@@ -6600,7 +6600,7 @@ static DWORD WINAPI BwThread(LPVOID p) {
                 if (lossy) ob = Encode(rw, E_UTF8BOM, nullptr);
                 if (!WriteAll(j->outs[i], ob)) st = L"실패: 저장할 수 없음";
                 else st = lossy ? L"완료 (UTF-8로 저장: " + wstring(kEncName[senc]) + L"로 못 쓰는 글자 " + std::to_wstring(lossy) + L"개)" : L"완료";
-                if(rs.unsupported)st+=L" · 한국어 외 원문 보존";
+                if(rs.unsupported)st+=L" · 지원되지 않는 원문 보존";
                 if(rs.rejected)st+=L" · 복구 검증 실패 원문 보존";
                 if (!j->notes[i].empty()) st += L" · " + j->notes[i];
             }
@@ -8187,6 +8187,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case ID_SETTINGS:
+            if(ReadRestoreMode()!=paragraph_restore::Mode::Off)return 0;
             OpenAdvSettings();
             return 0;
         case ID_READENC:
@@ -8213,6 +8214,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case ID_BLANK: case ID_JOIN: case ID_SPACE: case ID_SPLIT: case ID_PARASEP: case ID_SCENE: case ID_INDENT: case ID_QUOTE: case ID_ELLIPSIS: case ID_TITLE:
+            if(ReadRestoreMode()!=paragraph_restore::Mode::Off)return 0;
             if (code == CBN_SELCHANGE) {
                 HWND cb = (HWND)lp;
                 if (CbSel(cb) == CbApplied(cb)) return 0;  // 같은 항목을 다시 고름: 다시 정리하지 않음
@@ -8222,6 +8224,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case ID_COLLAPSE: case ID_JUNK: case ID_SYNC: case ID_HANJA:
+            if(id!=ID_SYNC&&ReadRestoreMode()!=paragraph_restore::Mode::Off)return 0;
             if (code == BN_CLICKED || code == BN_DOUBLECLICKED) {
                 HWND t = (HWND)lp;
                 if (id != ID_SYNC && !ConfirmDiscardEdits()) return 0;
@@ -8410,7 +8413,7 @@ void meas::Tick() {
 // (설정·읽던 곳 기록을 여러 창이 서로 덮어쓰지 않게, 번역기의 [클린리더로 열기]도 같은 창으로).
 // 프로그램 폴더와 상관없이 같은 Windows 사용자 안에서 하나. 기존 창을 찾지 못하면 그냥 새로 실행.
 static bool HandOffToRunning() {
-    HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\YamoonCleanReader.RestoreTest1.Single");
+    HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\YamoonCleanReader.RestoreTest2.Single");
     if (!mtx || GetLastError() != ERROR_ALREADY_EXISTS) return false;  // 첫 실행 (핸들은 끝날 때까지 유지)
     CloseHandle(mtx);
     wstring payload;
@@ -8462,12 +8465,12 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     wstring base = d == wstring::npos ? ep : ep.substr(0, d);
     size_t sl = ep.find_last_of(L"\\/");
     wstring dir = sl == wstring::npos ? L"" : ep.substr(0, sl + 1);
-    g_ini = dir + L"YamoonCleanReader_restore_TEST1.ini";
-    g_rulesPath = dir + L"YamoonCleanReader_restore_TEST1_rules.txt";
+    g_ini = dir + L"YamoonCleanReader_restore_TEST2.ini";
+    g_rulesPath = dir + L"YamoonCleanReader_restore_TEST2_rules.txt";
     // 예전 이름(문단 정리기)의 설정·규칙 파일이 있으면 그대로 이어 씀
-    // TEST1: do not import or overwrite production settings.
+    // TEST2: do not import or overwrite production settings.
     (void)base;
-    g_advPath = dir + L"YamoonCleanReader_restore_TEST1_고급설정.ini";  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
+    g_advPath = dir + L"YamoonCleanReader_restore_TEST2_고급설정.ini";  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
     AdvLoad();
 
     HDC sdc = GetDC(nullptr);
