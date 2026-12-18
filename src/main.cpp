@@ -81,7 +81,7 @@ enum {
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
-    ID_RESTORE, ID_RESTORE_MODE, // v2.7.0 TEST4 전용
+    ID_RESTORE, ID_RESTORE_MODE, // v2.7.0 TEST5 전용
     TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -113,7 +113,7 @@ static HWND g_chkRestore, g_cbRestoreMode;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
 static const wchar_t* kVersion = L"2.6.3"; // baseline release identity
-static const wchar_t* kRestoreTestVersion = L"2.7.0 TEST4";
+static const wchar_t* kRestoreTestVersion = L"2.7.0 TEST5";
 static const wchar_t* kDate = L"2026년 12월 17일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
@@ -2517,7 +2517,7 @@ static void FinishReprocess(ProcJob& j) {
     if (g_preview) { g_metaSrc += L"  ·  앞부분만 표시"; g_metaDst += L"  ·  저장은 전체"; }  // 크기가 함께 보이므로 "큰 파일이라"는 줄임
     g_chips.clear();
     if(j.restore!=paragraph_restore::Mode::Off){
-        g_chips.push_back(j.restore==paragraph_restore::Mode::Full?L"전체 복구 TEST4":L"지능형 복구 TEST4");
+        g_chips.push_back(j.restore==paragraph_restore::Mode::Full?L"전체 복구 TEST5":L"지능형 복구 TEST5");
         g_chips.push_back(std::to_wstring(j.restoreStats.edits)+L"곳 변경");
         if(j.restoreStats.unsupported)g_chips.push_back(L"지원되지 않는 구간 원문 보존");
         if(j.restoreStats.rejected)g_chips.push_back(L"검증 실패 구간 원문 보존");
@@ -5461,7 +5461,7 @@ static void CreateUI() {
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
         AddTip(g_chkSync, L"클릭 연동", L"원본에서 누른 곳을 결과의 같은 곳에 보여 줌");
-        AddTip(g_chkRestore,L"파괴된 문단 복구 (TEST4)",L"한·중·일·영 실험 기능 · 일반 정리 옵션을 적용하지 않음");
+        AddTip(g_chkRestore,L"파괴된 문단 복구 (TEST5)",L"한·중·일·영 실험 기능 · 일반 정리 옵션을 적용하지 않음");
         AddTip(g_cbRestoreMode,L"복구 방식",L"전체: 모든 후보 검사 · 지능형: 반복 파괴 구간 중심");
         AddTip(g_btnFull, L"전체 화면", L"F11");
         FullTip();
@@ -8479,12 +8479,12 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     wstring base = d == wstring::npos ? ep : ep.substr(0, d);
     size_t sl = ep.find_last_of(L"\\/");
     wstring dir = sl == wstring::npos ? L"" : ep.substr(0, sl + 1);
-    g_ini = dir + L"YamoonCleanReader_restore_TEST4.ini";
-    g_rulesPath = dir + L"YamoonCleanReader_restore_TEST4_rules.txt";
+    g_ini = dir + L"YamoonCleanReader_restore_TEST5.ini";
+    g_rulesPath = dir + L"YamoonCleanReader_restore_TEST5_rules.txt";
     // 예전 이름(문단 정리기)의 설정·규칙 파일이 있으면 그대로 이어 씀
-    // TEST4: do not import or overwrite production settings.
+    // TEST5: do not import or overwrite production settings.
     (void)base;
-    g_advPath = dir + L"YamoonCleanReader_restore_TEST4_고급설정.ini";  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
+    g_advPath = dir + L"YamoonCleanReader_restore_TEST5_고급설정.ini";  // 고급 설정: 켤 때 한 번 읽음 (없으면 기본값으로 만듦)
     AdvLoad();
 
     HDC sdc = GetDC(nullptr);
