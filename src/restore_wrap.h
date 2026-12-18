@@ -28,11 +28,15 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
     if(lang==Lang::Korean&&v.size()>=48){
         std::vector<int> width(v.size()),localWidth(v.size());
         std::vector<char> indent(v.size()),trail(v.size());
+        int globalHist[161]={};
         for(size_t k=0;k<v.size();++k){
             auto l=v[k];int w=0;
             for(size_t j=l.a;j<l.b;++j){auto c=s[j];w+=hg(c)||(c>=0x3000&&c<=0x9fff)||(c>=0xff01&&c<=0xff60)?2:1;}
-            width[k]=w;indent[k]=(l.x-l.a==2);trail[k]=l.y<l.b;
+            width[k]=w;if(w>=48&&w<=160)++globalHist[w];indent[k]=(l.x-l.a==2);trail[k]=l.y<l.b;
         }
+        int globalWidth=0,globalCount=0;
+        for(int w=49;w<160;++w){int count=globalHist[w-1]+globalHist[w]+globalHist[w+1];if(count>globalCount){globalWidth=w;globalCount=count;}}
+        bool legacyDocument=v.size()>=500&&size_t(globalCount)*100>=v.size()*45;
         // 97-line windows, not one document-wide decision. Strong modal width
         // and repeated original indentation or blank/trailing-space evidence.
         for(size_t k=0;k<v.size();++k){
@@ -41,7 +45,9 @@ inline std::vector<Edit> physicalWrapEdits(const U& s,Mode mode,Lang lang){
             for(size_t j=a;j<b;++j){int w=width[j];if(w>=48&&w<=160)++hist[w];ind+=indent[j];tr+=trail[j];if(j>a)blank+=nls(s,v[j-1].y,v[j].x)>=2;}
             int best=0,count=0;for(int w=49;w<160;++w){int n=hist[w-1]+hist[w]+hist[w+1];if(n>count){best=w;count=n;}}
             int n=int(b-a);
-            if(count>=24&&count*100>=n*48&&((ind*100>=n*20&&tr*100>=n*8)||(blank*100>=n*18&&tr*100>=n*25)))localWidth[k]=best;
+            bool spacing=(ind*100>=n*20&&tr*100>=n*8)||(blank*100>=n*18&&tr*100>=n*25);
+            if(count>=24&&count*100>=n*48&&spacing)localWidth[k]=best;
+            else if(legacyDocument&&spacing&&count>=16&&count*100>=n*30&&std::abs(best-globalWidth)<=1)localWidth[k]=globalWidth;
         }
         auto safeLine=[&](size_t k){
             auto l=v[k];V t(s.data()+l.x,l.y-l.x);
