@@ -39,6 +39,12 @@ jobs:
           python3 tests/run_cases.py
           python3 tests/check_reader_tools.py
           python3 tests/check_edit_source.py
+      - name: Paragraph recovery layout and isolation
+        run: |
+          g++ -O2 -std=c++17 tests/restore_layout_test.cpp -o /tmp/restore_layout_test
+          /tmp/restore_layout_test
+          g++ -O2 -std=c++17 tests/restore_test.cpp src/engine.cpp -o /tmp/restore_test
+          /tmp/restore_test
 
   recent-windows:
     runs-on: windows-2022

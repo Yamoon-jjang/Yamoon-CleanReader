@@ -4884,7 +4884,7 @@ std::u32string tidyBox(const std::u32string& in, size_t a, size_t b, std::vector
 }
 }  // namespace
 
-std::u32string TidyProcess(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+static std::u32string TidyProcessBase(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
     std::vector<std::pair<size_t, size_t>> boxes = findBoxes(inRaw);
     if (boxes.empty()) return TidyBody(inRaw, opt, rep, outMap);
     std::u32string out;
@@ -5032,5 +5032,73 @@ static std::u32string TidyMixed(const std::u32string& in, const TidyOptions& opt
         }
     }
     if (outMap) outMap->swap(m);
+    return out;
+}
+
+
+// Repair detached wrappers before the ordinary engine classifies punctuation as a scene.
+// Intentionally narrow: no multi-line lists, code, mismatched or standalone marks.
+static C detachedClose(C c) {
+    const S opens=U"[{(［｛（【〔〖〘〚〈《＜«‹「『";
+    const S closes=U"]})］｝）】〕〗〙〛〉》＞»›」』";
+    auto i=opens.find(c); return i==S::npos?0:closes[i];
+}
+static bool detachedCloser(C c) {
+    return S(U"]})］｝）】〕〗〙〛〉》＞»›」』").find(c)!=S::npos;
+}
+static S fixDetachedWrappers(const S& in,std::vector<int>& perm) {
+    struct R {size_t a,b,x,y;};
+    std::vector<R> ls;
+    for(size_t a=0;a<in.size();) {
+        size_t b=in.find(U'\n',a);if(b==S::npos)b=in.size();
+        size_t x=a,y=b;while(x<y&&isWS(in[x]))++x;
+        while(y>x&&(isWS(in[y-1])||in[y-1]==U'\r'))--y;
+        ls.push_back({a,b,x,y});a=b==in.size()?b:b+1;
+    }
+    std::vector<char> del; 
+    auto erase=[&](size_t a,size_t b){if(del.empty())del.resize(in.size());for(size_t k=a;k<b;++k)del[k]=1;};
+    for(size_t i=0;i<ls.size();++i){
+        auto l=ls[i];if(l.x==l.y)continue;
+        if(i+2<ls.size()&&l.y-l.x<=8){
+            S close;for(size_t k=l.x;k<l.y;++k){C c=detachedClose(in[k]);if(!c){close.clear();break;}close.insert(close.begin(),c);}
+            auto mid=ls[i+1],end=ls[i+2];
+            if(!close.empty()&&in.compare(end.x,end.y-end.x,close)==0&&mid.y>mid.x&&mid.y-mid.x<=70){
+                S t=in.substr(mid.x,mid.y-mid.x);bool letters=false,code=false,vol=false;
+                for(C c:t){letters|=isLetterDigit(c);code|=c==U':'||c==U'='||c==U';'||c==U','||c==U'"'||detachedClose(c)||detachedCloser(c);}
+                for(size_t k=1;k<t.size();++k)if(isDigit(t[k-1])&&S(U"권장화회편卷巻章話").find(t[k])!=S::npos)vol=true;
+                bool label=(mid.x-mid.a>=4||vol)&&letters&&!code&&!isTermChar(t.back());
+                if(label){erase(l.y,mid.x);erase(mid.y,end.x);i+=2;continue;}
+            }
+        }
+        // Ellipsis or terminal punctuation plus exact closing stack, on the next line.
+        size_t q=l.x;while(q<l.y&&S(U".…!?。！？⋯").find(in[q])!=S::npos)++q;
+        if(q==l.x||q==l.y||i==0)continue;
+        bool closeOnly=true;for(size_t k=q;k<l.y;++k)if(!detachedCloser(in[k]))closeOnly=false;
+        if(!closeOnly)continue;
+        auto prev=ls[i-1];if(prev.x==prev.y)continue;
+        bool prose=false;for(size_t k=prev.x;k<prev.y;++k)prose|=isLetterDigit(in[k]);if(!prose)continue;
+        S stack;size_t first=i-1;while(first>0&&i-first<12&&ls[first-1].x!=ls[first-1].y)--first;
+        for(size_t j=first;j<i;++j)for(size_t k=ls[j].x;k<ls[j].y;++k){
+            C c=in[k],e=detachedClose(c);
+            if(e)stack+=e;else if(detachedCloser(c)){if(!stack.empty()&&stack.back()==c)stack.pop_back();else stack.clear();}
+        }
+        if(stack.size()<l.y-q)continue;
+        bool matches=true;for(size_t k=q;k<l.y;++k)if(in[k]!=stack[stack.size()-1-(k-q)])matches=false;
+        if(matches)erase(prev.y,l.x);
+    }
+    if(del.empty())return {};
+    S out;out.reserve(in.size());perm.reserve(in.size());
+    for(size_t i=0;i<in.size();++i)if(!del[i]){out+=in[i];perm.push_back(int(i));}
+    return out;
+}
+std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
+    if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
+       !opt.deleteLines.empty()||!opt.regexDeleteLines.empty())
+        return TidyProcessBase(inRaw,opt,rep,outMap);
+    std::vector<int> perm;S fixed=fixDetachedWrappers(inRaw,perm);
+    if(perm.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
+    S out=TidyProcessBase(fixed,opt,rep,outMap);
+    if(outMap)for(int& x:*outMap)if(x>=0)x=size_t(x)<perm.size()?perm[x]:int(inRaw.size());
+    if(rep)rep->inLines+=int(std::count(inRaw.begin(),inRaw.end(),U'\n')-std::count(fixed.begin(),fixed.end(),U'\n'));
     return out;
 }

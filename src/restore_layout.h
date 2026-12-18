@@ -1,0 +1,78 @@
+// Output-only sentence layout for the independent recovery engine.
+// Never feeds these display line breaks back into the recovery scoring pass.
+#pragma once
+#include "paragraph_restore.h"
+namespace paragraph_restore {
+inline bool layoutAbbrev(V t,size_t p){
+    if(p>0&&p+1<t.size()&&digit(t[p-1])&&digit(t[p+1]))return true;
+    size_t a=p;while(a&&(latin(t[a-1])||t[a-1]==U'.'))--a;
+    if(a==p)return false;
+    U w=lower(t.substr(a,p-a));
+    if(w.size()==1||w.find(U'.')!=U::npos)return true;
+    return one(w,{U"mr",U"mrs",U"ms",U"dr",U"prof",U"st",U"sr",U"jr",U"vs",U"etc",U"no",U"fig",U"inc",U"ltd",U"vol",U"pp",U"ed",U"rev",U"gen",U"col",U"capt",U"sgt",U"jan",U"feb",U"mar",U"apr",U"jun",U"jul",U"aug",U"sep",U"sept",U"oct",U"nov",U"dec"});
+}
+inline bool layoutSentenceStart(char32_t c){
+    return proseChar(c)||digit(c)||polishClose(c)||c==U'"'||c==39;
+}
+inline bool layoutEligible(V t,const chapseries::Series& series,size_t indent){
+    if(t.empty()||indent>=4||heading(t)||foreignHeading(t)||series.match(U(t))||chapseries::endMarker(U(t)))return false;
+    if(prefix(t,{U"- ",U"* ",U"• ",U"· ",U"※",U"◆",U"■",U"#",U"//",U"　",U"\t"}))return false;
+    if(t.find_first_of(U"\t\u200B\u200C\u200D\uFEFF|=<>\\")!=V::npos||
+        t.find(U"://")!=V::npos||t.find(U"www.")!=V::npos||t.find(U"@")!=V::npos)return false;
+    size_t n=0;while(n<t.size()&&digit(t[n]))++n;
+    if(n&&n<t.size()&&V(U".):、").find(t[n])!=V::npos)return false;
+    auto col=t.find_first_of(U":：");if(col!=V::npos&&col<14)return false;
+    size_t letters=0;for(auto c:t)letters+=proseChar(c);return letters>=4;
+}
+inline std::vector<Edit> recoverySentenceEdits(const U& s){
+    auto rows=polishRows(s);auto series=chapseries::detect(s);std::vector<Edit> edits;
+    for(auto r:rows){
+        V t(s.data()+r.x,r.y-r.x);
+        if(!layoutEligible(t,series,r.x-r.a))continue;
+        // A malformed quotation/bracket row is left as-is, rather than making
+        // ambiguous splits. Valid quotations are tracked without changing glyphs.
+        U stack;std::vector<Edit> local;bool valid=true;size_t sentence=0;
+        for(size_t i=0;i<t.size();++i){
+            auto c=t[i];
+            if(polishWordApostrophe(t,i))continue;
+            if(c==39){
+                // Word apostrophes (including James') are not quote boundaries.
+                if(i&&proseChar(t[i-1])&&(i+1==t.size()||ws(t[i+1]))) {
+                    if(!stack.empty()&&stack.back()==39)stack.pop_back();
+                    continue;
+                }
+                if(!stack.empty()&&stack.back()==39){stack.pop_back();continue;}
+                if((i==0||ws(t[i-1])||polishClose(t[i-1]))&&i+1<t.size()&&!ws(t[i+1]))stack+=c;
+                continue;
+            }
+            if(!stack.empty()&&c==stack.back()){stack.pop_back();continue;}
+            if(c==U'"'){stack+=c;continue;}
+            if(auto close=polishClose(c)){stack+=close;continue;}
+            if(polishCloser(c)){valid=false;break;}
+            if(!term(c)||c==U'…'||c==U'⋯'||!stack.empty())continue;
+            if(c==U'.'&&((i&&t[i-1]==U'.')||(i+1<t.size()&&t[i+1]==U'.')||layoutAbbrev(t,i)))continue;
+            size_t q=i+1;while(q<t.size()&&term(t[q]))++q;
+            size_t k=q;while(k<t.size()&&t[k]==U' ')++k;
+            if(k>=t.size()||!layoutSentenceStart(t[k])){i=q-1;continue;}
+            // Adjacent Korean/CJK sentences need no preexisting space.
+            // Latin/no-space tokens could be domains, abbreviations or identifiers.
+            if(q==k&&!(hg(t[k])||han(t[k])||kana(t[k]))){i=q-1;continue;}
+            if(c==U'.'&&k<t.size()&&digit(t[k])&&i>0&&digit(t[i-1])){i=q-1;continue;}
+            bool hasText=false;for(size_t j=sentence;j<i;++j)if(proseChar(t[j])){hasText=true;break;}
+            if(hasText){local.push_back({r.x+q,r.x+k,U"\n"});sentence=k;}
+            i=q-1;
+        }
+        if(valid&&stack.empty())edits.insert(edits.end(),local.begin(),local.end());
+    }
+    return edits;
+}
+inline Result formatRecoveredSentences(Result recovered,bool wantmap){
+    if(recovered.stats.rejected||recovered.text.empty())return recovered;
+    auto edits=recoverySentenceEdits(recovered.text);if(edits.empty())return recovered;
+    auto out=apply(recovered.text,edits,wantmap);
+    if(out.stats.rejected||!invariant(recovered.text,out.text))return recovered;
+    if(wantmap){for(int& p:out.map){if(p<0||size_t(p)>=recovered.map.size())return recovered;p=recovered.map[p];}
+        if(out.map.size()!=out.text.size()||!std::is_sorted(out.map.begin(),out.map.end()))return recovered;}
+    out.stats=recovered.stats;out.stats.edits+=int(edits.size());return out;
+}
+}
