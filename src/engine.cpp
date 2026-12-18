@@ -5092,6 +5092,7 @@ static S fixDetachedWrappers(const S& in,std::vector<int>& perm) {
     return out;
 }
 #include "continuation_repair.h"
+#include "normal_fragment_repair.h"
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
        !opt.deleteLines.empty()||!opt.regexDeleteLines.empty())
@@ -5105,6 +5106,8 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
             auto chars=continuation_repair::characterRows(src);
             auto shortRows=continuation_repair::fixedShortRows(src);
             chars.insert(chars.end(),shortRows.begin(),shortRows.end());
+            auto eastFragments=normalEastFragmentGaps(src);
+            chars.insert(chars.end(),eastFragments.begin(),eastFragments.end());
             std::sort(chars.begin(),chars.end(),[](auto a,auto b){return a.a<b.a;});
             if(!chars.empty()){
                 S next;std::vector<int> map;size_t at=0;
