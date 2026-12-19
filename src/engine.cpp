@@ -2520,12 +2520,30 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     R.listLike = listLike;
     if (listLike) for (auto& L : lines) L.head = false;  // 목록의 "- 항목", "[항목]" 줄도 같은 항목으로
 
+    // Completed, unpadded prose with heterogeneous lengths and existing
+    // paragraph gaps is not a double-spaced physical wrap. Require positive
+    // damage evidence before inferring missing paragraph boundaries.
+    int completedRows=0, plainRows=0, paddedRows=0;
+    std::map<int,int> rowWidths;
+    for(const auto& L:lines){
+        if(L.head||L.sym)continue;
+        ++plainRows; completedRows+=endKind(L.t)==2;
+        paddedRows+=L.lead>0||L.trail;
+        ++rowWidths[L.w];
+    }
+    int concentrated=0;
+    for(const auto& q:rowWidths){
+        int count=0;for(auto it=rowWidths.lower_bound(q.first-2);it!=rowWidths.end()&&it->first<=q.first+2;++it)count+=it->second;
+        concentrated=std::max(concentrated,count);
+    }
+    const bool establishedLayout=opt.joinMode==0&&opt.spaceMode==0&&opt.collapseSp&&plainRows>=40&&completedRows*100>=plainRows*90&&
+        paddedRows*100<=plainRows*5&&concentrated*100<plainRows*30;
     // 2) 빈 줄 구조
     int c0 = 0, c1 = 0;
     for (int i = 1; i < n; ++i) { if (lines[i].gap == 0) c0++; else if (lines[i].gap == 1) c1++; }
     int tot = n - 1;
     bool dbl = false;
-    if (!preserve && opt.blankMode == 2) dbl = true;
+    if (!preserve && opt.blankMode == 2) dbl = !establishedLayout;
     else if (!preserve && opt.blankMode == 0) dbl = tot >= 6 && c1 >= tot * 0.6 && c0 * 10 <= tot;  // 거의 모든 줄 사이가 빈 줄 (빈 줄 없는 줄바꿈이 섞여 있으면 아님)
     std::vector<char> brk(n, 1);  // i번 줄 앞이 문단 경계인가
     for (int i = 1; i < n; ++i) brk[i] = dbl ? (lines[i].gap >= 2) : (lines[i].gap >= 1);
@@ -3128,7 +3146,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     // 빈 줄로 문단을 나눈 글이라도 빈 줄 없이 길게(8줄 이상) 이어진 덩어리의 줄이 대부분 문장으로 끝나면
     // 한 문단이 아니라 문단 경계(빈 줄)를 빠뜨린 것 — 그 줄들은 각각 문단으로 봄 (짧은 덩어리·시·가사는 그대로)
     std::vector<char> longBlock(n, 0);
-    if (blockStyle && opt.blankMode == 0) {  // [빈 줄]을 직접 고른 경우는 그대로
+    if (blockStyle && opt.blankMode == 0 && !establishedLayout) {  // [빈 줄]을 직접 고른 경우는 그대로
         for (int i = 0; i < n;) {
             int j = i + 1;
             while (j < n && lines[j].gap == 0) ++j;
@@ -6079,6 +6097,14 @@ std::vector<TidyJoin> TidyAdditionalGaps(const std::u32string& s){
     return out;
 }
 
+std::vector<TidyJoin> TidyPhysicalGaps(const std::u32string& s){
+    std::vector<TidyJoin> out;
+    for(const auto& e:paddedProseBreaks(s,true))if(e.exact&&
+        std::all_of(s.begin()+e.a,s.begin()+e.b,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';}))
+        out.push_back({e.a,e.b,!e.sep.empty(),e.breakOnly});
+    return out;
+}
+
 size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
@@ -6091,7 +6117,14 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     // Unlike paragraph formatting, the evidence is common to every output style.
     // The blank/scene options are inactive in original-paragraph mode.
     const bool autoLayout=opt.blankMode==0||opt.splitMode==2;
-    auto layout=autoLayout?paddedProseBreaks(inRaw,opt.splitMode==2):std::vector<mixed_break::Edit>{};
+    auto physical=paddedProseBreaks(inRaw,opt.splitMode==2||opt.blankMode!=0);
+    auto layout=autoLayout?std::move(physical):std::vector<mixed_break::Edit>{};
+    auto orderEdges=[](auto& edges,bool exactFirst=false){
+        std::stable_sort(edges.begin(),edges.end(),[&](const auto& a,const auto& b){
+            return a.a!=b.a?a.a<b.a:exactFirst&&a.exact>b.exact;
+        });
+        edges.erase(std::unique(edges.begin(),edges.end(),[](const auto& a,const auto& b){return a.a==b.a;}),edges.end());
+    };
     std::vector<mixed_break::Edit> physicalFinal;
     auto deferSpaces=[&](auto& edges){
         for(auto& e:edges)if(e.exact&&e.breakOnly&&!e.sep.empty()&&e.sep.front()==U' '){
@@ -6126,8 +6159,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
             layout.push_back({g.a,g.b,U" "});
         // Stable sort: when both detectors agree on the boundary, the physical
         // layout/word evidence (inserted first) decides the separator.
-        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
-        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+        orderEdges(layout);
     }
     if(autoLayout){
         auto witnesses=documentWitnessBreaks(inRaw);
@@ -6142,16 +6174,12 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
             if(opt.splitMode!=2&&isTermChar(inRaw[e.a-1])&&!isCloseQuote(inRaw[e.b])&&!isCloseBracket(inRaw[e.b]))continue;
             layout.push_back({e.a,e.b,e.space?U" ":U"",true});
         }
-        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){
-            return a.a!=b.a?a.a<b.a:a.exact>b.exact;
-        });
-        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+        orderEdges(layout,true);
     }
     // Only the explicit "blank line = paragraph" option. Keep its paragraph
     // classifier untouched; repair a mapped boundary solely when independent
     // physical wrapping and lexical/grammatical evidence agree.
     if(opt.blankMode==1&&opt.splitMode!=2){
-        auto physical=paddedProseBreaks(inRaw,true);
         deferSpaces(physical);
         if(!physical.empty()){
             auto syntax=continuation_repair::find(inRaw,true);
@@ -6169,13 +6197,11 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
                 e.exact=true;layout.push_back(std::move(e));
             }
         }
-        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
-        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+        orderEdges(layout);
     }
     // Ignoring a single blank is an output policy, not evidence of a
     // word boundary. Reuse only the independently witnessed physical cuts.
     if(opt.blankMode==2&&opt.splitMode!=2){
-        auto physical=paddedProseBreaks(inRaw,true);
         deferSpaces(physical);
         for(auto& e:physical)if(e.exact)layout.push_back(std::move(e));
     }
@@ -6198,16 +6224,14 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
                 if(!blank&&j<reference.size()&&refMap[j]==int(it->b)&&reference[j]==inRaw[it->b]&&
                    space==(!it->sep.empty()&&it->sep.front()==U' '))layout.push_back(*it);
             }
-            std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
-            layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+            orderEdges(layout);
         }
     }
     {
         auto lonely=lonelyClauseBreaks(inRaw);
         if(!lonely.empty()){
             layout.insert(layout.end(),lonely.begin(),lonely.end());
-            std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a!=b.a?a.a<b.a:a.exact>b.exact;});
-            layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+            orderEdges(layout,true);
         }
     }
     if(opt.blankMode!=1 && opt.splitMode!=2) {
@@ -6262,13 +6286,11 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     // the new mapped edit on prose; preserve previously computed edits first.
     if(!progressive.empty()&&!baseReport->listLike){
         layout.insert(layout.end(),progressive.begin(),progressive.end());
-        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
-        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+        orderEdges(layout);
     }
     if(!foreign.empty()&&!baseReport->listLike){
         layout.insert(layout.end(),foreign.begin(),foreign.end());
-        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
-        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+        orderEdges(layout);
     }
     if(m&&!perm.empty())for(int& x:*m)if(x>=0)x=size_t(x)<perm.size()?perm[x]:int(inRaw.size());
     if(rep&&!perm.empty()){rep->inLines+=int(std::count(inRaw.begin(),inRaw.end(),U'\n')-std::count(fixed.begin(),fixed.end(),U'\n'));rep->joined|=gapJoined;}
