@@ -68,6 +68,7 @@ struct TidyReport {
 struct TidyJoin { size_t a, b; bool space; bool breakOnly=false; };
 std::vector<TidyJoin> TidyClauseBreaks(const std::u32string& s);
 std::vector<TidyJoin> TidyAdditionalGaps(const std::u32string& s);
+std::vector<TidyJoin> TidyPhysicalGaps(const std::u32string& s);
 size_t TidyMixedBreaks(const std::u32string& s);  // 불규칙하게 끊긴 문장의 이음 자리 수 (복구 모드의 판단용)
 std::u32string TidyProcess(const std::u32string& in, const TidyOptions& opt, TidyReport* rep,
                            std::vector<int>* outMap = nullptr);
