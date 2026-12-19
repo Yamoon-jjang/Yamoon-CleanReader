@@ -72,11 +72,16 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
                     if(mixed?left>=1:(left>=3&&left*5>=before.open)){
                         std::vector<int> m;TidyReport rep;
                         TidyOptions refOpt{};refOpt.shortProgressiveRepair=false;
-                        U alt=TidyProcess(part,refOpt,&rep,map?&m:nullptr);
+                        // Keep the reference selection unchanged, but retain source coordinates
+                        // for the exact additional edges if this reference replaces recovery.
+                        const auto candidates=RestoreAdditionalClauseEdits(part);
+                        U alt=TidyProcess(part,refOpt,&rep,(map||!candidates.empty())?&m:nullptr);
                         const int altLeft=restore_fixed::measure(alt).open;
                         if((mixed?altLeft*4<=left*3:altLeft*2<=left)&&restore_fixed::sameText(part,alt)&&(!map||m.size()==alt.size())){
                             r.text=std::move(alt);r.map=std::move(m);
                             r.stats.joined=r.stats.edits=std::max(1,before.open-altLeft);r.stats.rejected=false;
+                            r=applyAdditionalEdges(part,std::move(r),candidates);
+                            if(!map)r.map.clear();
                         }
                     }
                 }

@@ -40,6 +40,20 @@ int main(){
    U raw=a+U"\n\n"+tail;
    assert(RestoreDocument(raw,{},mode,nullptr,nullptr)==a+U" "+tail);
   }
+  // Reference replacement used for heavily damaged documents must retain
+  // the already-confirmed original-source gap without changing other edges.
+  {
+   U raw=U"그는 오른손을 붙잡은채로 흙 바닥을 뒹굴고\n\n 있었다.\n\n다음 날에는 비가 내렸다.";
+   TidyOptions refOpt{};refOpt.shortProgressiveRepair=false;
+   Result ref;ref.text=TidyProcess(raw,refOpt,nullptr,&ref.map);
+   assert(ref.text.find(U"뒹굴고\n\n있었다.")!=U::npos);
+   auto candidates=RestoreAdditionalClauseEdits(raw);assert(candidates.size()==1);
+   auto fixed=applyAdditionalEdges(raw,ref,candidates);
+   U expected=ref.text;auto i=expected.find(U"뒹굴고\n\n있었다.");
+   expected.replace(i+3,2,U" ");
+   assert(fixed.text==expected&&invariant(raw,fixed.text));
+   assert(fixed.map.size()==fixed.text.size()&&std::is_sorted(fixed.map.begin(),fixed.map.end()));
+  }
   const U hyphen=U"The station was unusually quiet that morning.\n\nThe well-\n\nknown guide had arrived earlier.\n\nThe train was leaving the station.\n";
   for(auto mode:{Mode::Full,Mode::Smart})assert(RestoreDocument(hyphen,{},mode,nullptr,nullptr).find(U"The well-known guide")!=U::npos);
  }

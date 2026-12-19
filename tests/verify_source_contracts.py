@@ -494,6 +494,9 @@ foreign = extra[extra.index(b"static std::vector<mixed_break::Edit> foreignLineG
 assert b"if(isHangul(c)" in foreign
 assert foreign.count(b"chapseries::detect(") == 1
 recovery = (root / "src/paragraph_restore.h").read_text(encoding="utf-8")
-assert recovery.index("inline Result processEstablished(") < recovery.index("auto accepted=processEstablished(raw,mode,true);") < recovery.index("auto fixed=remapRecoveryStage(apply(accepted.text,edits,true)")
+assert recovery.index("inline Result processEstablished(") < recovery.index("inline Result applyAdditionalEdges(") < recovery.index("auto fixed=remapRecoveryStage(apply(accepted.text,edits,true)")
+assert "applyAdditionalEdges(raw,processEstablished(raw,mode,true),candidates)" in recovery
+adapter = (root / "src/restore_adapter.h").read_text(encoding="utf-8")
+assert adapter.index("const int altLeft=restore_fixed::measure(alt).open;") < adapter.index("r=applyAdditionalEdges(part,std::move(r),candidates);")
 assert "additionalClauseFinder=&RestoreAdditionalClauseEdits" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
 print("v2.7.5 supplementary multilingual/recovery isolation: PASS")

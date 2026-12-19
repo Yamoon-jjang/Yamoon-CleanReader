@@ -469,12 +469,8 @@ inline Result processEstablished(const U& raw,Mode mode,bool wantmap=true){
 // Independent recovery engine's final boundary pass. The existing paragraph
 // reconstruction and convergence are complete before these additional edges
 // are applied, so new syntax evidence cannot reclassify unrelated paragraphs.
-inline Result process(const U& raw,Mode mode,bool wantmap=true){
-    auto candidates=mode!=Mode::Off&&additionalClauseFinder&&raw.size()<size_t(INT_MAX)
-        ?additionalClauseFinder(raw):std::vector<Edit>{};
-    if(candidates.empty())return processEstablished(raw,mode,wantmap);
-    auto accepted=processEstablished(raw,mode,true);
-    if(accepted.stats.rejected){if(!wantmap)accepted.map.clear();return accepted;}
+inline Result applyAdditionalEdges(const U& raw,Result accepted,const std::vector<Edit>& candidates){
+    if(candidates.empty()||accepted.stats.rejected||accepted.map.size()!=accepted.text.size())return accepted;
     std::vector<Edit> edits;size_t k=0;
     for(size_t i=0;i<accepted.text.size()&&k<candidates.size();++i){
         if(accepted.map[i]<0)continue;
@@ -497,6 +493,13 @@ inline Result process(const U& raw,Mode mode,bool wantmap=true){
             accepted=std::move(fixed);
         }
     }
+    return accepted;
+}
+inline Result process(const U& raw,Mode mode,bool wantmap=true){
+    auto candidates=mode!=Mode::Off&&additionalClauseFinder&&raw.size()<size_t(INT_MAX)
+        ?additionalClauseFinder(raw):std::vector<Edit>{};
+    if(candidates.empty())return processEstablished(raw,mode,wantmap);
+    auto accepted=applyAdditionalEdges(raw,processEstablished(raw,mode,true),candidates);
     if(!wantmap)accepted.map.clear();
     return accepted;
 }
