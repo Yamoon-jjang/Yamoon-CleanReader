@@ -297,6 +297,9 @@ inline Result processSectionCore(const U&raw,Mode mode,bool wantmap=true){
     out.stats.edits=int(edits.size()+wrap.size());out.stats.joined=int(wrap.size());
     return out;
 }
+// 한 곳만 끊긴 문장을 찾는 함수 (restore_adapter.h가 정리 엔진의 것을 이어 줌. 없으면 쓰지 않음)
+using ClauseFinder=std::vector<Edit>(*)(const U&);
+inline ClauseFinder clauseFinder=nullptr;
 inline Result processSection(const U& raw,Mode mode,bool wantmap=true){
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processSectionCore(raw,mode,wantmap);
     auto edits=physicalWrapEdits(raw,mode,language(raw));
@@ -307,6 +310,14 @@ inline Result processSection(const U& raw,Mode mode,bool wantmap=true){
     // Do this before paragraph classification; retain the original index map.
     auto candidates=continuation_repair::find(source,true);
     std::vector<Edit> joins;for(auto g:candidates)joins.push_back({g.a,g.b,U" "});
+    if(clauseFinder){
+        auto more=clauseFinder(source);
+        if(!more.empty()){
+            joins.insert(joins.end(),more.begin(),more.end());
+            std::stable_sort(joins.begin(),joins.end(),[](const Edit&a,const Edit&b){return a.a<b.a;});
+            joins.erase(std::unique(joins.begin(),joins.end(),[](const Edit&a,const Edit&b){return a.a==b.a;}),joins.end());
+        }
+    }
     // Uniformly destroyed rows can carry no reliable paragraph-gap evidence.
     // Normalize only homogeneous runs with repeated syntax joins, or sustained
     // completed single-sentence rows separated by repeated oversized gaps.
