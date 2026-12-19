@@ -216,6 +216,16 @@ def main():
         if tidy(exe, intact.encode(), ["--blank1", "--mapcheck"]).decode() != intact:
             matrix_fails += 1
             print("[실패] 빈 줄 문단 구분의 정상 문단 보호")
+        # Independent prose fixture with repeated wrapping margin and intact
+        # sentence/paragraph boundaries. Never base the assertion on a novel.
+        subjects = ["연구진은", "마을에서는", "안내원은", "동료들은", "관리자는", "학생들은"]
+        local_prose = "\n\n".join("이른 아침 산기슭의 작은 관측소에 도착한 "+w+"\n\n 조용히 자료를 확인했다." for w in subjects)
+        local_prose += "\n\n새로운 하루가 시작됐다.\n\n다음 날에는 비가 내렸다.\n"
+        for opts in (["--preserve", "--mapcheck"], ["--blank1", "--mapcheck"]):
+            got = tidy(exe, local_prose.encode(), opts).decode()
+            if got.count(" 조용히 자료를 확인했다.") != len(subjects) or solid(got.encode()) != solid(local_prose.encode()) or "새로운 하루가 시작됐다.\n\n다음 날에는 비가 내렸다." not in got:
+                matrix_fails += 1
+                print("[실패] 국소 절단 복원 및 정상 문단 보호", opts)
         return 1 if fails or matrix_fails else 0
 
 

@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.7.3"' in main
-assert "FILEVERSION 2,7,3,0" in rc and "PRODUCTVERSION 2,7,3,0" in rc and 'VALUE "ProductVersion", "2.7.3"' in rc
-assert "야문 클린리더 v2.7.3" in manual
+assert 'kVersion = L"2.7.4"' in main
+assert "FILEVERSION 2,7,4,0" in rc and "PRODUCTVERSION 2,7,4,0" in rc and 'VALUE "ProductVersion", "2.7.4"' in rc
+assert "야문 클린리더 v2.7.4" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -231,7 +231,7 @@ assert b"fixDetachedWrappers(inRaw,perm)" in wrapper
 # Shared evidence is post-processing only: normal modes may close a
 # false break only with an exact physical/contextual proof. Preserve mode
 # may also use the bounded physical/grammatical continuation evidence.
-assert b"bool change=newline?(opt.splitMode==2||g.exact):(!wantSpace&&space);" in extra
+assert b"bool change=newline?(opt.splitMode==2||g.exact):(!g.breakOnly&&!wantSpace&&space);" in extra
 assert b"(*m)[end]==int(g.b)&&out[end]==inRaw[g.b]" in extra
 
 name = "static size_t RpHitFrom("
@@ -436,7 +436,7 @@ assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"'
 assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
 assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
-assert extra.count(b"chapseries::detect(") == 1                                      # 새 보조 판정도 문서당 한 번만
+assert extra.count(b"chapseries::detect(") == 2                                      # 기존 보조 판정과 두 보존 옵션용 국소 판정 각각 한 번
 assert extra.index(b"if(peak<8||peak*100<totalOpen*60)return {};") < extra.index(b"series=chapseries::detect(s);")
 
 assert 'bool edge = chapEdge(v, u + 1) || (di && cjkUnit && chapIn(v[u], U"章話话回"));' in engine

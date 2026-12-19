@@ -5461,6 +5461,54 @@ static std::vector<mixed_break::Edit> structuredFragmentEdges(const S& s){
     return out;
 }
 
+// Local physical evidence for the two paragraph-preserving styles only.
+// Mixed layouts can hide a repeated line width when measured document-wide.
+static std::vector<mixed_break::Edit> localParagraphBreaks(const S& s){
+    struct Row{size_t a,b;int w,pad,ko,words;bool unfinished;};
+    std::vector<Row> rows;auto series=chapseries::detect(s);
+    for(size_t a=0;a<s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();size_t x=a,y=b;int pad=0;
+        while(x<y&&(isWS(s[x])||isInvisible(s[x]))){pad+=isWS(s[x]);++x;}
+        while(y>x&&(isWS(s[y-1])||isInvisible(s[y-1])||s[y-1]==U'\r'))--y;
+        if(x<y){
+            S t=visText(s.substr(x,y-x));int ko=0,words=0;for(C c:t){ko+=isHangulSyl(c);words+=isWS(c);}
+            rows.push_back({x,y,widthOf(t),pad,ko,words,endKind(t)==0&&!sentenceTail(t)});
+        }
+        a=b==s.size()?b:b+1;
+    }
+    std::vector<mixed_break::Edit> out;
+    for(size_t i=0;i+1<rows.size();++i){
+        auto a=rows[i],b=rows[i+1];
+        if(!a.unfinished||a.ko<12||a.words<3||a.w<30||a.pad>1||b.pad>1||b.ko<2||
+           std::count(s.begin()+a.b,s.begin()+b.a,U'\n')!=2)continue;
+        S x=visText(s.substr(a.a,a.b-a.a)),y=visText(s.substr(b.a,b.b-b.a));
+        if(x.empty()||y.empty()||continuation_repair::quoteEnd(x)||continuation_repair::quoteStart(y)||
+           continuation_repair::shift(y)||series.match(x)||series.match(y)||isHeading(x,widthOf(x))||
+           isHeading(y,widthOf(y))||isTableRow(x)||isTableRow(y)||isFieldLine(x)||isFieldLine(y)||
+           mixed_break::unitRow(x,series)||mixed_break::unitRow(y,series)||isListItemStart(y))continue;
+        // A local fixed wrapping margin must recur on at least four other
+        // unfinished prose rows. A real larger paragraph/scene gap is excluded.
+        int near=0,wide=0;
+        for(size_t j=i>12?i-12:0;j<std::min(rows.size(),i+13);++j){
+            if(j==i)continue;auto q=rows[j];
+            if(q.unfinished&&q.ko>=12&&q.words>=3&&q.pad<=1){
+                near+=std::abs(q.w-a.w)<=3;wide+=q.w>a.w+8;
+            }
+        }
+        if(near<4||wide>1)continue;
+        S l=repairLast(x),r=repairFirst(y);
+        if(l.empty()||r.empty())continue;
+        bool lexical=!protectedKoreanSpace(l,r)&&(repairStrictCross(l,r)||repairLexicalCross(l,r));
+        bool trailing=false;for(size_t j=a.b;j<b.a&&s[j]!=U'\n';++j)trailing|=isWS(s[j]);
+        S first=y;size_t stop=first.find_first_of(U".!?。！？");if(stop!=S::npos)first.resize(stop+1);
+        bool subject=l.size()>=2&&S(U"가이은는").find(l.back())!=S::npos&&endKind(y)==2;
+        bool grammar=continuation_repair::grammatical(x,y)||continuation_repair::auxiliary(x,first)||subject;
+        if(lexical&&!trailing)out.push_back({a.b,b.a,U"",true,true});
+        else if(grammar)out.push_back({a.b,b.a,U" ",true,true});
+    }
+    return out;
+}
+
 size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
@@ -5546,6 +5594,29 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
         layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
     }
+    if(opt.splitMode==2||opt.blankMode==1){
+        auto extra=localParagraphBreaks(inRaw);
+        if(!extra.empty()){
+            // The ordinary engine is a second, independent check of the exact
+            // source edge and separator. Never adopt its paragraph layout.
+            TidyOptions refOpt=opt;refOpt.blankMode=0;refOpt.splitMode=0;
+            std::vector<int> refMap;S reference=TidyProcess(inRaw,refOpt,nullptr,&refMap);
+            for(size_t i=0;i<reference.size();++i){
+                int pos=refMap[i];if(pos<0)continue;
+                auto it=std::lower_bound(extra.begin(),extra.end(),size_t(pos)+1,
+                    [](const auto& e,size_t p){return e.a<p;});
+                if(it==extra.end()||it->a!=size_t(pos)+1||reference[i]!=inRaw[pos])continue;
+                size_t j=i+1;bool space=false,blank=false;
+                while(j<reference.size()&&(isWS(reference[j])||isInvisible(reference[j])||reference[j]==U'\n'||reference[j]==U'\r')){
+                    space|=isWS(reference[j]);blank|=reference[j]==U'\n'||reference[j]==U'\r';++j;
+                }
+                if(!blank&&j<reference.size()&&refMap[j]==int(it->b)&&reference[j]==inRaw[it->b]&&
+                   space==(!it->sep.empty()&&it->sep.front()==U' '))layout.push_back(*it);
+            }
+            std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+            layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+        }
+    }
     if(opt.blankMode!=1 && opt.splitMode!=2) {
         if(opt.blankMode==0){
             const S& src=perm.empty()?inRaw:fixed;
@@ -5604,7 +5675,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
                     newline|=out[end]==U'\n'||out[end]==U'\r';space|=isWS(out[end]);++end;
                 }
                 bool wantSpace=!g.sep.empty()&&g.sep.front()==U' ';
-                bool change=newline?(opt.splitMode==2||g.exact):(!wantSpace&&space);
+                bool change=newline?(opt.splitMode==2||g.exact):(!g.breakOnly&&!wantSpace&&space);
                 if(change&&end<out.size()&&(*m)[end]==int(g.b)&&out[end]==inRaw[g.b]){
                     out[write]=out[i];(*m)[write++]=(*m)[i++];
                     // Reuse an existing separator slot; only delete whitespace,
