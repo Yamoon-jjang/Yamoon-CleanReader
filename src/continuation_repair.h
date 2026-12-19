@@ -77,7 +77,7 @@ inline std::vector<Gap> characterRows(const U& raw){
 // decorative rows into one giant ratio. Retain literal space rows (words)
 // and every invisible character. Real gaps after sentence endings survive.
 struct CharEdge {size_t a,b;bool space;};
-inline std::vector<CharEdge> characterSentenceEdges(const U& raw){
+inline std::vector<CharEdge> characterSentenceEdgesImpl(const U& raw,bool withDigits){
     struct CRow{size_t a,b,x;char32_t c;};
     std::vector<CRow> run;std::vector<CharEdge> edits;
     auto east=[](char32_t c){return fragmentEast(c);};
@@ -123,13 +123,23 @@ inline std::vector<CharEdge> characterSentenceEdges(const U& raw){
         size_t b=n;if(b>a&&raw[b-1]==U'\r')--b;
         size_t x=a,y=b;while(x<y&&invisible(raw[x]))++x;while(y>x&&invisible(raw[y-1]))--y;
         if(x==y){if(!run.empty()&&std::count(raw.begin()+run.back().b,raw.begin()+n,U'\n')>=3){flush();spaceStreak=0;}}
-        else if(y-x==1&&(fragmentLetter(raw[x])||mark(raw[x])||digit(raw[x])||raw[x]==U' ')){
+        else if(y-x==1&&(fragmentLetter(raw[x])||mark(raw[x])||(withDigits&&digit(raw[x]))||raw[x]==U' ')){
             if(raw[x]==U' '&&(run.empty()||++spaceStreak>1)){flush();spaceStreak=0;}
             else {if(raw[x]!=U' ')spaceStreak=0;run.push_back({a,b,x,raw[x]});}
         }else {flush();spaceStreak=0;}
         a=n==raw.size()?n:n+1;
     }
     flush();return edits;
+}
+// Keep every established glyph edge when the additional numeric-aware scan
+// changes the extent of a run. It may add evidence, never replace old edges.
+inline std::vector<CharEdge> characterSentenceEdges(const U& raw){
+    auto out=characterSentenceEdgesImpl(raw,false);
+    auto extra=characterSentenceEdgesImpl(raw,true);
+    out.insert(out.end(),extra.begin(),extra.end());
+    std::stable_sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+    out.erase(std::unique(out.begin(),out.end(),[](const auto& a,const auto& b){return a.a==b.a;}),out.end());
+    return out;
 }
 // Recovery preflight uses deletions only. Keep the actual space row and any
 // invisible markers; the general engine instead consumes the mapped edges.
