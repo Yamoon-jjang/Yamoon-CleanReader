@@ -5215,6 +5215,49 @@ static std::vector<mixed_break::Edit> mixedBreaks(const std::u32string& s,bool r
         return false;
        },repeatedAsciiPad);
 }
+// Productive morphology at an independently measured physical margin.
+// Do not add novel-specific words to the lexicon. The dependent ending
+// must be valid for the preceding syllable, or an actual dictionary root
+// must cross the cut. Both free words and explicit grammatical spaces
+// remain protected by the caller's competing-spelling check.
+static bool physicalCopulaTail(const S& tail){
+    return repairOneOf(tail,{U"이다",U"이었다",U"였다",U"이었고",U"였고",U"이었던",U"였던",U"이었으며",U"였으며"})||
+        (repairStarts(tail,U"이")&&repairVerbTail(tail.substr(1)));
+}
+static bool physicalFreeNominal(const S& w){
+    if(repairStandaloneShape(w))return true;
+    for(size_t k=1;k<w.size();++k)
+        if(repairIndependent(w.substr(0,k))&&physicalCopulaTail(w.substr(k)))return true;
+    return false;
+}
+static bool protectedModifierNominal(const S& l,const S& r){
+    const int j=int(l.back()-0xac00)%28;
+    return (j==4||j==8||l.back()==U'는'||l.back()==U'던')&&
+        (physicalFreeNominal(r)||repairOneOf(r,{U"지",U"게",U"걸",U"거",U"건"}));
+}
+static bool physicalDependentEnding(const S& l,const S& r){
+    if(l.empty()||r.empty()||protectedKoreanSpace(l,r)||protectedModifierNominal(l,r))return false;
+    if(repairNominalTail(r)&&repairBoundEnding(l,r,false,true)){
+        // A bare subject particle can also be a demonstrative or a
+        // one-syllable verb. Require a morphologically plausible nominal.
+        if(r==U"이"||r==U"가")
+            return (repairWordShape(l)&1)||l.back()==U'기'||
+                   (int(l.back()-0xac00)%28==16&&(repairWordShape(l)&2));
+        return !repairStandaloneShape(r)||repairWordShape(l)!=0||
+            (r.size()==1&&S(U"을를은는의").find(r.front())!=S::npos);
+    }
+    if(repairBoundEnding(l,r,false,true)&&!repairStandaloneShape(r))return true;
+    // A nominal root followed by productive copula inflection is still
+    // identifiable even if that complete inflected spelling is rare.
+    S w=l+r;
+    for(size_t k=l.size()+1;k<=w.size()&&k<=10;++k){
+        S root=w.substr(0,k),tail=w.substr(k);
+        if(!(repairLex(root)&1))continue;
+        const bool copula=physicalCopulaTail(tail);
+        if((copula||repairNominalTail(tail))&&(!repairStandaloneShape(l)||!repairStandaloneShape(r)))return true;
+    }
+    return repairStrictCross(l,r)&&(!repairStandaloneShape(l)||!repairStandaloneShape(r));
+}
 // Detect the physical wrapping pattern independently of the requested output paragraph
 // style. A uniformly padded continuation is not evidence of a word space.
 // Require repeated prose-width evidence before crossing a real blank line.
@@ -5336,7 +5379,10 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
             const bool morphological=repairStrictCross(l,r)&&
                 (joint>=1||(!repairIndependent(l)&&!repairIndependent(r)))&&
                 (lc==0||rc==0);
-            witnessed=!spaced[l+U" "+r]&&(repeated||morphological);
+            const bool dependent=physicalDependentEnding(l,r)&&
+                !continuation_repair::structural(view(i),series)&&
+                !continuation_repair::structural(view(i+1),series);
+            witnessed=!spaced[l+U" "+r]&&!protectedModifierNominal(l,r)&&(repeated||morphological||dependent);
         }
         if(witnessed){out.push_back({a.y,b.x,U"",true,false});continue;}
         if(!candidates[i])continue;
@@ -6063,7 +6109,7 @@ static bool shortClauseContinuation(const S& left,const S& w,const S& row){
 // alone is insufficient if both halves are independently valid predicates.
 static bool shortClauseWordCut(const S& w,const S& row){
     const S right=repairFirst(row);
-    if(w.empty()||right.empty()||w.size()+right.size()>12)return false;
+    if(w.empty()||right.empty()||w.size()+right.size()>12||protectedModifierNominal(w,right))return false;
     if(!continuation_repair::terminal(row)||clausePredicateWord(right))return false;
     const S combined=w+right;
     if(clausePredicateWord(combined)&&!(repairWordShape(w)&1)&&!(repairLex(w)&1))return true;
@@ -6319,22 +6365,28 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
             orderEdges(layout,true);
         }
     }
-    if(opt.blankMode!=1 && opt.splitMode!=2) {
+    if(opt.blankMode!=2 && opt.splitMode!=2) {
+        // A proved adjacent glyph run is not a paragraph. Both explicit
+        // and automatic blank policies can repair it without crossing a blank.
+        const S& src=perm.empty()?inRaw:fixed;
+        auto chars=continuation_repair::characterRows(src);
+        auto runs=mixed_break::characterRuns(src);
+        chars.insert(chars.end(),runs.begin(),runs.end());
         if(opt.blankMode==0){
-            const S& src=perm.empty()?inRaw:fixed;
-            auto chars=continuation_repair::characterRows(src);
-            auto runs=mixed_break::characterRuns(src);
-            chars.insert(chars.end(),runs.begin(),runs.end());
             auto shortRows=continuation_repair::fixedShortRows(src);
             chars.insert(chars.end(),shortRows.begin(),shortRows.end());
             auto eastFragments=normalEastFragmentGaps(src);
             chars.insert(chars.end(),eastFragments.begin(),eastFragments.end());
-            std::sort(chars.begin(),chars.end(),[](auto a,auto b){return a.a<b.a;});
-            input.apply(deletionEdges(chars));
-            input.apply(mixedBreaks(input.current()));
         }
-        input.apply(deletionEdges(continuation_repair::find(input.current(),false),U" "));
+        if(opt.blankMode==1)chars.erase(std::remove_if(chars.begin(),chars.end(),[&](auto g){
+            return std::count(src.begin()+g.a,src.begin()+g.b,U'\n')!=1;
+        }),chars.end());
+        std::sort(chars.begin(),chars.end(),[](auto a,auto b){return a.a<b.a;});
+        input.apply(deletionEdges(chars));
+        if(opt.blankMode==0)input.apply(mixedBreaks(input.current()));
     }
+    if(opt.blankMode!=1 && opt.splitMode!=2)
+        input.apply(deletionEdges(continuation_repair::find(input.current(),false),U" "));
     auto progressive=opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2
         ?shortProgressiveGaps(inRaw):std::vector<mixed_break::Edit>{};
     auto foreign=opt.shortProgressiveRepair&&(opt.blankMode==0||opt.splitMode==2)
