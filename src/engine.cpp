@@ -2236,7 +2236,38 @@ std::vector<TM> splitLongSpeech(const TM& x, int startQ) {
 }
 }  // namespace
 
-static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+// Source-coordinate joins travel through the existing quote/section maps.
+// The core can consume them only after measuring the original physical lines.
+struct CoreBoundaryHint : TidyJoin {bool exact=false;};
+struct BoundaryContext {
+    const BoundaryContext* parent=nullptr;
+    const std::vector<int>* map=nullptr;
+    size_t offset=0;
+    const S* source=nullptr;
+    const std::vector<CoreBoundaryHint>* hints=nullptr;
+    int original(int pos) const {
+        if(pos<0)return -1;
+        size_t i=size_t(pos);
+        if(map&&!map->empty()){
+            if(i>=map->size()||(*map)[i]<0)return -1;
+            i=size_t((*map)[i]);
+        }
+        i+=offset;if(i>INT_MAX)return -1;
+        return parent?parent->original(int(i)):int(i);
+    }
+    const CoreBoundaryHint* match(const Line& a,const Line& b) const {
+        if(a.m.empty()||b.m.empty())return nullptr;
+        const BoundaryContext* root=this;while(root->parent)root=root->parent;
+        if(!root->hints||root->hints->empty()||!root->source)return nullptr;
+        int x=original(a.m.back()),y=original(b.m.front());
+        if(x<0||y<=x||size_t(y)>=root->source->size()||
+           a.t.back()!=(*root->source)[x]||b.t.front()!=(*root->source)[y])return nullptr;
+        auto it=std::lower_bound(root->hints->begin(),root->hints->end(),size_t(x)+1,
+            [](const auto& g,size_t p){return g.a<p;});
+        return it!=root->hints->end()&&it->a==size_t(x)+1&&it->b==size_t(y)?&*it:nullptr;
+    }
+};
+static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context) {
     TidyReport R;
     const bool preserve = opt.splitMode == 2;
     // 1) 정규화 + 줄 나누기
@@ -3348,13 +3379,22 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             bool attach = preserve && !brk[i] && strongAttach(lines[i - 1], lines[i], parts > 1);
             int repair = repairBoundary(i, cur.x, parts);
             if (!repair) repair = foreignRepair(i);
-            if (repair || (!brk[i] && (preserve ? preserveJoin(lines[i - 1], lines[i], attach) : shouldJoin(lines[i - 1], lines[i])))) {
+            const bool ordinaryJoin=repair||(!brk[i]&&(preserve?preserveJoin(lines[i-1],lines[i],attach):shouldJoin(lines[i-1],lines[i])));
+            const auto* hint=context?context->match(lines[i-1],lines[i]):nullptr;
+            if (ordinaryJoin||(hint&&(hint->exact||preserve))) {
                 S sep = repair == 2 ? S() : repair == 1 ? S(U" ") : joinSep(lines[i - 1], lines[i]);
                 if (preserve && opt.spaceMode == 0 && lines[i].sym && visText(lines[i].t) == U"\"") sep.clear();
                 // 기존 나누기 모드도 이미 접합하는 경계에서만 확실한 낱말 내부 공백을 막는다.
                 // 사용자가 직접 선택한 띄어쓰기, 실제 원문 공백, 문단 경계는 바꾸지 않는다.
                 if (!repair && opt.spaceMode == 0 && !sep.empty() && lines[i].gap == 0 &&
                     (attach || (!preserve && strongAttach(lines[i - 1], lines[i], parts > 1)))) sep.clear();
+                // A gap-only hint closes a residual break; it must not
+                // undo an already decided word-internal join.
+                if(hint&&(!ordinaryJoin||(!hint->space&&!hint->breakOnly))){
+                    S want=hint->space?S(U" "):S();
+                    if(sep!=want)++R.spaceFixes;
+                    sep=std::move(want);
+                }
                 cur.x.add(sep, lines[i].m[0]);
                 cur.x.add(lineTM(lines[i]));
                 parts++;
@@ -4273,7 +4313,7 @@ static std::u32string fixShiftedDirectional(const std::u32string& in, std::vecto
 // 둥근 따옴표와 곧은 따옴표가 섞여 짝을 이루는 경우("“대사" / ""대사”")를 찾아
 // 곧은 쪽을 둥근 짝으로 보고 처리한 뒤, 결과에서는 원래 곧은 따옴표로 되돌린다.
 static const size_t kMixQuoteSpan = 3000;
-static std::u32string TidyMixed(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap);
+static std::u32string TidyMixed(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context);
 // 한 글 안에서 빈 줄 쓰는 방식이 크게 바뀌는 곳 찾기 (여러 소설을 이어 붙인 합본 등)
 //   앞부분: 줄마다 빈 줄 / 뒷부분: 빈 줄 없이 줄바꿈만  (또는 그 반대)
 // 빈 줄 구조는 글 전체를 보고 판단하므로, 이런 글은 한쪽 방식에 맞춰져 다른 쪽 문단이 틀어진다
@@ -4567,8 +4607,8 @@ static std::u32string splitWideGapLines(const std::u32string& in, std::vector<in
     }
     return w;
 }
-static std::u32string TidyWhole(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap);
-static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap);
+static std::u32string TidyWhole(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context);
+static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context);
 // 짝 잃은 따옴표 하나만 남은 줄(원문의 뒤집힌 「」·짝 안 맞는 따옴표에서 생김)은 앞 줄 끝에 붙임 — 원문에서도 그 자리
 static void glueLoneQuotes(std::u32string& out, std::vector<int>* map) {
     auto isQ = [](C c) { return c == '"' || c == 0x201C || c == 0x201D || c == 0x300C || c == 0x300D || c == 0x300E || c == 0x300F || c == 0x2018 || c == 0x2019; };
@@ -4695,7 +4735,7 @@ static int countChapterLines(const std::u32string& in) {
     }
     return (int)nums.size();
 }
-static std::u32string TidyBody(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+static std::u32string TidyBody(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context) {
     struct ChapCount { int old; ChapCount(int v) : old(g_chapDistinct) { g_chapDistinct = v; } ~ChapCount() { g_chapDistinct = old; } } chapCount{countChapterLines(inRaw)};
     chapseries::Series series = chapseries::detect(inRaw);  // 반복 회차 모양: 글 전체로 한 번 (v2.6.1)
     struct SeriesSet { const chapseries::Series* old; SeriesSet(const chapseries::Series* v) : old(g_series) { g_series = v->empty() ? nullptr : v; } ~SeriesSet() { g_series = old; } } seriesSet{&series};
@@ -4713,10 +4753,13 @@ static std::u32string TidyBody(const std::u32string& inRaw, const TidyOptions& o
     std::u32string w = preserve ? S() : splitWideGapLines(in, perm);
     std::vector<int> m;
     std::u32string out;
-    if (preserve) out = opt.joinMode == 1 ? TidyMixed(in, opt, rep, needMap ? &m : nullptr) : TidyWhole(in, opt, rep, needMap ? &m : nullptr);
-    else if (perm.empty()) out = TidySplit(in, opt, rep, needMap ? &m : nullptr);
+    BoundaryContext quoteContext{context,&permQ};
+    BoundaryContext wideContext{&quoteContext,&perm};
+    auto* qc=context?&quoteContext:nullptr;
+    if (preserve) out = opt.joinMode == 1 ? TidyMixed(in, opt, rep, needMap ? &m : nullptr,qc) : TidyWhole(in, opt, rep, needMap ? &m : nullptr,qc);
+    else if (perm.empty()) out = TidySplit(in, opt, rep, needMap ? &m : nullptr,qc);
     else {
-        out = TidySplit(w, opt, rep, needMap ? &m : nullptr);
+        out = TidySplit(w, opt, rep, needMap ? &m : nullptr,context?&wideContext:nullptr);
         if (needMap) {
             for (int& v : m) {
                 if (v >= 0 && (size_t)v < perm.size()) v = perm[v];
@@ -4907,9 +4950,9 @@ std::u32string tidyBox(const std::u32string& in, size_t a, size_t b, std::vector
 }
 }  // namespace
 
-static std::u32string TidyProcessBase(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+static std::u32string TidyProcessBase(const std::u32string& inRaw, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context=nullptr) {
     std::vector<std::pair<size_t, size_t>> boxes = findBoxes(inRaw);
-    if (boxes.empty()) return TidyBody(inRaw, opt, rep, outMap);
+    if (boxes.empty()) return TidyBody(inRaw, opt, rep, outMap,context);
     std::u32string out;
     std::vector<int> map;
     TidyReport sum;
@@ -4923,7 +4966,8 @@ static std::u32string TidyProcessBase(const std::u32string& inRaw, const TidyOpt
         if (!vis && opt.splitMode != 2) { for (size_t x = a; x < b; ++x) if (isInvisible(inRaw[x])) { out += inRaw[x]; map.push_back((int)x); } return; }  // 제로폭은 남김
         TidyReport r;
         std::vector<int> m;
-        std::u32string part = TidyBody(inRaw.substr(a, b - a), opt, &r, outMap ? &m : nullptr);
+        BoundaryContext section{context,nullptr,a};
+        std::u32string part = TidyBody(inRaw.substr(a, b - a), opt, &r, outMap ? &m : nullptr,context?&section:nullptr);
         if (opt.splitMode != 2) {
             while (!part.empty() && part.back() == '\n') { part.pop_back(); if (!m.empty()) m.pop_back(); }
         }
@@ -4967,10 +5011,10 @@ static std::u32string TidyProcessBase(const std::u32string& inRaw, const TidyOpt
     if (outMap) outMap->swap(map);
     return out;
 }
-static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context) {
     std::vector<size_t> cuts;
     if (opt.blankMode == 0) cuts = styleCuts(in);
-    if (cuts.empty()) return TidyWhole(in, opt, rep, outMap);
+    if (cuts.empty()) return TidyWhole(in, opt, rep, outMap,context);
     std::u32string out;
     TidyReport sum;
     std::vector<int> map;
@@ -4981,7 +5025,8 @@ static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt
         size_t a = bounds[k], b = bounds[k + 1];
         TidyReport r;
         std::vector<int> m;
-        std::u32string part = TidyWhole(in.substr(a, b - a), opt, &r, outMap ? &m : nullptr);
+        BoundaryContext section{context,nullptr,a};
+        std::u32string part = TidyWhole(in.substr(a, b - a), opt, &r, outMap ? &m : nullptr,context?&section:nullptr);
         while (!part.empty() && part.back() == '\n') { part.pop_back(); if (!m.empty()) m.pop_back(); }
         if (part.empty()) continue;
         if (!out.empty()) {  // 구간 사이: 설정대로 문단 사이 빈 줄 또는 줄바꿈만
@@ -5002,16 +5047,17 @@ static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt
     if (outMap) outMap->swap(map);
     return out;
 }
-static std::u32string TidyWhole(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+static std::u32string TidyWhole(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context) {
     // 밀린 닫는 따옴표 바로잡기: 곧은 큰따옴표, 그다음 모양으로 방향이 정해진 따옴표(” ’ 」 』) — 같은 규칙
     std::vector<int> perm, perm2;
     std::u32string w1 = fixShiftedQuotes(in, perm);
     const std::u32string& s1 = perm.empty() ? in : w1;
     std::u32string w2 = fixShiftedDirectional(s1, perm2);
-    if (perm.empty() && perm2.empty()) return TidyMixed(in, opt, rep, outMap);
+    if (perm.empty() && perm2.empty()) return TidyMixed(in, opt, rep, outMap,context);
     const std::u32string& w = perm2.empty() ? s1 : w2;
     std::vector<int> m;
-    std::u32string out = TidyMixed(w, opt, rep, outMap ? &m : nullptr);
+    BoundaryContext first{context,&perm},second{&first,&perm2};
+    std::u32string out = TidyMixed(w, opt, rep, outMap ? &m : nullptr,context?&second:nullptr);
     if (outMap) {
         for (int& v : m) {
             if (v < 0) continue;
@@ -5022,11 +5068,11 @@ static std::u32string TidyWhole(const std::u32string& in, const TidyOptions& opt
     }
     return out;
 }
-static std::u32string TidyMixed(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap) {
+static std::u32string TidyMixed(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context) {
     std::vector<size_t> conv;   // 둥근 따옴표로 바꿔 본 곧은 따옴표 위치
     bool anyCurly = false;
     for (C c : in) if (c == 0x201C || c == 0x201D) { anyCurly = true; break; }
-    if (!anyCurly) return TidyCore(in, opt, rep, outMap);
+    if (!anyCurly) return TidyCore(in, opt, rep, outMap,context);
     std::u32string w = in;
     int open = 0; size_t op = 0;  // 0 없음, 1 둥근 여는 따옴표, 2 곧은 여는 따옴표
     for (size_t i = 0; i < w.size(); ++i) {
@@ -5043,9 +5089,9 @@ static std::u32string TidyMixed(const std::u32string& in, const TidyOptions& opt
             else { open = 2; op = i; }
         }
     }
-    if (conv.empty()) return TidyCore(in, opt, rep, outMap);
+    if (conv.empty()) return TidyCore(in, opt, rep, outMap,context);
     std::vector<int> m;
-    std::u32string out = TidyCore(w, opt, rep, &m);
+    std::u32string out = TidyCore(w, opt, rep, &m,context);
     if (opt.quoteMode == 0) {  // "그대로": 바꿔 본 따옴표를 원래 곧은 따옴표로 되돌림
         std::sort(conv.begin(), conv.end());
         for (size_t k = 0; k < out.size() && k < m.size(); ++k) {
@@ -6082,37 +6128,94 @@ std::vector<TidyJoin> TidyClauseBreaks(const std::u32string& s){
         if(std::all_of(s.begin()+g.a,s.begin()+g.b,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';}))out.push_back({g.a,g.b,!g.sep.empty()});
     return out;
 }
-// Evidence only, shared by the recovery adapter after its own engine finishes.
-std::vector<TidyJoin> TidyAdditionalGaps(const std::u32string& s){
+// Evidence-only API. Both engines consume the same exact physical candidates;
+// presentation and paragraph policy are independent of this detector.
+static std::vector<mixed_break::Edit> exactPhysicalGaps(const S& s){
+    auto physical=paddedProseBreaks(s,true);
+    physical.erase(std::remove_if(physical.begin(),physical.end(),[&](const auto& e){
+        return !e.exact||!std::all_of(s.begin()+e.a,s.begin()+e.b,[](C c){
+            return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';
+        });
+    }),physical.end());
+    return physical;
+}
+static std::vector<TidyJoin> exportGaps(const std::vector<mixed_break::Edit>& edits){
+    std::vector<TidyJoin> out;out.reserve(edits.size());
+    for(const auto& e:edits)out.push_back({e.a,e.b,!e.sep.empty(),e.breakOnly});
+    return out;
+}
+TidyBoundaryEvidence TidyCollectBoundaryEvidence(const std::u32string& s){
+    TidyBoundaryEvidence result;
     auto g=documentForeignLineGaps(s);
     auto ko=shortProgressiveGaps(s);
     g.insert(g.end(),ko.begin(),ko.end());
-    auto physical=paddedProseBreaks(s,true);
-    for(auto& e:physical)if(e.exact&&
-        std::all_of(s.begin()+e.a,s.begin()+e.b,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';}))
-        g.push_back(std::move(e));
+    auto physical=exactPhysicalGaps(s);
+    result.physical=exportGaps(physical);
+    g.insert(g.end(),physical.begin(),physical.end());
     std::stable_sort(g.begin(),g.end(),[](const auto& a,const auto& b){return a.a<b.a;});
-    std::vector<TidyJoin> out;
-    for(const auto& e:g)out.push_back({e.a,e.b,!e.sep.empty(),e.breakOnly});
-    return out;
+    result.additional=exportGaps(g);
+    return result;
 }
-
-std::vector<TidyJoin> TidyPhysicalGaps(const std::u32string& s){
-    std::vector<TidyJoin> out;
-    for(const auto& e:paddedProseBreaks(s,true))if(e.exact&&
-        std::all_of(s.begin()+e.a,s.begin()+e.b,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';}))
-        out.push_back({e.a,e.b,!e.sep.empty(),e.breakOnly});
-    return out;
+std::vector<TidyJoin> TidyAdditionalGaps(const std::u32string& s){
+    return TidyCollectBoundaryEvidence(s).additional;
 }
 
 size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
-std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
+// Each input-stage edit is expressed in its current text coordinates.
+// Compose the source map exactly once for the whole non-overlapping edit set.
+// Invisible characters can be retained by the replacement, never synthesized.
+using BoundaryEdit=mixed_break::Edit;
+using BoundaryEdits=std::vector<BoundaryEdit>;
+struct MappedBoundaryText {
+    const S& original;
+    S text;
+    std::vector<int> map;
+    bool joined=false;
+    const S& current() const {return map.empty()?original:text;}
+    void apply(const BoundaryEdits& edits){
+        if(edits.empty())return;
+        const S& src=current();
+        S next;std::vector<int> positions;size_t at=0;
+        next.reserve(src.size());positions.reserve(src.size());
+        auto put=[&](C c,size_t i){next+=c;positions.push_back(map.empty()?int(i):map[i]);};
+        auto copy=[&](size_t end){for(;at<end;++at)put(src[at],at);};
+        for(const auto& e:edits){
+            if(e.a<at||e.b<=e.a||e.b>src.size())continue;
+            // No non-whitespace text is removed except an explicitly retained
+            // invisible glyph; verify that the detector has supplied them in order.
+            size_t q=0;bool valid=true;
+            for(size_t i=e.a;i<e.b;++i)if(!isWS(src[i])&&src[i]!=U'\r'&&src[i]!=U'\n'){
+                while(q<e.sep.size()&&isWS(e.sep[q]))++q;
+                if(q==e.sep.size()||e.sep[q++]!=src[i]){valid=false;break;}
+            }
+            while(q<e.sep.size()&&isWS(e.sep[q]))++q;
+            if(!valid||q!=e.sep.size())continue;
+            copy(e.a);size_t k=e.a;
+            for(C c:e.sep){
+                if(c!=U' ')while(k<e.b&&src[k]!=c)++k;
+                put(c,k<e.b?k:e.a);if(c!=U' ')++k;
+            }
+            at=e.b;joined=true;
+        }
+        if(!joined&&map.empty())return;
+        copy(src.size());text.swap(next);map.swap(positions);
+    }
+};
+static BoundaryEdits deletionEdges(const std::vector<continuation_repair::Gap>& gaps,const S& sep=U""){
+    BoundaryEdits out;out.reserve(gaps.size());
+    for(auto g:gaps)out.push_back({g.a,g.b,sep});
+    return out;
+}
+// The separate reference evaluation supplies only original-coordinate
+// edge evidence; it cannot invoke this policy planner again.
+static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap,const BoundaryEdits& referenceEdges) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
        !opt.deleteLines.empty()||!opt.regexDeleteLines.empty())
         return TidyProcessBase(inRaw,opt,rep,outMap);
-    std::vector<int> perm;S fixed=fixDetachedWrappers(inRaw,perm);
+    MappedBoundaryText input{inRaw};
+    auto& perm=input.map;auto& fixed=input.text;fixed=fixDetachedWrappers(inRaw,perm);
     // Explicit blank-line preservation and manual spacing modes keep their existing meaning.
-    bool gapJoined=false;
+
     // Collect physical evidence before any formatting pass changes the row widths.
     // Unlike paragraph formatting, the evidence is common to every output style.
     // The blank/scene options are inactive in original-paragraph mode.
@@ -6205,27 +6308,9 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         deferSpaces(physical);
         for(auto& e:physical)if(e.exact)layout.push_back(std::move(e));
     }
-    if(opt.splitMode==2||opt.blankMode==1){
-        auto extra=localParagraphBreaks(inRaw);
-        if(!extra.empty()){
-            // The ordinary engine is a second, independent check of the exact
-            // source edge and separator. Never adopt its paragraph layout.
-            TidyOptions refOpt=opt;refOpt.blankMode=0;refOpt.splitMode=0;refOpt.shortProgressiveRepair=false;
-            std::vector<int> refMap;S reference=TidyProcess(inRaw,refOpt,nullptr,&refMap);
-            for(size_t i=0;i<reference.size();++i){
-                int pos=refMap[i];if(pos<0)continue;
-                auto it=std::lower_bound(extra.begin(),extra.end(),size_t(pos)+1,
-                    [](const auto& e,size_t p){return e.a<p;});
-                if(it==extra.end()||it->a!=size_t(pos)+1||reference[i]!=inRaw[pos])continue;
-                size_t j=i+1;bool space=false,blank=false;
-                while(j<reference.size()&&(isWS(reference[j])||isInvisible(reference[j])||reference[j]==U'\n'||reference[j]==U'\r')){
-                    space|=isWS(reference[j]);blank|=reference[j]==U'\n'||reference[j]==U'\r';++j;
-                }
-                if(!blank&&j<reference.size()&&refMap[j]==int(it->b)&&reference[j]==inRaw[it->b]&&
-                   space==(!it->sep.empty()&&it->sep.front()==U' '))layout.push_back(*it);
-            }
-            orderEdges(layout);
-        }
+    if(!referenceEdges.empty()){
+        layout.insert(layout.end(),referenceEdges.begin(),referenceEdges.end());
+        orderEdges(layout);
     }
     {
         auto lonely=lonelyClauseBreaks(inRaw);
@@ -6245,32 +6330,10 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
             auto eastFragments=normalEastFragmentGaps(src);
             chars.insert(chars.end(),eastFragments.begin(),eastFragments.end());
             std::sort(chars.begin(),chars.end(),[](auto a,auto b){return a.a<b.a;});
-            if(!chars.empty()){
-                S next;std::vector<int> map;size_t at=0;
-                auto copy=[&](size_t end){for(;at<end;++at){next+=src[at];map.push_back(perm.empty()?int(at):perm[at]);}};
-                for(auto g:chars)if(g.a>=at){copy(g.a);at=g.b;}
-                copy(src.size());fixed.swap(next);perm.swap(map);gapJoined=true;
-            }
-            const S& now=perm.empty()?inRaw:fixed;
-            auto mixed=mixedBreaks(now);
-            if(!mixed.empty()){
-                S next;std::vector<int> map;size_t at=0;
-                auto put=[&](char32_t c,size_t i){next+=c;map.push_back(perm.empty()?int(i):perm[i]);};
-                for(auto& g:mixed){for(;at<g.a;++at)put(now[at],at);
-                    size_t k=g.a;for(char32_t c:g.sep){if(c!=U' ')while(k<g.b&&now[k]!=c)++k;put(c,k<g.b?k:g.a);if(c!=U' ')++k;}
-                    at=g.b;}
-                for(;at<now.size();++at)put(now[at],at);
-                fixed.swap(next);perm.swap(map);gapJoined=true;
-            }
+            input.apply(deletionEdges(chars));
+            input.apply(mixedBreaks(input.current()));
         }
-        const S& src=perm.empty()?inRaw:fixed;
-        auto gaps=continuation_repair::find(src,false);
-        if(!gaps.empty()){
-            S next;std::vector<int> map;size_t at=0;
-            auto copy=[&](size_t end){for(;at<end;++at){next+=src[at];map.push_back(perm.empty()?int(at):perm[at]);}};
-            for(auto g:gaps){copy(g.a);next+=U' ';map.push_back(perm.empty()?int(g.a):perm[g.a]);at=g.b;}
-            copy(src.size());fixed.swap(next);perm.swap(map);gapJoined=true;
-        }
+        input.apply(deletionEdges(continuation_repair::find(input.current(),false),U" "));
     }
     auto progressive=opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2
         ?shortProgressiveGaps(inRaw):std::vector<mixed_break::Edit>{};
@@ -6281,7 +6344,16 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     auto* m=outMap?outMap:(layout.empty()&&progressive.empty()&&foreign.empty()&&physicalFinal.empty())?nullptr:&localMap;
     TidyReport localReport;
     auto* baseReport=rep?rep:(progressive.empty()&&foreign.empty()?nullptr:&localReport);
-    S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,baseReport,m);
+    // One decision point, after width/paragraph inference and before
+    // sentence rendering. Use original source anchors through every map.
+    BoundaryEdits exact=layout;
+    exact.insert(exact.end(),physicalFinal.begin(),physicalFinal.end());
+    orderEdges(exact,true);
+    std::vector<CoreBoundaryHint> coreEdges;
+    for(const auto& e:exact)if(e.a&&e.b<inRaw.size())
+        coreEdges.push_back({{e.a,e.b,!e.sep.empty()&&e.sep.front()==U' ',e.breakOnly},e.exact});
+    BoundaryContext rootContext{nullptr,&perm,0,&inRaw,&coreEdges};
+    S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,baseReport,m,coreEdges.empty()?nullptr:&rootContext);
     // Use the existing document-wide list/record classification. Only apply
     // the new mapped edit on prose; preserve previously computed edits first.
     if(!progressive.empty()&&!baseReport->listLike){
@@ -6293,48 +6365,85 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         orderEdges(layout);
     }
     if(m&&!perm.empty())for(int& x:*m)if(x>=0)x=size_t(x)<perm.size()?perm[x]:int(inRaw.size());
-    if(rep&&!perm.empty()){rep->inLines+=int(std::count(inRaw.begin(),inRaw.end(),U'\n')-std::count(fixed.begin(),fixed.end(),U'\n'));rep->joined|=gapJoined;}
+    if(rep&&!perm.empty()){rep->inLines+=int(std::count(inRaw.begin(),inRaw.end(),U'\n')-std::count(fixed.begin(),fixed.end(),U'\n'));rep->joined|=input.joined;}
     // Preserve all existing engine decisions outside the proved boundary.
     // Normal modes remove a spurious word-internal space or an exactly
     // witnessed false break. Preserve may also close a bounded, proved
     // physical/grammatical continuation without reclassifying real paragraphs.
-    auto applyLayout=[&](const std::vector<mixed_break::Edit>& layout){
-        if(!m||layout.empty())return;
-        size_t e=0,write=0;
+    // A single mapped-edge reconciliation, only for boundaries not consumed
+    // by the core (e.g. cross-section or quote-normalized edges). The
+    // physical space fallback is evaluated only if the primary decision
+    // did not change this source boundary.
+    if(m&&(!layout.empty()||!physicalFinal.empty())){
+        size_t primary=0,fallback=0,write=0;
         for(size_t i=0;i<out.size();){
-            while(e<layout.size()&&int(layout[e].a-1)<(*m)[i])++e;
-            if(e<layout.size()&&(*m)[i]==int(layout[e].a-1)&&out[i]==inRaw[layout[e].a-1]){
-                const auto& g=layout[e];size_t end=i+1;bool newline=false,space=false;
+            auto candidate=[&](const BoundaryEdits& edges,size_t& k)->const BoundaryEdit*{
+                while(k<edges.size()&&int(edges[k].a-1)<(*m)[i])++k;
+                if(k==edges.size()||(*m)[i]!=int(edges[k].a-1)||out[i]!=inRaw[edges[k].a-1])return nullptr;
+                return &edges[k];
+            };
+            const auto* first=candidate(layout,primary);
+            const auto* second=candidate(physicalFinal,fallback);
+            if(first||second){
+                size_t end=i+1;bool newline=false,space=false;
                 while(end<out.size()&&(isWS(out[end])||isInvisible(out[end])||out[end]==U'\n'||out[end]==U'\r')){
                     newline|=out[end]==U'\n'||out[end]==U'\r';space|=isWS(out[end]);++end;
                 }
-                bool wantSpace=!g.sep.empty()&&g.sep.front()==U' ';
-                bool change=newline?(opt.splitMode==2||g.exact):(!g.breakOnly&&!wantSpace&&space);
-                if(change&&end<out.size()&&(*m)[end]==int(g.b)&&out[end]==inRaw[g.b]){
+                auto usable=[&](const BoundaryEdit* g){
+                    if(!g||end>=out.size()||(*m)[end]!=int(g->b)||out[end]!=inRaw[g->b])return false;
+                    bool wantSpace=!g->sep.empty()&&g->sep.front()==U' ';
+                    return newline?(opt.splitMode==2||g->exact):(!g->breakOnly&&!wantSpace&&space);
+                };
+                const auto* g=usable(first)?first:usable(second)?second:nullptr;
+                if(g){
+                    if(g==first)++primary;else ++fallback;
+                    const bool wantSpace=!g->sep.empty()&&g->sep.front()==U' ';
                     out[write]=out[i];(*m)[write++]=(*m)[i++];
-                    // Reuse an existing separator slot; only delete whitespace,
-                    // and retain invisible characters and their exact source mappings.
                     if(wantSpace){
-                        // The first actual whitespace is replaced in place, not an
-                        // invisible marker that happens to precede it.
                         while(i<end&&isInvisible(out[i])){out[write]=out[i];(*m)[write++]=(*m)[i++];}
-                        out[write]=U' ';(*m)[write++]=int(g.a);++i;
+                        out[write]=U' ';(*m)[write++]=int(g->a);++i;
                     }
                     while(i<end){if(isWS(out[i])||out[i]==U'\n'||out[i]==U'\r')++i;
                         else {out[write]=out[i];(*m)[write++]=(*m)[i++];}}
                     if(rep){++rep->spaceFixes;if(newline){rep->joined=true;rep->outParas=std::max(0,rep->outParas-1);}}
-                    ++e;continue;
+                    continue;
                 }
             }
             out[write]=out[i];(*m)[write++]=(*m)[i++];
         }
         out.resize(write);m->resize(write);
-    };
-    applyLayout(layout);
-    // Resolve only *remaining* line boundaries after all existing lexical
-    // decisions. Never introduce a space into a word already joined.
-    applyLayout(physicalFinal);
+    }
     return out;
 }
 
 
+
+// A reference is computed at most once and only for independently detected
+// local wrap candidates. The reference's paragraph layout is never adopted.
+static BoundaryEdits confirmedReferenceEdges(const S& inRaw,const TidyOptions& opt){
+    BoundaryEdits confirmed;
+    if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
+       !opt.deleteLines.empty()||!opt.regexDeleteLines.empty()||
+       (opt.splitMode!=2&&opt.blankMode!=1))return confirmed;
+    auto extra=localParagraphBreaks(inRaw);
+    if(extra.empty())return confirmed;
+    TidyOptions refOpt=opt;refOpt.blankMode=0;refOpt.splitMode=0;refOpt.shortProgressiveRepair=false;
+    std::vector<int> refMap;
+    S reference=renderBoundaryPlan(inRaw,refOpt,nullptr,&refMap,{});
+    for(size_t i=0;i<reference.size();++i){
+        int pos=refMap[i];if(pos<0)continue;
+        auto it=std::lower_bound(extra.begin(),extra.end(),size_t(pos)+1,
+            [](const auto& e,size_t p){return e.a<p;});
+        if(it==extra.end()||it->a!=size_t(pos)+1||reference[i]!=inRaw[pos])continue;
+        size_t j=i+1;bool space=false,blank=false;
+        while(j<reference.size()&&(isWS(reference[j])||isInvisible(reference[j])||reference[j]==U'\n'||reference[j]==U'\r')){
+            space|=isWS(reference[j]);blank|=reference[j]==U'\n'||reference[j]==U'\r';++j;
+        }
+        if(!blank&&j<reference.size()&&refMap[j]==int(it->b)&&reference[j]==inRaw[it->b]&&
+           space==(!it->sep.empty()&&it->sep.front()==U' '))confirmed.push_back(*it);
+    }
+    return confirmed;
+}
+std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
+    return renderBoundaryPlan(inRaw,opt,rep,outMap,confirmedReferenceEdges(inRaw,opt));
+}
