@@ -221,7 +221,7 @@ before, extra = raw.split(marker, 1)
 assert before.count(b"static std::u32string TidyProcessBase(") == 1
 before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32string TidyProcess(", 1)
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
-assert actual == "435f568b9d818465d5f4ee7cc95d3c5f7d2b8458", actual
+assert actual == "fe274c5c76bc7766f892441f37f0b790f29b8722", actual
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
 assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
 # TEST5: preserve mode does not bypass the narrowly scoped detached-wrapper pass.

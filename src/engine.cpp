@@ -786,7 +786,10 @@ bool repairConnective(const S& w) {
         U"그렇지만",U"그럼에도",U"하지만",U"따라서",U"더구나",U"게다가",U"그리하여",U"만큼",U"만큼의"});
 }
 // cross-boundary 어휘 근거: 어간이 실제로 경계를 넘고 나머지가 조사/어미인 경우.
+// "할 수 / 없다", "갈 수 / 있는": 의존 명사 '수'와 있다·없다는 늘 띄어 씀
+bool repairCanSpace(const S& l,const S& r) { return l.size()==1&&l[0]==U'수'&&!r.empty()&&(r[0]==U'없'||r[0]==U'있'); }
 bool repairLexicalCross(const S& l,const S& r) {
+    if(repairCanSpace(l,r)) return false;
     if(l.empty()||r.empty()||l.size()+r.size()>20) return false;
     S w=l+r; if(repairConnective(w)) return true;
     if(repairIndependent(l)&&repairIndependent(r)) return false;
@@ -881,6 +884,7 @@ bool repairStandaloneShape(const S& w) {
     return verb && !tail.empty() && repairVerbTail(tail);
 }
 bool repairStrictCross(const S& l,const S& r) {
+    if(repairCanSpace(l,r)) return false;
     if(l.empty()||r.empty()||l.size()+r.size()>20) return false;
     S w=l+r;
     if(!repairWordShape(w)) return false;
@@ -895,6 +899,7 @@ bool repairStrictCross(const S& l,const S& r) {
     return true;
 }
 bool repairBoundEnding(const S& l,const S& r,bool fragment,bool prose) {
+    if(repairCanSpace(l,r)) return false;
     if(l.empty()||r.empty()) return false;
     C last=l.back(); int jong=int(last-0xAC00)%28;
     // ㅆ/ㄴ 등의 활용형과 분리된 종결·연결 어미.
@@ -5510,11 +5515,28 @@ static std::vector<mixed_break::Edit> localParagraphBreaks(const S& s){
 }
 
 // 낱말 중간이 잘린 자리: "어디론가 사 / 라져 갔다". 뒤 조각은 혼자 쓰일 수 없는 말이고, 붙이면 사전으로 확인되는 낱말일 때만.
+// 줄 끝에 혼자 남아도 자연스러운 한 글자 말(관형사·대명사·부사·의존 명사·흔한 명사): "할 수 / 없다", "한 / 번"
+static bool loneSyllable(C c){
+    return S(U"그이저나너내네제뭐왜한두세온전각매몇첫새헌옛약더덜잘못안좀꼭곧또참막다늘딱쭉푹수것데때곳줄뿐중등채적지듯만번개명권잔장살년월일초분시쪽"
+             U"뒤앞옆속밖위밑안끝곁틈후말집길눈손발몸입코귀목배등팔꽃밤낮봄날달별해물불산강들땅비문방벽창책옷밥술돈힘꿈맛빛소닭새칼총활피뼈살땀숨넋혼왕신님놈년딸형간큰갈올볼할될된본준쓴든난선탄").find(c)!=S::npos;
+}
+// 한 글자 동사 어간 + 낱말 첫머리에 올 수 없는 어미: "읽 / 었다", "했 / 다", "없 / 었지만"
+static bool stemEnding(const S& l,const S& r){
+    const C c=l.back();const int j=int(c-0xAC00)%28;
+    if(!repairVerbTail(r)&&!repairOneOf(r,{U"었다가",U"았다가",U"였다가",U"었다면",U"았다면",U"였다면",U"었는데",U"았는데",U"였는데",U"었으나",U"았으나",U"었기",U"았기",U"었기에",U"았기에"}))return false;
+    if(j==20&&c!=U'있')return true;                                      // 했·갔·었: 받침 ㅆ은 낱말 끝이 될 수 없음
+    static const S stems=U"있없않읽먹받걷듣놓믿앉입벗찾묻잊넘잡씻닦쌓얻갖꺾붙찍눕웃죽심숨품젊늙맑밝붉굵얇넓좁깊높낮얕짧많적싫옳좋같곱춥덥맵쉽밉굽돕줍눕굶닮삶옮핥훑뚫끓앓잃";
+    return stems.find(c)!=S::npos&&(l.size()==1||S(U"있없않많싫").find(c)!=S::npos)&&!repairOneOf(r,{U"지",U"자",U"기",U"면",U"다",U"게",U"서",U"고"});
+}
 static bool cutWord(const S& l,const S& r){
     if(l.empty()||r.empty()||l.size()+r.size()>10)return false;
-    if(repairStandaloneShape(r)||repairIndependent(r)||(l.size()>1&&(repairStandaloneShape(l)||repairIndependent(l))))return false;
-    const S w=l+r;
-    return repairWordShape(w)||(repairVerbStem(w)&&!(repairLex(w)&2));   // 뒤쪽은 사라져(사라지+어)처럼 줄어든 꼴
+    if(stemEnding(l,r))return true;
+    if(l.size()==1&&loneSyllable(l[0]))return false;
+    if(l.size()>1&&(repairStandaloneShape(l)||repairIndependent(l)))return false;
+    const S w=l+r;const int shape=repairWordShape(w);
+    // 앞 조각이 낱말일 수 없는 한 글자이고 붙이면 동사 꼴이면, 뒤 조각이 우연히 다른 낱말과 같아도 이음: "기 / 다렸다가"
+    if((repairStandaloneShape(r)||repairIndependent(r))&&!(l.size()==1&&r.size()>=2&&(shape&2)))return false;
+    return shape||(repairVerbStem(w)&&!(repairLex(w)&2));   // 뒤쪽은 사라져(사라지+어)처럼 줄어든 꼴
 }
 // 글 전체에서 한 곳만 끊겨 있어도 이을 수 있는 확실한 문법 근거:
 // 줄이 용언의 꾸미는 꼴("…키스를 나눈", "…떠나던")로 끝나면 문장이 거기서 끝날 수 없음.
@@ -5554,6 +5576,11 @@ static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s,bool single=
                 bool dep=dependentNounStart(u);
                 bool one=dep&&w.size()==1&&t.size()>1&&isWS(t[t.size()-2])&&
                     repairOneOf(w,{U"간",U"온",U"본",U"준",U"쓴",U"든",U"한",U"할",U"된",U"될",U"갈",U"올",U"볼",U"줄",U"난",U"선",U"탄"});
+                // "베어 문 / 뒤", "들어 민 / 채": 앞 낱말이 …아/어로 끝나면 이어지는 한 글자는 보조·본동사의 꾸미는 꼴
+                if(dep&&!one&&w.size()==1&&t.size()>3&&isWS(t[t.size()-2])&&isHangulSyl(t[t.size()-3])&&int(w[0]-0xAC00)%28==4){
+                    int q=int(t[t.size()-3]-0xAC00),v=(q/28)%21;
+                    one=q%28==0&&(v==0||v==1||v==4||v==6||v==9||v==14);
+                }
                 // "준비하는 / 동안", "남겨진 / 채로": 명사에 붙은 하다·되다·지다 꼴은 다음 줄이 의존 명사일 때만
                 bool light=dep&&w.size()>=3&&continuation_repair::anyEnd(w,{U"하는",U"되는",U"지는",U"하던",U"되던",U"있는",U"없는",U"있던",U"했던",U"었던",U"았던",U"였던",U"된",U"진",U"한"})&&!repairLex(w);
                 // 빈 줄 없는 줄바꿈은 긴 줄 + 의존 명사일 때만 (시처럼 일부러 줄을 바꾼 짧은 줄은 그대로)
