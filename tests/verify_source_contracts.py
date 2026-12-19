@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.7.2"' in main
-assert "FILEVERSION 2,7,2,0" in rc and "PRODUCTVERSION 2,7,2,0" in rc and 'VALUE "ProductVersion", "2.7.2"' in rc
-assert "야문 클린리더 v2.7.2" in manual
+assert 'kVersion = L"2.7.3"' in main
+assert "FILEVERSION 2,7,3,0" in rc and "PRODUCTVERSION 2,7,3,0" in rc and 'VALUE "ProductVersion", "2.7.3"' in rc
+assert "야문 클린리더 v2.7.3" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -228,9 +228,10 @@ assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
 wrapper = extra[extra.index(b"std::u32string TidyProcess("):extra.index(b"// Collect physical evidence")]
 assert b"opt.splitMode==2" not in wrapper
 assert b"fixDetachedWrappers(inRaw,perm)" in wrapper
-# The shared padded-prose pass is post-processing only: normal modes must
-# never replace a paragraph break, while preserve may repair a proved one.
-assert b"bool change=newline?(opt.splitMode==2):(!wantSpace&&space);" in extra
+# Shared evidence is post-processing only: normal modes may close a
+# false break only with an exact physical/contextual proof. Preserve mode
+# may also use the bounded physical/grammatical continuation evidence.
+assert b"bool change=newline?(opt.splitMode==2||g.exact):(!wantSpace&&space);" in extra
 assert b"(*m)[end]==int(g.b)&&out[end]==inRaw[g.b]" in extra
 
 name = "static size_t RpHitFrom("

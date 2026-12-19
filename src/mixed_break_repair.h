@@ -5,7 +5,7 @@
 #include "continuation_repair.h"
 namespace mixed_break {
 using U=std::u32string; using V=std::u32string_view; using Gap=continuation_repair::Gap;
-struct Edit {size_t a,b;U sep;};
+struct Edit {size_t a,b;U sep;bool exact=false;};
 inline bool in(char32_t c,V s){return s.find(c)!=V::npos;}
 inline bool ws(char32_t c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n'||c==0x3000||c==0xa0;}
 inline bool zw(char32_t c){return (c>=0x200b&&c<=0x200f)||c==0x2060||c==0xfeff||c==0xad;}
