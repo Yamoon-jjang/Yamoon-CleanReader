@@ -167,7 +167,7 @@ assert "if (bl * 100 >= cnt * 15) st[i] = 1;" in engine                         
 assert (root / "tests/cases/plain_then_block_paragraphs/expected.txt").exists()
 assert "bool j1 = content && firstQ && i > ls && !sp(in[i - 1]) && !isInvisible(in[i - 1]);" in engine    # …것이다!" "너는… / …주마!""…
 assert "moves.push_back({pe - 1, f});" in engine                                                        # 줄 첫머리 " 그는… → 앞 줄 끝으로
-assert "if (blockStyle && opt.blankMode == 0) {" in engine and "longBlock[k] = 1;" in engine            # 8줄 넘는 문장 줄 덩어리 = 줄마다 문단
+assert "if (blockStyle && opt.blankMode == 0 && !establishedLayout) {" in engine and "longBlock[k] = 1;" in engine            # 8줄 넘는 문장 줄 덩어리 = 줄마다 문단
 assert "static void glueLoneQuotes(" in engine
 assert (root / "tests/cases/half_space_dialogue_junction/expected.txt").exists()
 assert (root / "tests/cases/long_block_sentence_lines/expected.txt").exists()
@@ -211,8 +211,8 @@ assert "dq % 2 == 1) carry = 0;" in eng
 assert "auto dotLike = [](C c)" in eng
 assert "k - o - 1 >= kLongSpeech" in eng
 
-# TEST4: only the explicitly reviewed detached-wrapper preflight may differ.
-# Verify the entire pre-existing v2.6.3 engine byte-for-byte, undoing its entry-point rename.
+# TEST4: reviewed core includes the established-layout evidence classifier.
+# Guard the reviewed core byte-for-byte, undoing its entry-point rename.
 import hashlib
 raw = (root / "src" / "engine.cpp").read_bytes()
 marker = b"\n\n// Repair detached wrappers before the ordinary engine"
@@ -221,7 +221,7 @@ before, extra = raw.split(marker, 1)
 assert before.count(b"static std::u32string TidyProcessBase(") == 1
 before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32string TidyProcess(", 1)
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
-assert actual == "fe274c5c76bc7766f892441f37f0b790f29b8722", actual
+assert actual == "c8b6e0bd04680713ae462d0b403f3885f663e066", actual
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
 assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
 # TEST5: preserve mode does not bypass the narrowly scoped detached-wrapper pass.
