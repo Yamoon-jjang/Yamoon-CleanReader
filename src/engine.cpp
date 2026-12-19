@@ -5189,7 +5189,11 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
     if(peak<8||peak*100<totalOpen*60)return {};
     series=chapseries::detect(s);
     auto view=[&](size_t i){return visText(s.substr(rows[i].x,rows[i].y-rows[i].x));};
-    std::vector<char> candidates(rows.size()), anchors(rows.size()), punctuation(rows.size());
+    std::vector<char> candidates(rows.size()), anchors(rows.size()), punctuation(rows.size()), measured(rows.size());
+    // A concentrated physical margin and repeated padding are independent of
+    // lexical ambiguity. Only use this stronger evidence in substantial runs.
+    const bool stableMargin=rows.size()>=100&&peak*100>=int(rows.size())*30&&
+        pads[dominant]*100>=totalPads*90;
     for(size_t i=0;i+1<rows.size();++i){
         const auto& a=rows[i];const auto& b=rows[i+1];
         if(a.unit||b.unit||a.pad<dominant||a.pad>dominant+1||b.pad<dominant||b.pad>dominant+1||
@@ -5204,6 +5208,13 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
         if(mark&&endKind(x)!=2&&isHangulSyl(lastVis(x))&&a.w>=width-10&&b.pad==dominant){
             candidates[i]=anchors[i]=punctuation[i]=1;continue;
         }
+        // A morphological ending is not proof of a sentence boundary when
+        // it is itself the first half of a wrapped word (e.g. an inflection).
+        // Collect these candidates separately; they need actual intact
+        // spelling evidence below, never width alone.
+        if(stableMargin&&a.w>=width-3&&a.w<=width+1&&a.pad==dominant&&b.pad==dominant&&
+           endKind(x)!=2&&isHangulSyl(lastVis(x))&&isHangulSyl(firstVis(y))&&
+           !continuation_repair::quoteStart(y))measured[i]=1;
         if(!a.open||b.ko<1||continuation_repair::shift(y)||continuation_repair::quoteStart(y)||
            !(isHangulSyl(lastVis(x))||lastVis(x)==U',')||
            !(isHangulSyl(firstVis(y))||isDigit(firstVis(y))))continue;
@@ -5215,13 +5226,15 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
         if(full||(syntax&&b.pad==dominant)){candidates[i]=1;anchors[i]=full;}
     }
     struct Pair {S l,r;}; std::vector<Pair> edges(rows.size());
-    std::unordered_map<S,int> joined,spaced;
-    for(size_t i=0;i+1<rows.size();++i)if(candidates[i]){
+    std::unordered_map<S,int> joined,spaced,intact;
+    for(size_t i=0;i+1<rows.size();++i)if(candidates[i]||measured[i]){
         int nearby=0;for(size_t j=i>12?i-12:0;j<std::min(rows.size(),i+13);++j)nearby+=anchors[j];
-        if(nearby<2){candidates[i]=0;continue;}
+        if(nearby<2){candidates[i]=measured[i]=0;continue;}
         auto l=repairLast(view(i)),r=repairFirst(view(i+1));
         if(!l.empty()&&!r.empty()&&l.size()+r.size()<=20&&joined.size()<16384){
-            joined.emplace(l+r,0);spaced.emplace(l+U" "+r,0);edges[i]={std::move(l),std::move(r)};
+            joined.emplace(l+r,0);spaced.emplace(l+U" "+r,0);
+            if(measured[i]){intact.emplace(l,0);intact.emplace(r,0);intact.emplace(l+r,0);}
+            edges[i]={std::move(l),std::move(r)};
         }
     }
     // Learn only the competing spellings for candidate boundaries, not a full
@@ -5233,13 +5246,36 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
             size_t e=p+1;while(e<t.size()&&isHangulSyl(t[e]))++e;
             S w=t.substr(p,e-p);
             auto j=joined.find(w);if(j!=joined.end()&&j->second<3)++j->second;
+            // Physical row-edge fragments must not vote for themselves.
+            // Only wholly observed tokens inside a row count here.
+            if(p>0&&e<t.size()){
+                auto q=intact.find(w);if(q!=intact.end()&&q->second<10000)++q->second;
+            }
             if(gap&&!prev.empty()){auto k=spaced.find(prev+U" "+w);if(k!=spaced.end()&&k->second<3)++k->second;}
             prev=std::move(w);gap=false;p=e;
         }
     }
     std::vector<mixed_break::Edit> out;
-    for(size_t i=0;i+1<rows.size();++i)if(candidates[i]){
+    for(size_t i=0;i+1<rows.size();++i)if(candidates[i]||measured[i]){
         const auto&a=rows[i];const auto&b=rows[i+1];const auto& l=edges[i].l;const auto& r=edges[i].r;
+        bool trailing=false;for(size_t p=a.y;p<b.a&&s[p]!=U'\n';++p)trailing|=isWS(s[p]);
+        bool witnessed=false;
+        if(measured[i]&&!trailing&&!l.empty()&&!r.empty()&&!protectedKoreanSpace(l,r)&&
+           std::all_of(s.begin()+a.y,s.begin()+b.x,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';})){
+            const int joint=intact[l+r],lc=intact[l],rc=intact[r];
+            // The competing spaced spelling is a veto. A rare fragment
+            // and repeated intact spelling are stronger than a dictionary
+            // entry alone, and work for unfamiliar names and inflections.
+            const bool repeated=joint>=3&&joint>=3*std::min(lc,rc)+3;
+            // Independent morphological proof can also cross the margin;
+            // require an intact witness or two non-independent fragments.
+            const bool morphological=repairStrictCross(l,r)&&
+                (joint>=1||(!repairIndependent(l)&&!repairIndependent(r)))&&
+                (lc==0||rc==0);
+            witnessed=!spaced[l+U" "+r]&&(repeated||morphological);
+        }
+        if(witnessed){out.push_back({a.y,b.x,U"",true,false});continue;}
+        if(!candidates[i])continue;
         bool attach=punctuation[i];
         if(!l.empty()&&!r.empty()&&!protectedKoreanSpace(l,r)){
             int j=joined[l+r],k=spaced[l+U" "+r];
@@ -5255,7 +5291,29 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
         }
         S sep; if(!attach)sep=U" ";
         for(size_t p=a.y;p<b.x;++p)if(!isWS(s[p])&&s[p]!=U'\r'&&s[p]!=U'\n')sep+=s[p];
-        out.push_back({a.y,b.x,std::move(sep)});
+        // Use the same measured margin for syntactic continuations and
+        // detached punctuation. Require independent grammatical/spacing
+        // confirmation; never use the output format as a classifier.
+        bool exact=stableMargin&&anchors[i]&&a.w>=width-4&&a.w<=width+1&&
+            b.pad==dominant&&std::all_of(s.begin()+a.y,s.begin()+b.x,[](C c){
+                return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';});
+        if(exact&&!punctuation[i]){
+            const S x=view(i),y=view(i+1);
+            // A physical continuation and its word separator are distinct.
+            // In a sustained measured wrap run, an unfinished full row
+            // followed by a prose tail is a physical continuation even if
+            // the particular adjacent words do not occur elsewhere.
+            const bool structural=continuation_repair::structural(x,series)||
+                continuation_repair::structural(y,series)||continuation_repair::shift(y);
+            const bool tail=endKind(y)==2||b.w>=width-4;
+            const bool physical=a.open&&a.w>=width-3&&tail&&!structural;
+            const bool syntax=!structural&&continuation_repair::grammatical(x,y)&&
+                (trailing||spaced[l+U" "+r]>0||
+                 (repairStandaloneShape(l)&&repairStandaloneShape(r)));
+            exact=!attach&&!l.empty()&&!r.empty()&&
+                !repairStrictCross(l,r)&&(physical||syntax);
+        }
+        out.push_back({a.y,b.x,std::move(sep),exact,exact&&!attach});
     }
     return out;
 }
@@ -6011,6 +6069,10 @@ std::vector<TidyJoin> TidyAdditionalGaps(const std::u32string& s){
     auto g=documentForeignLineGaps(s);
     auto ko=shortProgressiveGaps(s);
     g.insert(g.end(),ko.begin(),ko.end());
+    auto physical=paddedProseBreaks(s,true);
+    for(auto& e:physical)if(e.exact&&
+        std::all_of(s.begin()+e.a,s.begin()+e.b,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';}))
+        g.push_back(std::move(e));
     std::stable_sort(g.begin(),g.end(),[](const auto& a,const auto& b){return a.a<b.a;});
     std::vector<TidyJoin> out;
     for(const auto& e:g)out.push_back({e.a,e.b,!e.sep.empty(),e.breakOnly});
@@ -6030,7 +6092,14 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     // The blank/scene options are inactive in original-paragraph mode.
     const bool autoLayout=opt.blankMode==0||opt.splitMode==2;
     auto layout=autoLayout?paddedProseBreaks(inRaw,opt.splitMode==2):std::vector<mixed_break::Edit>{};
-    if(opt.splitMode!=2)layout.erase(std::remove_if(layout.begin(),layout.end(),[](const auto& e){return !e.sep.empty()&&e.sep.front()==U' ';}),layout.end());
+    std::vector<mixed_break::Edit> physicalFinal;
+    auto deferSpaces=[&](auto& edges){
+        for(auto& e:edges)if(e.exact&&e.breakOnly&&!e.sep.empty()&&e.sep.front()==U' '){
+            physicalFinal.push_back(e);e.exact=false;e.breakOnly=false;
+        }
+    };
+    deferSpaces(layout);
+    if(opt.splitMode!=2)layout.erase(std::remove_if(layout.begin(),layout.end(),[](const auto& e){return !e.exact&&!e.sep.empty()&&e.sep.front()==U' ';}),layout.end());
     // Irregular-width documents may still contain repeated one-space padding.
     // Consult the existing mixed-break detector in its evidence-only mode;
     // only its independently proved Hangul word-internal joins are candidates.
@@ -6083,6 +6152,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     // physical wrapping and lexical/grammatical evidence agree.
     if(opt.blankMode==1&&opt.splitMode!=2){
         auto physical=paddedProseBreaks(inRaw,true);
+        deferSpaces(physical);
         if(!physical.empty()){
             auto syntax=continuation_repair::find(inRaw,true);
             std::sort(syntax.begin(),syntax.end(),[](const auto& a,const auto& b){return a.a<b.a;});
@@ -6091,7 +6161,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
                 int nl=int(std::count(inRaw.begin()+e.a,inRaw.begin()+e.b,U'\n'));
                 if(nl<1||nl>2)continue;
                 bool space=!e.sep.empty()&&e.sep.front()==U' ';
-                if(space){
+                if(space&&!e.exact){
                     auto it=std::lower_bound(syntax.begin(),syntax.end(),e.a,
                         [](const auto& a,size_t p){return a.a<p;});
                     if(it==syntax.end()||it->a!=e.a||it->b!=e.b)continue;
@@ -6101,6 +6171,13 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         }
         std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
         layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+    }
+    // Ignoring a single blank is an output policy, not evidence of a
+    // word boundary. Reuse only the independently witnessed physical cuts.
+    if(opt.blankMode==2&&opt.splitMode!=2){
+        auto physical=paddedProseBreaks(inRaw,true);
+        deferSpaces(physical);
+        for(auto& e:physical)if(e.exact)layout.push_back(std::move(e));
     }
     if(opt.splitMode==2||opt.blankMode==1){
         auto extra=localParagraphBreaks(inRaw);
@@ -6175,9 +6252,9 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         ?shortProgressiveGaps(inRaw):std::vector<mixed_break::Edit>{};
     auto foreign=opt.shortProgressiveRepair&&(opt.blankMode==0||opt.splitMode==2)
         ?documentForeignLineGaps(inRaw):std::vector<mixed_break::Edit>{};
-    if(perm.empty()&&layout.empty()&&progressive.empty()&&foreign.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
+    if(perm.empty()&&layout.empty()&&progressive.empty()&&foreign.empty()&&physicalFinal.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
     std::vector<int> localMap;
-    auto* m=outMap?outMap:(layout.empty()&&progressive.empty()&&foreign.empty())?nullptr:&localMap;
+    auto* m=outMap?outMap:(layout.empty()&&progressive.empty()&&foreign.empty()&&physicalFinal.empty())?nullptr:&localMap;
     TidyReport localReport;
     auto* baseReport=rep?rep:(progressive.empty()&&foreign.empty()?nullptr:&localReport);
     S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,baseReport,m);
@@ -6199,7 +6276,8 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     // Normal modes remove a spurious word-internal space or an exactly
     // witnessed false break. Preserve may also close a bounded, proved
     // physical/grammatical continuation without reclassifying real paragraphs.
-    if(m&&!layout.empty()){
+    auto applyLayout=[&](const std::vector<mixed_break::Edit>& layout){
+        if(!m||layout.empty())return;
         size_t e=0,write=0;
         for(size_t i=0;i<out.size();){
             while(e<layout.size()&&int(layout[e].a-1)<(*m)[i])++e;
@@ -6229,7 +6307,11 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
             out[write]=out[i];(*m)[write++]=(*m)[i++];
         }
         out.resize(write);m->resize(write);
-    }
+    };
+    applyLayout(layout);
+    // Resolve only *remaining* line boundaries after all existing lexical
+    // decisions. Never introduce a space into a word already joined.
+    applyLayout(physicalFinal);
     return out;
 }
 
