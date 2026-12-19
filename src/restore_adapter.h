@@ -40,6 +40,13 @@ inline bool sameText(const std::u32string& a,const std::u32string& b){
 }
 inline bool widthCut(const std::u32string& s){return widthCut(measure(s))||widthCut(measure(s,true));}
 }
+// 일반 정리와 같은 문법·사전 근거로 한 곳만 끊긴 문장도 이음
+inline std::vector<paragraph_restore::Edit> RestoreClauseEdits(const std::u32string& s){
+    std::vector<paragraph_restore::Edit> r;
+    for(const auto& g:TidyClauseBreaks(s))r.push_back({g.a,g.b,g.space?U" ":U""});
+    return r;
+}
+inline const bool kRestoreClauseReady=(paragraph_restore::clauseFinder=&RestoreClauseEdits,true);
 inline std::u32string RestoreDocument(const std::u32string& text, const std::vector<size_t>& bounds,
                                       paragraph_restore::Mode mode, TidyReport* report, std::vector<int>* map,
                                       paragraph_restore::Stats* stats=nullptr) {

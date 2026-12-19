@@ -5509,6 +5509,13 @@ static std::vector<mixed_break::Edit> localParagraphBreaks(const S& s){
     return out;
 }
 
+// 낱말 중간이 잘린 자리: "어디론가 사 / 라져 갔다". 뒤 조각은 혼자 쓰일 수 없는 말이고, 붙이면 사전으로 확인되는 낱말일 때만.
+static bool cutWord(const S& l,const S& r){
+    if(l.empty()||r.empty()||l.size()+r.size()>10)return false;
+    if(repairStandaloneShape(r)||repairIndependent(r)||(l.size()>1&&(repairStandaloneShape(l)||repairIndependent(l))))return false;
+    const S w=l+r;
+    return repairWordShape(w)||(repairVerbStem(w)&&!(repairLex(w)&2));   // 뒤쪽은 사라져(사라지+어)처럼 줄어든 꼴
+}
 // 글 전체에서 한 곳만 끊겨 있어도 이을 수 있는 확실한 문법 근거:
 // 줄이 용언의 꾸미는 꼴("…키스를 나눈", "…떠나던")로 끝나면 문장이 거기서 끝날 수 없음.
 // 빈 줄 하나(줄바꿈 둘)만 대상. 장면 구분일 수 있는 더 넓은 간격과 제목·목록·대사 경계는 그대로 둠.
@@ -5528,10 +5535,11 @@ static bool dependentNounStart(const S& y){
         U"것",U"것이",U"것은",U"것을",U"것도",U"것이다",U"것이었다",U"것처럼",U"듯",U"듯이",U"듯한",U"만큼",U"대로",U"수",U"수가",U"수는",U"수도",U"수밖에",
         U"적이",U"적은",U"적도",U"줄",U"줄은",U"줄을",U"탓에",U"덕분에",U"바람에",U"김에",U"와중에",U"도중에",U"지"});
 }
-static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s){
+// single: 빈 줄 없이 줄만 바뀐 곳도 봄 (파괴된 문단 복구 전용)
+static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s,bool single=false){
     std::vector<mixed_break::Edit> out;
     auto visible=[&](size_t i){return !isWS(s[i])&&!isInvisible(s[i])&&s[i]!=U'\r';};
-    std::vector<std::pair<size_t,size_t>> found;
+    struct Cut{size_t first,second;bool word;};std::vector<Cut> found;
     size_t pa=0,pb=0;bool have=false;int blanks=0;
     for(size_t a=0;a<s.size();){
         size_t n=s.find(U'\n',a);if(n==S::npos)n=s.size();
@@ -5539,7 +5547,7 @@ static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s){
         if(x==y)++blanks;
         else {
             C e=have?s[pb-1]:0;int j=isHangulSyl(e)?int(e-0xAC00)%28:0;
-            if(have&&blanks==1&&isHangulSyl(s[x])&&(j==4||j==8)){
+            if(have&&blanks<=1&&isHangulSyl(s[x])&&(j==4||j==8)){
                 S t=visText(s.substr(pa,pb-pa)),u=visText(s.substr(x,y-x));
                 int ko=0,sp=0,ko2=0;for(C c:t){ko+=isHangulSyl(c);sp+=c==U' ';}for(C c:u)ko2+=isHangulSyl(c);
                 S w=repairLast(t);
@@ -5548,8 +5556,17 @@ static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s){
                     repairOneOf(w,{U"간",U"온",U"본",U"준",U"쓴",U"든",U"한",U"할",U"된",U"될",U"갈",U"올",U"볼",U"줄",U"난",U"선",U"탄"});
                 // "준비하는 / 동안", "남겨진 / 채로": 명사에 붙은 하다·되다·지다 꼴은 다음 줄이 의존 명사일 때만
                 bool light=dep&&w.size()>=3&&continuation_repair::anyEnd(w,{U"하는",U"되는",U"지는",U"하던",U"되던",U"있는",U"없는",U"있던",U"했던",U"었던",U"았던",U"였던",U"된",U"진",U"한"})&&!repairLex(w);
-                if((one||light||adnominalVerb(w))&&ko2>=5&&
-                   (dep?(ko>=12&&sp>=3):(ko>=22&&sp>=5&&continuation_repair::terminal(u))))found.push_back({pb,x});
+                // 빈 줄 없는 줄바꿈은 긴 줄 + 의존 명사일 때만 (시처럼 일부러 줄을 바꾼 짧은 줄은 그대로)
+                if((blanks==1||single||(dep&&ko>=20))&&(one||light||adnominalVerb(w))&&ko2>=5&&
+                   (dep?(ko>=12&&sp>=3):(ko>=22&&sp>=5&&continuation_repair::terminal(u))))found.push_back({pb,x,false});
+            }
+            // 낱말 중간은 일부러 끊는 일이 없으므로 빈 줄이 없어도, 어느 방식에서나 이음
+            if(have&&blanks<=1&&isHangulSyl(e)&&isHangulSyl(s[x])&&(found.empty()||found.back().first!=pb)&&(s[pb]==U'\n'||s[pb]==U'\r')){
+                size_t p=pb,q=x;while(p>pa&&pb-p<11&&isHangulSyl(s[p-1]))--p;while(q<y&&q-x<11&&isHangulSyl(s[q]))++q;
+                if(p>pa&&isWS(s[p-1])&&cutWord(s.substr(p,pb-p),s.substr(x,q-x))){
+                    int ko=0,sp=0;for(size_t k=pa;k<pb;++k){ko+=isHangulSyl(s[k]);sp+=s[k]==U' ';}
+                    if(ko>=12&&sp>=3)found.push_back({pb,x,true});
+                }
             }
             pa=x;pb=y;have=true;blanks=0;
         }
@@ -5564,11 +5581,17 @@ static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s){
         if(continuation_repair::structural(t,series)||continuation_repair::structural(u,series)||continuation_repair::shift(u)||
            mixed_break::unitRow(t,series)||mixed_break::unitRow(u,series)||isHeading(t,widthOf(t))||isHeading(u,widthOf(u))||
            isTableRow(t)||isTableRow(u)||isFieldLine(t)||isFieldLine(u)||isListItemStart(t)||isListItemStart(u))continue;
-        out.push_back({g.first,g.second,U" ",true});
+        out.push_back({g.first,g.second,g.word?U"":U" ",true});
     }
     return out;
 }
 
+std::vector<TidyJoin> TidyClauseBreaks(const std::u32string& s){
+    std::vector<TidyJoin> out;
+    for(const auto& g:lonelyClauseBreaks(s,true))
+        if(std::all_of(s.begin()+g.a,s.begin()+g.b,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';}))out.push_back({g.a,g.b,!g.sep.empty()});
+    return out;
+}
 size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
