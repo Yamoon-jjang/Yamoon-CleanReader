@@ -94,6 +94,38 @@ def main():
                 matrix_fails += 1
                 print("[실패] 원문 문단 유지 옵션 조합", opts)
         print(f"원문 문단 유지 옵션 조합 108개 중 실패 {matrix_fails}개")
+        # Independent layout variants of the original-paragraph regression.
+        # Compare with the hand-written clean text, not an engine-generated baseline.
+        sample = cases / "padded_prose_blank_preserve"
+        src = (sample / "input.txt").read_text(encoding="utf-8")
+        want = (sample / "expected.txt").read_text(encoding="utf-8")
+        variants = [
+            ("no padding", "\n".join(x[1:] if x.startswith(" ") else x for x in src.split("\n")), want),
+            ("two spaces", "\n".join(" " + x if x.startswith(" ") else x for x in src.split("\n")), want),
+            ("tab padding", "\n".join("\t" + x[1:] if x.startswith(" ") else x for x in src.split("\n")), want),
+            ("different width", src.replace("그날 아침", "해가 뜨기 전 그날 아침"), want.replace("그날 아침", "해가 뜨기 전 그날 아침")),
+            ("mixed gaps", src.replace("박물\n\n 관", "박물\n 관"), want),
+            ("invisible markers", src.replace("박물\n\n 관", "박물\u200b\n\n \u2060관"), want.replace("박물관", "박물\u200b\u2060관", 1)),
+            ("Windows CRLF", src.replace("\n", "\r\n"), want),
+        ]
+        for name, raw, expected in variants:
+            got = tidy(exe, raw.encode(), ["--preserve", "--mapcheck"])
+            if got != expected.encode() or solid(got) != solid(raw.encode()):
+                matrix_fails += 1
+                print("[실패] 반복 들여쓰기·빈 줄 복원:", name)
+        print(f"반복 들여쓰기·빈 줄 복원 변형 {len(variants)}개 확인")
+        # Irregular widths and mixed blank gaps: a repeated ordinary leading
+        # space is not an actual lexical separator. Check both repaired
+        # compounds and genuine word boundaries (without freezing unresolved
+        # ambiguous boundaries as expected errors).
+        local = (cases / "v272_padded_korean_context" / "input.txt").read_text(encoding="utf-8")
+        local = "\n".join(" " + x.strip() if x.strip() else "" for x in local.splitlines()) + "\n"
+        got = tidy(exe, local.encode(), ["--mapcheck"]).decode()
+        required = ["덜컹거렸다.", "정비 일지에는", "내려다보았다.", "볼륨을 낮추고", "잡음 사이로",
+                    "쌓여 있었다.", "내려놓고 상황을", "그 조각에는", "지도 위에", "한 모금"]
+        if not all(x in got for x in required) or solid(got.encode()) != solid(local.encode()):
+            matrix_fails += 1
+            print("[실패] 불규칙한 일반 공백 들여쓰기")
         return 1 if fails or matrix_fails else 0
 
 

@@ -75,7 +75,7 @@ inline bool innerEnd(V t){
     return false;
 }
 template<class Cross,class Alone,class Padded>
-inline std::vector<Edit> find(const U& s,Cross cross,Alone alone,Padded padded){
+inline std::vector<Edit> find(const U& s,Cross cross,Alone alone,Padded padded,bool repeatedAsciiPad=false){
     std::vector<Row> r;std::vector<Edit> out;bool bar=false;
     for(size_t a=0;a<s.size();){
         size_t n=s.find(U'\n',a);if(n==U::npos)n=s.size();size_t x=a,y=n;int l=0,t=0;
@@ -149,7 +149,13 @@ inline std::vector<Edit> find(const U& s,Cross cross,Alone alone,Padded padded){
                     }
                     // Only a previously accepted Korean join with a single layout pad.
                     // Leave ordinary word spaces and the non-whitespace characters untouched.
-                    if(padding&&!normalSpace&&padded(last(j),first(j+1),text(j+1),s,r[j].y-last(j).size(),charCut,bound(first(j+1))))space=false;
+                    bool asciiLayout=false;
+                    if(repeatedAsciiPad&&normalSpace&&!padding&&l==0&&m==1&&r[j].lead==1){
+                        int count=0,same=0;
+                        for(size_t k=j>6?j-6:0;k<std::min(r.size(),j+8);++k){++count;same+=r[k].lead==1;}
+                        asciiLayout=count>=6&&same*5>=count*4;
+                    }
+                    if(((padding&&!normalSpace)||asciiLayout)&&padded(last(j),first(j+1),text(j+1),s,r[j].y-last(j).size(),charCut,bound(first(j+1))))space=false;
                 }
             }
             else if(hg(x)&&hg(y)){
