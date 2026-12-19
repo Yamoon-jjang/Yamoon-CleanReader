@@ -103,8 +103,11 @@ inline paragraph_restore::Result RestoreSection(const std::u32string& part,
     using namespace paragraph_restore;
     const bool enabled=mode!=Mode::Off;
     const bool existing=enabled&&restore_fixed::establishedLayout(part);
+    const bool legacy=enabled&&legacyFixedWidthDocument(part);
     auto evidence=enabled?TidyCollectBoundaryEvidence(part):TidyBoundaryEvidence{};
-    auto physical=existing?std::vector<Edit>{}:RestoreEvidenceEdits(evidence.physical);
+    // Legacy byte wrapping must be measured on untouched physical rows.
+    // Its independent detector owns those boundaries, not shared pre-edits.
+    auto physical=(existing||legacy)?std::vector<Edit>{}:RestoreEvidenceEdits(evidence.physical);
     auto candidates=RestoreEvidenceEdits(evidence.additional);
     // Preserve original coordinates through the reconstruction. A physical
     // edit is not rediscovered from a partially edited document, and the
@@ -122,7 +125,6 @@ inline paragraph_restore::Result RestoreSection(const std::u32string& part,
     r=applyAdditionalEdges(part,std::move(r),candidates);
     if(!wantMap)r.map.clear();
     if(enabled){
-        const bool legacy=legacyFixedWidthDocument(part);
         if(legacy)r=formatLegacySpacing(std::move(r),wantMap);
         if(!physical.empty())r=RestoreUniformPadding(part,std::move(r),wantMap);
         if(!existing&&!legacy){
