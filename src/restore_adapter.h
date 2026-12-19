@@ -38,6 +38,26 @@ inline bool sameText(const std::u32string& a,const std::u32string& b){
     size_t i=0,j=0;for(;;){while(i<a.size()&&sp(a[i]))++i;while(j<b.size()&&sp(b[j]))++j;
         if(i==a.size()||j==b.size())return i==a.size()&&j==b.size();if(a[i++]!=b[j++])return false;}
 }
+// Mixed existing paragraph/sentence gaps, dispersed widths, and overwhelmingly
+// closed prose indicate a real layout. Uniform gaps alone are ambiguous:
+// those still go through the independent reconstruction engine.
+inline bool establishedLayout(const std::u32string& s){
+    using namespace paragraph_restore;
+    auto rows=polishRows(s);if(rows.size()<40)return false;
+    size_t complete=0,ko=0,pad=0,single=0,blank=0;int hist[201]={};
+    for(size_t i=0;i<rows.size();++i){
+        auto r=rows[i];V t(s.data()+r.x,r.y-r.x);
+        complete+=closed(t)||V(U"\"”’」』").find(t.back())!=V::npos;
+        pad+=r.a!=r.x||r.b!=r.y;bool korean=false;int w=0;
+        for(auto c:t){korean|=hg(c);w+=hg(c)||han(c)||kana(c)?2:1;}
+        ko+=korean;if(w<=200)++hist[w];
+        if(i){int gap=nls(s,rows[i-1].y,r.x);single+=gap==1;blank+=gap>=2;}
+    }
+    int concentrated=0;for(int i=4;i<=200;++i)concentrated=std::max(concentrated,hist[i]+hist[i-1]+hist[i-2]+hist[i-3]+hist[i-4]);
+    size_t n=rows.size();
+    return complete*100>=n*90&&ko*100>=n*80&&pad*100<=n*5&&
+        single*100>=n*10&&blank*100>=n*10&&size_t(concentrated)*100<n*30;
+}
 inline bool widthCut(const std::u32string& s){return widthCut(measure(s))||widthCut(measure(s,true));}
 }
 // 일반 정리와 같은 문법·사전 근거로 한 곳만 끊긴 문장도 이음
@@ -59,12 +79,42 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
     using namespace paragraph_restore;
     U out; if(map)map->clear(); Stats sum;
     auto append=[&](size_t a,size_t b,bool restore){
-        auto r=process(text.substr(a,b-a),restore?mode:Mode::Off,map!=nullptr);
+        const U part=text.substr(a,b-a);
+        const bool existing=restore&&mode!=Mode::Off&&restore_fixed::establishedLayout(part);
+        std::vector<Edit> physical;
+        if(restore&&mode!=Mode::Off&&!existing)
+            for(const auto& g:TidyPhysicalGaps(part))physical.push_back({g.a,g.b,g.space?U" ":U""});
+        Result pre;
+        if(!physical.empty())pre=apply(part,physical,map!=nullptr);
+        auto r=existing?applyAdditionalEdges(part,apply(part,{},true),RestoreAdditionalClauseEdits(part)):
+            process(physical.empty()?part:pre.text,restore?mode:Mode::Off,map!=nullptr);
+        if(existing&&!map)r.map.clear();
+        if(!physical.empty()){
+            auto st=r.stats;
+            r=remapRecoveryStage(std::move(r),pre,part,map!=nullptr);
+            if(!r.stats.rejected){r.stats=st;r.stats.edits+=int(physical.size());r.stats.joined+=int(physical.size());}
+        }
         if(restore&&mode!=Mode::Off){
-            if(legacyFixedWidthDocument(text.substr(a,b-a)))r=formatLegacySpacing(std::move(r),map!=nullptr);
-            r=formatRecoveredSentences(std::move(r),map!=nullptr);
-            const U part=text.substr(a,b-a);
-            if(!legacyFixedWidthDocument(part)){
+            const bool legacy=legacyFixedWidthDocument(part);
+            if(legacy)r=formatLegacySpacing(std::move(r),map!=nullptr);
+            if(!physical.empty()){
+                const auto rows=polishRows(part);size_t one=0;
+                for(auto row:rows)one+=row.x-row.a==1&&part[row.a]==U' ';
+                if(rows.size()>=100&&one*100>=rows.size()*90){
+                    std::vector<Edit> padding;
+                    for(auto row:polishRows(r.text))if(row.x-row.a==1&&r.text[row.a]==U' '){
+                        V t(r.text.data()+row.x,row.y-row.x);
+                        size_t ko=0;for(auto c:t)ko+=hg(c);
+                        if(ko>=2&&t.find_first_of(U"\t|=\\") == V::npos)
+                            padding.push_back({row.a,row.x,U""});
+                    }
+                    if(!padding.empty()){
+                        auto st=r.stats;auto clean=remapRecoveryStage(apply(r.text,padding,map!=nullptr),r,part,map!=nullptr);
+                        if(!clean.stats.rejected){clean.stats=st;clean.stats.edits+=int(padding.size());r=std::move(clean);}
+                    }
+                }
+            }
+            if(!existing&&!legacy){
                 const auto before=restore_fixed::measure(part);
                 const bool mixed=TidyMixedBreaks(part)>=3;
                 if(mixed||restore_fixed::widthCut(part)){
@@ -86,6 +136,9 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
                     }
                 }
             }
+            // All reconstruction paths converge here exactly once. Presentation
+            // breaks are not fed into the independent reconstruction scorer.
+            r=formatRecoveredSentences(std::move(r),map!=nullptr);
         }
         bool seen=false;int gap=0;for(auto c:r.text){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap)++sum.paragraphs;seen=true;gap=0;}
         out+=r.text;
