@@ -211,7 +211,7 @@ assert "dq % 2 == 1) carry = 0;" in eng
 assert "auto dotLike = [](C c)" in eng
 assert "k - o - 1 >= kLongSpeech" in eng
 
-# TEST4: reviewed core includes the established-layout evidence classifier.
+# TEST4: reviewed core includes the source-coordinate boundary context.
 # Guard the reviewed core byte-for-byte, undoing its entry-point rename.
 import hashlib
 raw = (root / "src" / "engine.cpp").read_bytes()
@@ -221,18 +221,24 @@ before, extra = raw.split(marker, 1)
 assert before.count(b"static std::u32string TidyProcessBase(") == 1
 before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32string TidyProcess(", 1)
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
-assert actual == "c8b6e0bd04680713ae462d0b403f3885f663e066", actual
+assert actual == "2d50cd0af493383eccd10cce303c0dd404b713e3", actual
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
 assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
 # TEST5: preserve mode does not bypass the narrowly scoped detached-wrapper pass.
-wrapper = extra[extra.index(b"std::u32string TidyProcess("):extra.index(b"// Collect physical evidence")]
+wrapper = extra[extra.index(b"static S renderBoundaryPlan("):extra.index(b"// Collect physical evidence")]
 assert b"opt.splitMode==2" not in wrapper
 assert b"fixDetachedWrappers(inRaw,perm)" in wrapper
-# Shared evidence is post-processing only: normal modes may close a
-# false break only with an exact physical/contextual proof. Preserve mode
-# may also use the bounded physical/grammatical continuation evidence.
-assert b"bool change=newline?(opt.splitMode==2||g.exact):(!g.breakOnly&&!wantSpace&&space);" in extra
-assert b"(*m)[end]==int(g.b)&&out[end]==inRaw[g.b]" in extra
+# Exact source evidence participates in the measured core boundary decision.
+# Residual reconciliation uses one scan and still validates both anchors.
+assert b"context->match(lines[i-1],lines[i])" in before
+assert b"return newline?(opt.splitMode==2||g->exact):(!g->breakOnly&&!wantSpace&&space);" in extra
+assert b"(*m)[end]!=int(g->b)||out[end]!=inRaw[g->b]" in extra
+assert b"renderBoundaryPlan(inRaw,refOpt,nullptr,&refMap,{})" in extra
+assert b"reference=renderBoundaryPlan" in extra
+assert extra.count(b"renderBoundaryPlan(")==3  # definition, reference, public entry; never recursive
+assert extra.count(b"physicalFinal.begin(),physicalFinal.end()") == 1
+assert b"size_t primary=0,fallback=0,write=0;" in extra
+assert b"input.apply(deletionEdges(chars));" in extra
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -479,7 +485,7 @@ assert "formatRecoveredSentences" in (root / "src/restore_adapter.h").read_text(
 assert 'L"YamoonCleanReader.ini"' in main and 'L"restoreMode"' in main
 print("v2.7.0 production release and recovery layout contracts: PASS")
 
-# v2.7.5: do not change the ordinary paragraph classifier, explicit modes or recovery fallback.
+# v2.7.5: retain the explicit option and recovery reference isolation.
 assert "opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2" in engine
 assert "if(!progressive.empty()&&!baseReport->listLike)" in engine
 assert engine.count("refOpt.shortProgressiveRepair=false;") == 1
@@ -497,7 +503,9 @@ recovery = (root / "src/paragraph_restore.h").read_text(encoding="utf-8")
 assert recovery.index("inline Result processEstablished(") < recovery.index("inline Result applyAdditionalEdges(") < recovery.index("auto fixed=remapRecoveryStage(apply(accepted.text,edits,true)")
 assert "applyAdditionalEdges(raw,processEstablished(raw,mode,true),candidates)" in recovery
 adapter = (root / "src/restore_adapter.h").read_text(encoding="utf-8")
-assert adapter.index("const int altLeft=restore_fixed::measure(alt).open;") < adapter.index("r=applyAdditionalEdges(part,std::move(r),candidates);")
+assert adapter.index("const int altLeft=restore_fixed::measure(alt).open;") < adapter.rindex("r=applyAdditionalEdges(part,std::move(r),candidates);")
+assert adapter.count("TidyCollectBoundaryEvidence(part)")==1
+assert adapter.count("formatRecoveredSentences(std::move(r)")==1
 assert "additionalClauseFinder=&RestoreAdditionalClauseEdits" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
 print("v2.7.5 supplementary multilingual/recovery isolation: PASS")
 
