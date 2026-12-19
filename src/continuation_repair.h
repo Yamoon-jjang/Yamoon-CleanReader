@@ -81,6 +81,7 @@ inline std::vector<CharEdge> characterSentenceEdges(const U& raw){
     struct CRow{size_t a,b,x;char32_t c;};
     std::vector<CRow> run;std::vector<CharEdge> edits;
     auto east=[](char32_t c){return fragmentEast(c);};
+    auto digit=[](char32_t c){return (c>=U'0'&&c<=U'9')||(c>=U'０'&&c<=U'９');};
     auto mark=[](char32_t c){return V(U"。！？、，；：.!?,;:…⋯？！「」『』（）《》〈〉〔〕【】“”‘’<>").find(c)!=V::npos;};
     auto term=[](char32_t c){return V(U"。！？.!?").find(c)!=V::npos;};
     auto close=[](char32_t c){return V(U"」』）》〉〕】”’>").find(c)!=V::npos;};
@@ -88,13 +89,13 @@ inline std::vector<CharEdge> characterSentenceEdges(const U& raw){
         (c>=0x2061&&c<=0x2064)||(c>=0xfe00&&c<=0xfe0f);};
     auto flush=[&](){
         while(!run.empty()&&run.back().c==U' ')run.pop_back();
-        size_t letters=0,asian=0,spaces=0,ends=0,adjacent=0;
+        size_t letters=0,asian=0,spaces=0,ends=0,adjacent=0,digits=0;
         for(size_t i=0;i<run.size();++i){
-            auto c=run[i].c;letters+=fragmentLetter(c);asian+=east(c);spaces+=c==U' ';ends+=term(c);
+            auto c=run[i].c;letters+=fragmentLetter(c);asian+=east(c);spaces+=c==U' ';ends+=term(c);digits+=digit(c);
             if(i&&std::count(raw.begin()+run[i-1].b,raw.begin()+run[i].a,U'\n')==1)++adjacent;
         }
         bool cjk=asian>=5&&asian*100>=run.size()*65&&ends>=1&&(adjacent>=4||ends>=2);
-        bool spaced=letters>=15&&letters*100>=run.size()*62&&spaces>=2&&ends>=1&&adjacent>=6;
+        bool spaced=digits==0&&letters>=15&&letters*100>=run.size()*62&&spaces>=2&&ends>=1&&adjacent>=6;
         // A short bracketed East Asian word/title, cut into glyph rows.
         // Do not interpret angle-bracket markup or mathematical lists as prose.
         bool wrapped=run.size()>=4&&run.size()<=18&&asian+2==run.size()&&
@@ -122,7 +123,7 @@ inline std::vector<CharEdge> characterSentenceEdges(const U& raw){
         size_t b=n;if(b>a&&raw[b-1]==U'\r')--b;
         size_t x=a,y=b;while(x<y&&invisible(raw[x]))++x;while(y>x&&invisible(raw[y-1]))--y;
         if(x==y){if(!run.empty()&&std::count(raw.begin()+run.back().b,raw.begin()+n,U'\n')>=3){flush();spaceStreak=0;}}
-        else if(y-x==1&&(fragmentLetter(raw[x])||mark(raw[x])||raw[x]==U' ')){
+        else if(y-x==1&&(fragmentLetter(raw[x])||mark(raw[x])||digit(raw[x])||raw[x]==U' ')){
             if(raw[x]==U' '&&(run.empty()||++spaceStreak>1)){flush();spaceStreak=0;}
             else {if(raw[x]!=U' ')spaceStreak=0;run.push_back({a,b,x,raw[x]});}
         }else {flush();spaceStreak=0;}

@@ -160,7 +160,7 @@ def main():
         # An unrelated multilingual glyph stream with intermittent empty
         # lines, and a small bracketed label, must be reconstructed while
         # genuine stanza/label gaps remain separate.
-        glyph_texts = ["雨が止んだ。", "雫が一つ。", "遠處的光消失了。",
+        glyph_texts = ["雨が止んだ。", "雫が一つ。", "遠處的光消失了。", "窗边挂着【观测记录】编号第9号。",
                        "나는 작은 창문 너머로 바다의 불빛을 바라보았다."]
         def glyph_rows(t):
             return "".join(c + ("\n\n" if i % 5 == 2 else "\n") for i, c in enumerate(t)).rstrip("\n")
