@@ -66,13 +66,92 @@ inline std::vector<paragraph_restore::Edit> RestoreClauseEdits(const std::u32str
     for(const auto& g:TidyClauseBreaks(s))r.push_back({g.a,g.b,g.space?U" ":U""});
     return r;
 }
-inline std::vector<paragraph_restore::Edit> RestoreAdditionalClauseEdits(const std::u32string& s){
-    std::vector<paragraph_restore::Edit> r;
-    for(const auto& g:TidyAdditionalGaps(s))r.push_back({g.a,g.b,g.space?U" ":U"",g.breakOnly});
+inline std::vector<paragraph_restore::Edit> RestoreEvidenceEdits(const std::vector<TidyJoin>& gaps){
+    std::vector<paragraph_restore::Edit> r;r.reserve(gaps.size());
+    for(const auto& g:gaps)r.push_back({g.a,g.b,g.space?U" ":U"",g.breakOnly});
     return r;
+}
+inline std::vector<paragraph_restore::Edit> RestoreAdditionalClauseEdits(const std::u32string& s){
+    return RestoreEvidenceEdits(TidyAdditionalGaps(s));
 }
 inline const bool kRestoreClauseReady=(paragraph_restore::clauseFinder=&RestoreClauseEdits,
     paragraph_restore::additionalClauseFinder=&RestoreAdditionalClauseEdits,true);
+inline paragraph_restore::Result RestoreUniformPadding(const std::u32string& part,
+                                                      paragraph_restore::Result r,bool wantMap){
+    using namespace paragraph_restore;
+    const auto rows=polishRows(part);size_t one=0;
+    for(auto row:rows)one+=row.x-row.a==1&&part[row.a]==U' ';
+    if(rows.size()>=100&&one*100>=rows.size()*90){
+        std::vector<Edit> padding;
+        for(auto row:polishRows(r.text))if(row.x-row.a==1&&r.text[row.a]==U' '){
+            V t(r.text.data()+row.x,row.y-row.x);
+            size_t ko=0;for(auto c:t)ko+=hg(c);
+            if(ko>=2&&t.find_first_of(U"\t|=\\") == V::npos)
+                padding.push_back({row.a,row.x,U""});
+        }
+        if(!padding.empty()){
+            auto st=r.stats;auto clean=remapRecoveryStage(apply(r.text,padding,wantMap),r,part,wantMap);
+            if(!clean.stats.rejected){clean.stats=st;clean.stats.edits+=int(padding.size());r=std::move(clean);}
+        }
+    }
+    return r;
+}
+// A section follows one reconstruction workflow. The caller only assembles
+// independent files and reports offsets; it does not make paragraph decisions.
+inline paragraph_restore::Result RestoreSection(const std::u32string& part,
+                                                paragraph_restore::Mode mode,bool wantMap){
+    using namespace paragraph_restore;
+    const bool enabled=mode!=Mode::Off;
+    const bool existing=enabled&&restore_fixed::establishedLayout(part);
+    auto evidence=enabled?TidyCollectBoundaryEvidence(part):TidyBoundaryEvidence{};
+    auto physical=existing?std::vector<Edit>{}:RestoreEvidenceEdits(evidence.physical);
+    auto candidates=RestoreEvidenceEdits(evidence.additional);
+    // Preserve original coordinates through the reconstruction. A physical
+    // edit is not rediscovered from a partially edited document, and the
+    // selected fallback uses exactly the same evidence.
+    const bool needMap=wantMap||!candidates.empty();
+    Result pre;
+    if(!physical.empty())pre=apply(part,physical,needMap);
+    auto r=existing?apply(part,{},needMap):
+        processEstablished(physical.empty()?part:pre.text,enabled?mode:Mode::Off,needMap);
+    if(!physical.empty()){
+        auto st=r.stats;
+        r=remapRecoveryStage(std::move(r),pre,part,needMap);
+        if(!r.stats.rejected){r.stats=st;r.stats.edits+=int(physical.size());r.stats.joined+=int(physical.size());}
+    }
+    r=applyAdditionalEdges(part,std::move(r),candidates);
+    if(!wantMap)r.map.clear();
+    if(enabled){
+        const bool legacy=legacyFixedWidthDocument(part);
+        if(legacy)r=formatLegacySpacing(std::move(r),wantMap);
+        if(!physical.empty())r=RestoreUniformPadding(part,std::move(r),wantMap);
+        if(!existing&&!legacy){
+            const auto before=restore_fixed::measure(part);
+            const bool mixed=TidyMixedBreaks(part)>=3;
+            if(mixed||restore_fixed::widthCut(part)){
+                const int left=restore_fixed::measure(r.text).open;
+                if(mixed?left>=1:(left>=3&&left*5>=before.open)){
+                    std::vector<int> m;TidyReport rep;
+                    TidyOptions refOpt{};refOpt.shortProgressiveRepair=false;
+                    // Keep the reference selection unchanged, but retain source coordinates
+                    // for the exact additional edges if this reference replaces recovery.
+                    U alt=TidyProcess(part,refOpt,&rep,(wantMap||!candidates.empty())?&m:nullptr);
+                    const int altLeft=restore_fixed::measure(alt).open;
+                    if((mixed?altLeft*4<=left*3:altLeft*2<=left)&&restore_fixed::sameText(part,alt)&&(!wantMap||m.size()==alt.size())){
+                        r.text=std::move(alt);r.map=std::move(m);
+                        r.stats.joined=r.stats.edits=std::max(1,before.open-altLeft);r.stats.rejected=false;
+                        r=applyAdditionalEdges(part,std::move(r),candidates);
+                        if(!wantMap)r.map.clear();
+                    }
+                }
+            }
+        }
+        // All reconstruction paths converge here exactly once. Presentation
+        // breaks are not fed into the independent reconstruction scorer.
+        r=formatRecoveredSentences(std::move(r),wantMap);
+    }
+    return r;
+}
 inline std::u32string RestoreDocument(const std::u32string& text, const std::vector<size_t>& bounds,
                                       paragraph_restore::Mode mode, TidyReport* report, std::vector<int>* map,
                                       paragraph_restore::Stats* stats=nullptr) {
@@ -80,66 +159,7 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
     U out; if(map)map->clear(); Stats sum;
     auto append=[&](size_t a,size_t b,bool restore){
         const U part=text.substr(a,b-a);
-        const bool existing=restore&&mode!=Mode::Off&&restore_fixed::establishedLayout(part);
-        std::vector<Edit> physical;
-        if(restore&&mode!=Mode::Off&&!existing)
-            for(const auto& g:TidyPhysicalGaps(part))physical.push_back({g.a,g.b,g.space?U" ":U""});
-        Result pre;
-        if(!physical.empty())pre=apply(part,physical,map!=nullptr);
-        auto r=existing?applyAdditionalEdges(part,apply(part,{},true),RestoreAdditionalClauseEdits(part)):
-            process(physical.empty()?part:pre.text,restore?mode:Mode::Off,map!=nullptr);
-        if(existing&&!map)r.map.clear();
-        if(!physical.empty()){
-            auto st=r.stats;
-            r=remapRecoveryStage(std::move(r),pre,part,map!=nullptr);
-            if(!r.stats.rejected){r.stats=st;r.stats.edits+=int(physical.size());r.stats.joined+=int(physical.size());}
-        }
-        if(restore&&mode!=Mode::Off){
-            const bool legacy=legacyFixedWidthDocument(part);
-            if(legacy)r=formatLegacySpacing(std::move(r),map!=nullptr);
-            if(!physical.empty()){
-                const auto rows=polishRows(part);size_t one=0;
-                for(auto row:rows)one+=row.x-row.a==1&&part[row.a]==U' ';
-                if(rows.size()>=100&&one*100>=rows.size()*90){
-                    std::vector<Edit> padding;
-                    for(auto row:polishRows(r.text))if(row.x-row.a==1&&r.text[row.a]==U' '){
-                        V t(r.text.data()+row.x,row.y-row.x);
-                        size_t ko=0;for(auto c:t)ko+=hg(c);
-                        if(ko>=2&&t.find_first_of(U"\t|=\\") == V::npos)
-                            padding.push_back({row.a,row.x,U""});
-                    }
-                    if(!padding.empty()){
-                        auto st=r.stats;auto clean=remapRecoveryStage(apply(r.text,padding,map!=nullptr),r,part,map!=nullptr);
-                        if(!clean.stats.rejected){clean.stats=st;clean.stats.edits+=int(padding.size());r=std::move(clean);}
-                    }
-                }
-            }
-            if(!existing&&!legacy){
-                const auto before=restore_fixed::measure(part);
-                const bool mixed=TidyMixedBreaks(part)>=3;
-                if(mixed||restore_fixed::widthCut(part)){
-                    const int left=restore_fixed::measure(r.text).open;
-                    if(mixed?left>=1:(left>=3&&left*5>=before.open)){
-                        std::vector<int> m;TidyReport rep;
-                        TidyOptions refOpt{};refOpt.shortProgressiveRepair=false;
-                        // Keep the reference selection unchanged, but retain source coordinates
-                        // for the exact additional edges if this reference replaces recovery.
-                        const auto candidates=RestoreAdditionalClauseEdits(part);
-                        U alt=TidyProcess(part,refOpt,&rep,(map||!candidates.empty())?&m:nullptr);
-                        const int altLeft=restore_fixed::measure(alt).open;
-                        if((mixed?altLeft*4<=left*3:altLeft*2<=left)&&restore_fixed::sameText(part,alt)&&(!map||m.size()==alt.size())){
-                            r.text=std::move(alt);r.map=std::move(m);
-                            r.stats.joined=r.stats.edits=std::max(1,before.open-altLeft);r.stats.rejected=false;
-                            r=applyAdditionalEdges(part,std::move(r),candidates);
-                            if(!map)r.map.clear();
-                        }
-                    }
-                }
-            }
-            // All reconstruction paths converge here exactly once. Presentation
-            // breaks are not fed into the independent reconstruction scorer.
-            r=formatRecoveredSentences(std::move(r),map!=nullptr);
-        }
+        auto r=RestoreSection(part,restore?mode:Mode::Off,map!=nullptr);
         bool seen=false;int gap=0;for(auto c:r.text){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap)++sum.paragraphs;seen=true;gap=0;}
         out+=r.text;
         if(map)for(int i:r.map)map->push_back(i+int(a));
