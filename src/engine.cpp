@@ -5310,7 +5310,7 @@ static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
     constexpr uint64_t base=1000003;
     struct Row{size_t a,b;};
     struct Evidence{S pattern;int joined=0,spaced=0;bool collision=false;};
-    struct Candidate{size_t a,b;uint64_t key;int nl;bool protect;};
+    struct Candidate{size_t a,b;uint64_t key;int nl;bool protect;bool shortPair;};
     std::vector<Row> rows;
     chapseries::Series none;
     for(size_t a=0;a<s.size();){
@@ -5338,7 +5338,7 @@ static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
     };
     std::unordered_map<uint64_t,Evidence> seen;std::vector<Candidate> candidates;
     for(size_t i=0;i+1<rows.size();++i){
-        auto a=rows[i],b=rows[i+1];if((a.b-a.a<3&&b.b-b.a<3)||!east(s[a.b-1])||!east(s[b.a]))continue;
+        auto a=rows[i],b=rows[i+1];if(!east(s[a.b-1])||!east(s[b.a]))continue;
         int nl=int(std::count(s.begin()+a.b,s.begin()+b.a,U'\n'));if(nl<1||nl>4)continue;
         S left=visText(s.substr(a.a,a.b-a.a)),right=visText(s.substr(b.a,b.b-b.a));
         if(endKind(left)==2||sentenceTail(left)||continuation_repair::shift(right)||continuation_repair::quoteStart(right)||
@@ -5354,7 +5354,7 @@ static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
         }else if(it->second.pattern!=signature)it->second.collision=true;
         bool protect=protectedKoreanSpace(repairLast(left),repairFirst(right));
         for(size_t p=a.b;p<b.a&&s[p]!=U'\n';++p)if(isWS(s[p]))protect=true;
-        candidates.push_back({a.b,b.a,key,nl,protect});
+        candidates.push_back({a.b,b.a,key,nl,protect,a.b-a.a<3&&b.b-b.a<3});
     }
     if(candidates.size()<3)return {};
     uint64_t power=1;for(size_t k=1;k<n;++k)power*=base;
@@ -5375,9 +5375,88 @@ static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
     }
     std::vector<mixed_break::Edit> out;
     for(const auto& c:candidates){
-        const auto& e=seen.at(c.key);int min=c.nl>=3?3:2;
+        const auto& e=seen.at(c.key);int min=c.nl>=3||c.shortPair?3:2;
         bool join=!c.protect&&e.joined>=min&&e.spaced==0,space=e.spaced>=min&&e.joined==0;
         if(!e.collision&&(join||space))out.push_back({c.a,c.b,space?U" ":U"",true});
+    }
+    return out;
+}
+
+// Restore only independently recognizable structures. Never feed the result
+// to the prose classifier: a log record is not a sentence or paragraph.
+static std::vector<mixed_break::Edit> structuredFragmentEdges(const S& s){
+    struct R{size_t a,b,x,y;};std::vector<R> rows;
+    for(size_t a=0;a<s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();size_t x=a,y=b;
+        if(y>x&&s[y-1]==U'\r')--y;
+        while(x<y&&(isWS(s[x])||isInvisible(s[x])))++x;
+        while(y>x&&(isWS(s[y-1])||isInvisible(s[y-1])))--y;
+        rows.push_back({a,b,x,y});a=b==s.size()?b:b+1;
+    }
+    std::vector<mixed_break::Edit> out;
+    auto digit=[](C c){return c>=U'0'&&c<=U'9';};
+    auto east=[](C c){return isHangulSyl(c)||isKanaHan(c);};
+    auto edge=[&](size_t a,size_t b,bool space){
+        if(a<b&&std::find(s.begin()+a,s.begin()+b,U'\n')!=s.begin()+b)
+            out.push_back({a,b,space?U" ":U"",true});
+    };
+    for(size_t i=0;i<rows.size();++i){
+        auto r=rows[i];if(r.x==r.y)continue;
+        // Short balanced labels consisting of East Asian glyphs. An ordinary
+        // multi-word Korean phrase is not a no-space label.
+        C open=s[r.x],close=open==U'<'?U'>':detachedClose(open);
+        if(close&&S(U"[【〔〈《＜<［").find(open)!=S::npos){
+            std::vector<size_t> pos{r.x};size_t letters=0,last=i;bool allSingle=true,hanOnly=true,closed=false,safe=true;
+            for(size_t j=i;j<rows.size()&&j<=i+12&&safe&&!closed;++j){
+                auto q=rows[j];size_t x=q.x+(j==i?1:0),body=0;
+                if(q.x==q.y){if(j>last+3)break;continue;}
+                for(size_t k=x;k<q.y;++k){
+                    C c=s[k];if(isInvisible(c))continue;
+                    if(c==close&&k+1==q.y){pos.push_back(k);closed=true;break;}
+                    if(!east(c)){safe=false;break;}
+                    ++letters;++body;hanOnly&=!isHangulSyl(c);pos.push_back(k);
+                }
+                allSingle&=body<=1;last=j;
+            }
+            if(safe&&closed&&last>i&&letters>=2&&letters<=24&&(hanOnly||allSingle)){
+                for(size_t k=1;k<pos.size();++k)edge(pos[k-1]+1,pos[k],false);
+                i=last;continue;
+            }
+        }
+        // A complete HH:MM:SS | field | field ... record on individual
+        // glyph rows. Require explicit pipe delimiters and literal space rows.
+        if(r.y-r.x!=1||!digit(s[r.x]))continue;
+        std::vector<size_t> pos;S record;size_t j=i;
+        for(;j<rows.size()&&j<i+180;++j){
+            auto q=rows[j];if(q.x==q.y){
+                size_t b=q.b;if(b>q.a&&s[b-1]==U'\r')--b;
+                if(b-q.a!=1||s[q.a]!=U' ')break;
+                pos.push_back(q.a);record+=U' ';continue;
+            }
+            if(q.y-q.x!=1)break;
+            pos.push_back(q.x);record+=s[q.x];
+        }
+        if(record.size()<18||record[2]!=U':'||record[5]!=U':'||
+           !digit(record[0])||!digit(record[1])||!digit(record[3])||
+           !digit(record[4])||!digit(record[6])||!digit(record[7])||
+           record[0]>U'2'||(record[0]==U'2'&&record[1]>U'3')||
+           record[3]>U'5'||record[6]>U'5'||record[8]!=U' ')continue;
+        size_t first=record.find_first_not_of(U' ',8);
+        if(first==S::npos||record[first]!=U'|'||std::count(record.begin(),record.end(),U'|')<2||
+           record.find(U" | ")==S::npos||record.find_first_of(U"\t<>[]{}")!=S::npos)continue;
+        bool field=false;size_t fields=0;
+        for(size_t k=first+1;k<record.size();++k){
+            if(record[k]==U'|'){if(!field){fields=0;break;}++fields;field=false;}
+            else if(record[k]!=U' ')field=true;
+        }
+        if(fields<1||!field)continue;
+        for(size_t k=1;k<pos.size();++k){
+            if(record[k-1]==U' ')continue;
+            size_t end=k;while(end<pos.size()&&record[end]==U' ')++end;
+            if(end==pos.size())break;
+            edge(pos[k-1]+1,pos[end],end!=k);k=end;
+        }
+        i=j-1;
     }
     return out;
 }
@@ -5428,6 +5507,8 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     if(autoLayout){
         auto witnesses=documentWitnessBreaks(inRaw);
         layout.insert(layout.end(),witnesses.begin(),witnesses.end());
+        auto structures=structuredFragmentEdges(inRaw);
+        layout.insert(layout.end(),structures.begin(),structures.end());
         auto eastChains=shortEastChains(inRaw);
         layout.insert(layout.end(),eastChains.begin(),eastChains.end());
         for(auto e:continuation_repair::characterSentenceEdges(inRaw)){

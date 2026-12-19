@@ -192,6 +192,19 @@ def main():
             if not all(t in got for t in ["光は静かに窓を開けた。","遠くの灯が消えた。","夜空中的星光突然消失了。"]) or solid(got.encode()) != solid(cjk.encode()):
                 matrix_fails += 1
                 print("[실패] 짧은 한자·일본어 문장 조각", opts)
+        # Structured data is not prose: rebuild complete glyph-row records
+        # independently, without joining records or isolated list glyphs.
+        records = ["12:45:03 | meter γ | +0.021 | READY", "12:45:06 | meter δ | −0.030 | STOP"]
+        structure = "\n".join("[기록]") + "\n\n<觀測\n\n報告>\n\n" + "\n\n".join("\n".join(r) for r in records) + "\n\n" + "林\n\n星\n\n海\n\n月\n"
+        for opts in (["--mapcheck"], ["--preserve", "--mapcheck"]):
+            got = tidy(exe, structure.encode(), opts).decode()
+            if not all(r in got for r in ["[기록]", "<觀測報告>", *records]) or solid(got.encode()) != solid(structure.encode()):
+                matrix_fails += 1
+                print("[실패] 분리된 구조화 기록 및 괄호 표기", opts)
+        got = tidy(exe, structure.encode(), ["--preserve", "--mapcheck"]).decode()
+        if "林\n\n星\n\n海\n\n月" not in got or records[0]+"\n\n"+records[1] not in got:
+            matrix_fails += 1
+            print("[실패] 독립 기록·한 글자 목록 보호")
         return 1 if fails or matrix_fails else 0
 
 
