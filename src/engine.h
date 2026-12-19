@@ -32,7 +32,7 @@ struct TidyOptions {
     std::vector<std::pair<std::wstring, std::wstring>> regexReplaces;
     // 이 정규식에 맞는 원본 줄은 통째로 지움
     std::vector<std::wstring> regexDeleteLines;
-    // Internal only: keep recovery/reference calls on the pre-2.7.5 boundary rules.
+    // Internal only: keep recovery/reference calls on the pre-2.7.5 additional boundary rules.
     bool shortProgressiveRepair = true;
 };
 
@@ -67,6 +67,7 @@ struct TidyReport {
 // 꾸미는 말·낱말 중간에서 끊긴 이음 자리 {줄 끝, 다음 줄 첫머리, 띄어 쓸지} — 한 곳만 있어도 찾음 (복구 모드용, 공백만 든 자리)
 struct TidyJoin { size_t a, b; bool space; };
 std::vector<TidyJoin> TidyClauseBreaks(const std::u32string& s);
+std::vector<TidyJoin> TidyAdditionalGaps(const std::u32string& s);
 size_t TidyMixedBreaks(const std::u32string& s);  // 불규칙하게 끊긴 문장의 이음 자리 수 (복구 모드의 판단용)
 std::u32string TidyProcess(const std::u32string& in, const TidyOptions& opt, TidyReport* rep,
                            std::vector<int>* outMap = nullptr);

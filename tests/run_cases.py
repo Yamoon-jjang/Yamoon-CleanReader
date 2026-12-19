@@ -249,6 +249,33 @@ def main():
                 matrix_fails += 1
                 print("[실패] 명시 옵션 보호:", opts)
         print("짧은 보조용언 및 문단 보호 검사 완료")
+        # Same-version multilingual physical-gap improvements; not a paragraph classifier.
+        foreign = [
+            ("The station was unusually quiet that morning.", "She searched the old map for the name of the", "village.", "A train finally arrived at the platform.", " "),
+            ("The station was unusually quiet that morning.", "The man stood beside the narrow gate,", "waiting for an answer.", "A train finally arrived at the platform.", " "),
+            ("The station was unusually quiet that morning.", "She was waiting for her friend", "when the rain started.", "A train finally arrived at the platform.", " "),
+            ("The station was unusually quiet that morning.", "The traveler had met a well-", "known guide the day before.", "A train finally arrived at the platform.", ""),
+            ("列車慢慢駛離車站。", "他站在窗前，望着远处的", "山峦。", "街道上的商販紛紛打開了店門。", ""),
+            ("列車慢慢駛離車站。", "他站在门口等待", "朋友的到来。", "街道上的商販紛紛打開了店門。", ""),
+            ("列車慢慢駛離車站。", "她輕輕地拿起桌上的", "那本書。", "街道上的商販紛紛打開了店門。", ""),
+            ("彼女は古い地図を手に取った。", "彼女は窓の外を見ながら", "友人の到着を待っていた。", "遠くで鐘の音が聞こえた。", ""),
+            ("彼女は古い地図を手に取った。", "彼はその言葉を聞いて驚い", "た。", "遠くで鐘の音が聞こえた。", ""),
+        ]
+        for prev, a, b, nxt, sep in foreign:
+            for gap in ("\n","\n\n"):
+                raw = "\n\n".join((prev,a+gap+b,nxt))+"\n"
+                for opts in (["--mapcheck"],["--preserve","--mapcheck"]):
+                    got=tidy(exe,raw.encode(),opts).decode()
+                    if a+sep+b not in got or solid(got.encode())!=solid(raw.encode()):
+                        matrix_fails+=1
+                        print("[실패] 외국어 절단:",a,b,opts)
+            raw="\n\n".join((prev,a+"\n\n\n"+b,nxt))+"\n"
+            got=tidy(exe,raw.encode(),["--mapcheck"]).decode()
+            # The older engine already repairs a detached Japanese suffix even across larger gaps.
+            if (a+sep+b in got)!=(b=="た。"):
+                matrix_fails+=1
+                print("[실패] 외국어 장면 경계:",a,b)
+        print("중·일·영 일반 정리 및 원문 유지 절단 검사 완료")
         return 1 if fails or matrix_fails else 0
 
 

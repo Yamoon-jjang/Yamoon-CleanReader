@@ -5613,6 +5613,129 @@ static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s,bool single=
     return out;
 }
 
+// Separate evidence pass for pure foreign documents. The established engine
+// (including its Korean and mixed-script paths) is never modified by this.
+static std::vector<mixed_break::Edit> foreignLineGaps(const S& s){
+    using V=std::u32string_view;
+    std::vector<mixed_break::Edit> out;
+    auto han=[](C c){return (c>=0x3400&&c<=0x9fff)||(c>=0x20000&&c<=0x2fa1f);};
+    auto kana=[](C c){return (c>=0x3040&&c<=0x30ff)||(c>=0x31f0&&c<=0x31ff)||(c>=0xff66&&c<=0xff9f);};
+    auto east=[&](C c){return han(c)||kana(c);};
+    auto latin=[](C c){return isAsciiAlpha(c);};
+    size_t nh=0,nk=0,ne=0;
+    for(C c:s){
+        if(isHangul(c)||(c>=0xa960&&c<=0xa97f)||(c>=0xd7b0&&c<=0xd7ff))return out;
+        nh+=han(c);nk+=kana(c);ne+=latin(c);
+        // Other alphabetic scripts are not English.
+        if((c>=0x370&&c<=0x1fff)||(c>=0x2c00&&c<=0x2dff))return out;
+    }
+    bool en=ne>=20&&nh+nk==0,ja=nk>=2&&nh+nk>ne,zh=nk==0&&nh>=8&&nh>ne;
+    if(!en&&!ja&&!zh)return out;
+    // English only: require evidence of the language, not just Latin letters.
+    auto series=chapseries::detect(s);
+    struct Row{size_t a,b;int letters,words;bool hard,closed;};
+    std::vector<Row> rows;
+    bool inQuote=false;C quoteEnd=0;
+    int prose=0,english=0;
+    auto ends=[](V t,std::initializer_list<V> xs){return continuation_repair::anyEnd(t,xs);};
+    auto starts=[](V t,std::initializer_list<V> xs){return continuation_repair::anyStart(t,xs);};
+    auto closed=[](V t){return continuation_repair::terminal(t);};
+    auto englishWord=[](V t){return t==U"the"||t==U"and"||t==U"was"||t==U"were"||t==U"with"||t==U"that"||t==U"had"||t==U"of"||t==U"for"||t==U"he"||t==U"she"||t==U"they"||t==U"his"||t==U"her"||t==U"to"||t==U"in";};
+    for(size_t a=0;a<s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();
+        size_t x=a,y=b;while(x<y&&(s[x]==U' '||s[x]==U'\r'||s[x]==U'\t'))++x;
+        while(y>x&&(s[y-1]==U' '||s[y-1]==U'\t'||s[y-1]==U'\r'))--y;
+        if(x<y){
+            V t(s.data()+x,y-x);S v(t);int letters=0,words=0;bool word=false,quotes=inQuote;
+            for(size_t i=0;i<t.size();++i){
+                C c=t[i];letters+=en?latin(c):east(c);
+                if(latin(c)){
+                    if(!word){++words;size_t j=i+1;while(j<t.size()&&latin(t[j]))++j;
+                        S w(t.substr(i,j-i));for(C& k:w)if(k>=U'A'&&k<=U'Z')k+=32;
+                        if(englishWord(w))++english;
+                    }word=true;
+                }else word=false;
+                if(inQuote){if(c==quoteEnd){inQuote=false;quoteEnd=0;}quotes=true;}
+                else if(c==U'"'||c==U'“'||c==U'「'||c==U'『'){inQuote=true;quoteEnd=c==U'“'?U'”':c==U'「'?U'」':c==U'『'?U'』':c;quotes=true;}
+                else if(c==U'”'||c==U'」'||c==U'』')quotes=true;
+            }
+            bool hard=x!=a||quotes||v.size()>4096||
+                t.find_first_of(U"|\t:：<>[]{}【】（）()※■◆●★")!=V::npos||
+                continuation_repair::structural(t,series)||isHeading(v,widthOf(v))||isTableRow(v)||isFieldLine(v)||
+                isListItemStart(v)||isDashFramed(v)||starts(t,{U"—",U"–",U"・",U"…",U"Chapter ",U"Part ",U"Prologue",U"Epilogue",U"Poem",U"Poetry",U"目录",U"目錄",U"序章",U"終章",U"终章",U"番外",U"後書き",U"あとがき",U"作者的话",U"作者的話"});
+            bool done=closed(t);
+            if(!hard&&done&&letters>=(en?16:8)&&(en?words>=4:true))++prose;
+            rows.push_back({x,y,letters,words,hard,done});
+        }
+        a=b==s.size()?b:b+1;
+    }
+    if(prose<1||(en&&english<3))return out;
+    auto gap=[&](size_t i){return std::count(s.begin()+rows[i-1].b,s.begin()+rows[i].a,U'\n');};
+    auto span=[&](size_t i){return V(s.data()+rows[i].a,rows[i].b-rows[i].a);};
+    auto onlyGap=[&](size_t a,size_t b){return std::all_of(s.begin()+a,s.begin()+b,[](C c){return c==U' '||c==U'\r'||c==U'\n';});};
+    auto shift=[&](V t){return en?starts(t,{U"Meanwhile",U"The next day",U"That night",U"Days later",U"Elsewhere",U"At the same time"}):
+        starts(t,{U"与此同时",U"與此同時",U"第二天",U"次日",U"那天晚上",U"几天后",U"幾天後",U"另一边",U"另一邊",U"一方",U"翌日",U"その夜",U"数日後",U"その頃",U"翌朝"});};
+    auto wordEnd=[&](V t){size_t i=t.size();while(i&&latin(t[i-1]))--i;return t.substr(i);};
+    auto wordStart=[&](V t){size_t i=0;while(i<t.size()&&latin(t[i]))++i;return t.substr(0,i);};
+    for(size_t i=1;i<rows.size();++i){
+        auto a=rows[i-1],b=rows[i];V x=span(i-1),y=span(i);
+        const bool hyphen=en&&prose>=2&&a.letters>=6&&a.words>=2&&x.size()>=2&&
+            x.back()==U'-'&&latin(x[x.size()-2]);
+        if(a.hard||a.closed||(!hyphen&&(a.letters<(en?16:7)||(en&&a.words<4)))||gap(i)>2||
+           !onlyGap(a.b,b.a)||shift(y))continue;
+        // A displaced sentence punctuation row is not a title or a paragraph.
+        if(!en&&east(x.back())&&y.size()<=3&&
+            V(U"。！？").find(y.front())!=V::npos&&
+            std::all_of(y.begin(),y.end(),[](C c){return isTermChar(c);}))
+            {out.push_back({a.b,b.a,U"",true,false});continue;}
+        if(b.hard||b.letters<(en?3:1))continue;
+        bool fixed=false;
+        if(!en&&a.letters>=18&&prose>=2){
+            int near=0;
+            for(size_t j=i>16?i-16:0;j+1<rows.size()&&j<i+16;++j){
+                if(j==i-1||rows[j].hard||rows[j].closed||rows[j+1].hard||gap(j+1)>2)continue;
+                if(rows[j].b-rows[j].a==a.b-a.a)++near;
+            }
+            fixed=near>=4;
+        }
+        // Allow a proved multi-row continuation only with nearby completed prose.
+        if(!b.closed&&!fixed&&!(prose>=2&&i+1<rows.size()&&!rows[i+1].hard&&rows[i+1].closed&&gap(i+1)<=2))continue;
+        bool join=false,space=en;
+        if(en){
+            if(y.front()<U'a'||y.front()>U'z')continue;
+            V l=wordEnd(x),r=wordStart(y);
+            if(x.back()==U'-'&&x.size()>=2&&latin(x[x.size()-2])){join=true;space=false;}
+            else if(x.back()==U','||continuation_repair::anyEnd(x,{U" and",U" or",U" but"})||
+                l==U"the"||l==U"a"||l==U"an"||l==U"of"||l==U"to"||l==U"from"||l==U"with"||l==U"for"||l==U"by"||l==U"at"||l==U"in"||l==U"on"||l==U"under"||l==U"through"||l==U"between"||
+                (prose>=2&&(r==U"when"||r==U"while"||r==U"because"||r==U"although"||r==U"which"||r==U"that")))join=true;
+            // A split English word needs independently repeated intact evidence.
+            if(!join&&l.size()>=3&&r.size()>=2&&l.size()+r.size()<=25){
+                S both(l);both+=r;S apart(l);apart+=U' ';apart+=r;
+                size_t lo=a.a>4096?a.a-4096:0,hi=std::min(s.size(),b.b+4096);
+                V neighborhood(s.data()+lo,hi-lo);size_t p=0;int hits=0;
+                while((p=neighborhood.find(both,p))!=V::npos){
+                    size_t e=p+both.size();
+                    if((p==0||!latin(neighborhood[p-1]))&&(e==neighborhood.size()||!latin(neighborhood[e])))++hits;
+                    p=e;if(hits>=2)break;
+                }
+                if(hits>=2&&neighborhood.find(apart)==V::npos){join=true;space=false;}
+            }
+        }else{
+            if(!east(y.front())||(!east(x.back())&&x.back()!=U'，'&&x.back()!=U'、'))continue;
+            if(x.back()==U'，'||x.back()==U'、')join=true;
+            else if(zh)join=ends(x,{U"的",U"地",U"得",U"把",U"被",U"等待",U"寻找",U"尋找",U"拿起",U"取出",U"望着",U"望著",U"看见",U"看見",U"打开",U"打開",U"为了",U"為了",U"由于",U"由於"});
+            else {
+                join=ends(x,{U"を",U"の",U"に",U"へ",U"と",U"で",U"が",U"ながら",U"ので",U"けれど",U"けど",U"て",U"から"});
+                if(!join&&kana(x.back())&&ends(x,{U"い",U"し",U"っ",U"ん",U"き",U"ぎ",U"び",U"み",U"り",U"まし"})&&
+                   (y==U"た。"||y==U"た！"||y==U"た？"||y==U"だ。"))join=true;
+            }
+            join|=fixed;
+        }
+        if(join)out.push_back({a.b,b.a,space?U" ":U"",true,false});
+    }
+    return out;
+}
+
 // Recognize a complete auxiliary word, independent of its final punctuation.
 static bool shortProgressiveAuxiliary(const S& row){
     if(row.empty()||row.size()>18||row.front()!=U'있')return false;
@@ -5677,6 +5800,15 @@ std::vector<TidyJoin> TidyClauseBreaks(const std::u32string& s){
         if(std::all_of(s.begin()+g.a,s.begin()+g.b,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';}))out.push_back({g.a,g.b,!g.sep.empty()});
     return out;
 }
+// Evidence only, shared by the recovery adapter after its own engine finishes.
+std::vector<TidyJoin> TidyAdditionalGaps(const std::u32string& s){
+    auto g=foreignLineGaps(s);
+    if(g.empty())g=shortProgressiveGaps(s);
+    std::vector<TidyJoin> out;
+    for(const auto& e:g)out.push_back({e.a,e.b,!e.sep.empty()});
+    return out;
+}
+
 size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
@@ -5833,16 +5965,23 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     }
     auto progressive=opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2
         ?shortProgressiveGaps(inRaw):std::vector<mixed_break::Edit>{};
-    if(perm.empty()&&layout.empty()&&progressive.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
+    auto foreign=opt.shortProgressiveRepair&&(opt.blankMode==0||opt.splitMode==2)
+        ?foreignLineGaps(inRaw):std::vector<mixed_break::Edit>{};
+    if(perm.empty()&&layout.empty()&&progressive.empty()&&foreign.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
     std::vector<int> localMap;
-    auto* m=outMap?outMap:(layout.empty()&&progressive.empty())?nullptr:&localMap;
+    auto* m=outMap?outMap:(layout.empty()&&progressive.empty()&&foreign.empty())?nullptr:&localMap;
     TidyReport localReport;
-    auto* baseReport=rep?rep:(progressive.empty()?nullptr:&localReport);
+    auto* baseReport=rep?rep:(progressive.empty()&&foreign.empty()?nullptr:&localReport);
     S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,baseReport,m);
     // Use the existing document-wide list/record classification. Only apply
     // the new mapped edit on prose; preserve previously computed edits first.
     if(!progressive.empty()&&!baseReport->listLike){
         layout.insert(layout.end(),progressive.begin(),progressive.end());
+        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+    }
+    if(!foreign.empty()&&!baseReport->listLike){
+        layout.insert(layout.end(),foreign.begin(),foreign.end());
         std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
         layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
     }

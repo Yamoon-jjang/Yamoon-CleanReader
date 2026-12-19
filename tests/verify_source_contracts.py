@@ -436,7 +436,7 @@ assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"'
 assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
 assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
-assert extra.count(b"chapseries::detect(") == 4  # 기존 세 곳 + v2.7.5의 후보가 있을 때만 실행하는 구조 검사
+assert extra.count(b"chapseries::detect(") == 5  # 기존 네 곳 + 독립 외국어 절단 경계 검사
 progressive = extra[extra.index(b"static std::vector<mixed_break::Edit> shortProgressiveGaps("):extra.index(b"std::vector<TidyJoin> TidyClauseBreaks(")]
 assert progressive.count(b"chapseries::detect(") == 1
 assert progressive.index(b"if(!out.empty()){") < progressive.index(b"chapseries::detect(")
@@ -486,3 +486,14 @@ assert engine.count("refOpt.shortProgressiveRepair=false;") == 1
 assert "refOpt.shortProgressiveRepair=false;" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
 assert (root / ".github/release-notes/v2.7.5.md").exists()
 print("v2.7.5 progressive auxiliary correction isolation contracts: PASS")
+
+# v2.7.5 supplementary build: foreign-only evidence and independent recovery application.
+assert "opt.shortProgressiveRepair&&(opt.blankMode==0||opt.splitMode==2)" in engine
+assert "if(!foreign.empty()&&!baseReport->listLike)" in engine
+foreign = extra[extra.index(b"static std::vector<mixed_break::Edit> foreignLineGaps("):extra.index(b"// Recognize a complete auxiliary word")]
+assert b"if(isHangul(c)" in foreign
+assert foreign.count(b"chapseries::detect(") == 1
+recovery = (root / "src/paragraph_restore.h").read_text(encoding="utf-8")
+assert recovery.index("inline Result processEstablished(") < recovery.index("auto accepted=processEstablished(raw,mode,true);") < recovery.index("auto fixed=remapRecoveryStage(apply(accepted.text,edits,true)")
+assert "additionalClauseFinder=&RestoreAdditionalClauseEdits" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
+print("v2.7.5 supplementary multilingual/recovery isolation: PASS")

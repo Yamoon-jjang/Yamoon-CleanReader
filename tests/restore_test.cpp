@@ -15,6 +15,35 @@ static void check(const U& s,Mode mode){
  assert(process(r.text,mode,false).text==r.text);
 }
 int main(){
+ // v2.7.5 supplementary: common exact-gap evidence in the independent
+ // recovery engine, without disturbing surrounding valid paragraph boundaries.
+ {
+  const std::vector<std::pair<U,U>> samples={
+    {U"쓰러진 사람은 리오가 아닌 졸개였다.\n\n그는 오른손을 붙잡은채로 흙 바닥을 뒹굴고\n\n있었다.\n\n다음 날에는 비가 내렸다.\n",
+     U"쓰러진 사람은 리오가 아닌 졸개였다.\n\n그는 오른손을 붙잡은채로 흙 바닥을 뒹굴고 있었다.\n\n다음 날에는 비가 내렸다.\n"},
+    {U"The station was unusually quiet that morning.\n\nShe searched the old map for the name of the\n\nvillage.\n\nA train finally arrived at the platform.\n",
+     U"The station was unusually quiet that morning.\n\nShe searched the old map for the name of the village.\n\nA train finally arrived at the platform.\n"},
+    {U"列車慢慢駛離車站。\n\n他站在窗前，望着远处的\n\n山峦。\n\n街道上的商販紛紛打開了店門。\n",
+     U"列車慢慢駛離車站。\n\n他站在窗前，望着远处的山峦。\n\n街道上的商販紛紛打開了店門。\n"},
+    {U"彼女は古い地図を手に取った。\n\n彼女は窓の外を見ながら\n\n友人の到着を待っていた。\n\n遠くで鐘の音が聞こえた。\n",
+     U"彼女は古い地図を手に取った。\n\n彼女は窓の外を見ながら友人の到着を待っていた。\n\n遠くで鐘の音が聞こえた。\n"}
+  };
+  for(const auto& sample:samples)for(auto mode:{Mode::Full,Mode::Smart}){
+   std::vector<int> map;auto got=RestoreDocument(sample.first,{},mode,nullptr,&map);
+   assert(got==sample.second&&invariant(sample.first,got));
+   assert(map.size()==got.size()&&std::is_sorted(map.begin(),map.end()));
+   assert(RestoreDocument(sample.first,{},mode,nullptr,nullptr)==got);
+   assert(process(sample.first,mode).text==sample.second);
+  }
+  for(const U& tail:{U"있었고",U"있어.",U"있나?.."})for(auto mode:{Mode::Full,Mode::Smart}){
+   U a=U"그는 오른손을 붙잡은채로 흙 바닥을 뒹굴고";
+   U raw=a+U"\n\n"+tail;
+   assert(RestoreDocument(raw,{},mode,nullptr,nullptr)==a+U" "+tail);
+  }
+  const U hyphen=U"The station was unusually quiet that morning.\n\nThe well-\n\nknown guide had arrived earlier.\n\nThe train was leaving the station.\n";
+  for(auto mode:{Mode::Full,Mode::Smart})assert(RestoreDocument(hyphen,{},mode,nullptr,nullptr).find(U"The well-known guide")!=U::npos);
+ }
+
  U normal=U"제1화 숲길\n\n하늘은 맑았다. 구름이 천천히 흘렀다.\n\n소년은 길을 걸었다. 그는 고개를 들었다.\n\n\"안녕?\"\n\n아무도 없었다.\n\n문이 열렸다.\n\n고요했다.\n\n[상태창]\n이름: 철수\n체력: 50\n***\n";
  U broken=U"민수는 숲길에 도착했다.\n\n민수는 숲길을 따라 걸었다.\n\n그는 숲길 주변을 살폈다.\n\n한편 지연은 강에 도착했다.\n\n지연은 강을 바라보았다.\n\n그녀는 강물을 살폈다.\n\n";
  U many;for(int i=0;i<8;++i)many+=broken;

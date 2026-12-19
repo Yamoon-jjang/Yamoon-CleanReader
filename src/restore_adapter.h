@@ -46,7 +46,13 @@ inline std::vector<paragraph_restore::Edit> RestoreClauseEdits(const std::u32str
     for(const auto& g:TidyClauseBreaks(s))r.push_back({g.a,g.b,g.space?U" ":U""});
     return r;
 }
-inline const bool kRestoreClauseReady=(paragraph_restore::clauseFinder=&RestoreClauseEdits,true);
+inline std::vector<paragraph_restore::Edit> RestoreAdditionalClauseEdits(const std::u32string& s){
+    std::vector<paragraph_restore::Edit> r;
+    for(const auto& g:TidyAdditionalGaps(s))r.push_back({g.a,g.b,g.space?U" ":U""});
+    return r;
+}
+inline const bool kRestoreClauseReady=(paragraph_restore::clauseFinder=&RestoreClauseEdits,
+    paragraph_restore::additionalClauseFinder=&RestoreAdditionalClauseEdits,true);
 inline std::u32string RestoreDocument(const std::u32string& text, const std::vector<size_t>& bounds,
                                       paragraph_restore::Mode mode, TidyReport* report, std::vector<int>* map,
                                       paragraph_restore::Stats* stats=nullptr) {

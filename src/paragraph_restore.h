@@ -300,6 +300,7 @@ inline Result processSectionCore(const U&raw,Mode mode,bool wantmap=true){
 // 한 곳만 끊긴 문장을 찾는 함수 (restore_adapter.h가 정리 엔진의 것을 이어 줌. 없으면 쓰지 않음)
 using ClauseFinder=std::vector<Edit>(*)(const U&);
 inline ClauseFinder clauseFinder=nullptr;
+inline ClauseFinder additionalClauseFinder=nullptr;
 inline Result processSection(const U& raw,Mode mode,bool wantmap=true){
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processSectionCore(raw,mode,wantmap);
     auto edits=physicalWrapEdits(raw,mode,language(raw));
@@ -448,7 +449,7 @@ inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
 
 // Verify every pass against the last accepted text and preserve its mapping.
  // A convergence limit is a latency guard, not a reason to discard valid work.
-inline Result process(const U& raw,Mode mode,bool wantmap=true){
+inline Result processEstablished(const U& raw,Mode mode,bool wantmap=true){
     auto accepted=processOnce(raw,mode,wantmap);
     if(mode==Mode::Off||accepted.stats.rejected||accepted.text==raw)return accepted;
     for(int pass=1;pass<6;++pass){
@@ -462,6 +463,41 @@ inline Result process(const U& raw,Mode mode,bool wantmap=true){
         next.stats.lines=accepted.stats.lines;next.stats.unsupported|=accepted.stats.unsupported;
         accepted=std::move(next);
     }
+    return accepted;
+}
+
+// Independent recovery engine's final boundary pass. The existing paragraph
+// reconstruction and convergence are complete before these additional edges
+// are applied, so new syntax evidence cannot reclassify unrelated paragraphs.
+inline Result process(const U& raw,Mode mode,bool wantmap=true){
+    auto candidates=mode!=Mode::Off&&additionalClauseFinder&&raw.size()<size_t(INT_MAX)
+        ?additionalClauseFinder(raw):std::vector<Edit>{};
+    if(candidates.empty())return processEstablished(raw,mode,wantmap);
+    auto accepted=processEstablished(raw,mode,true);
+    if(accepted.stats.rejected){if(!wantmap)accepted.map.clear();return accepted;}
+    std::vector<Edit> edits;size_t k=0;
+    for(size_t i=0;i<accepted.text.size()&&k<candidates.size();++i){
+        if(accepted.map[i]<0)continue;
+        size_t pos=size_t(accepted.map[i]);
+        while(k<candidates.size()&&candidates[k].a-1<pos)++k;
+        if(k==candidates.size())break;
+        const auto& g=candidates[k];
+        if(g.a-1!=pos||accepted.text[i]!=raw[pos])continue;
+        size_t j=i+1;while(j<accepted.text.size()&&ws(accepted.text[j]))++j;
+        if(j>i+1&&j<accepted.text.size()&&accepted.map[j]==int(g.b)&&accepted.text[j]==raw[g.b]&&
+           accepted.text.compare(i+1,j-i-1,g.replacement)!=0)
+            edits.push_back({i+1,j,g.replacement});
+        ++k;
+    }
+    if(!edits.empty()){
+        auto stats=accepted.stats;
+        auto fixed=remapRecoveryStage(apply(accepted.text,edits,true),accepted,raw,true);
+        if(!fixed.stats.rejected){
+            fixed.stats=stats;fixed.stats.edits+=int(edits.size());fixed.stats.joined+=int(edits.size());
+            accepted=std::move(fixed);
+        }
+    }
+    if(!wantmap)accepted.map.clear();
     return accepted;
 }
 
