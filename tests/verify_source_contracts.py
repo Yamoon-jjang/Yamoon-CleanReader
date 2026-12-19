@@ -436,7 +436,8 @@ assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"'
 assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
 assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
-assert extra.count(b"chapseries::detect(") == 2                                      # 기존 보조 판정과 두 보존 옵션용 국소 판정 각각 한 번
+assert extra.count(b"chapseries::detect(") == 3                                      # 기존 보조 판정, 두 보존 옵션용 국소 판정, 한 곳만 끊긴 문장 판정 각각 한 번
+assert extra.index(b"if(found.empty())return out;") < extra.index(b"auto series=chapseries::detect(s);\n    for(auto g:found)")   # 후보가 있을 때만 회차 검사 (속도)
 assert extra.index(b"if(peak<8||peak*100<totalOpen*60)return {};") < extra.index(b"series=chapseries::detect(s);")
 
 assert 'bool edge = chapEdge(v, u + 1) || (di && cjkUnit && chapIn(v[u], U"章話话回"));' in engine

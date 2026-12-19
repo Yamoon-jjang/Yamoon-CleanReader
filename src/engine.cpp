@@ -5509,6 +5509,66 @@ static std::vector<mixed_break::Edit> localParagraphBreaks(const S& s){
     return out;
 }
 
+// 글 전체에서 한 곳만 끊겨 있어도 이을 수 있는 확실한 문법 근거:
+// 줄이 용언의 꾸미는 꼴("…키스를 나눈", "…떠나던")로 끝나면 문장이 거기서 끝날 수 없음.
+// 빈 줄 하나(줄바꿈 둘)만 대상. 장면 구분일 수 있는 더 넓은 간격과 제목·목록·대사 경계는 그대로 둠.
+static bool adnominalVerb(const S& w){
+    if(w.size()<2||w.size()>10||repairLex(w))return false;      // 명사(시간·사진·마을)와 낱말 중간에서 잘린 어간은 제외
+    C c=w.back();S root=w.substr(0,w.size()-1);
+    if(c==U'는'||c==U'던'||c==U'은'||c==U'을')
+        return root.size()>=2&&!(repairLex(root)&1)&&repairVerbStem(root);   // 명사 + 은/는/을(조사)은 제외
+    int j=int(c-0xAC00)%28;if(j!=4&&j!=8)return false;           // 받침 ㄴ·ㄹ: 나누+ㄴ, 떠나+ㄹ
+    root=w;root.back()=c-j;
+    return (repairLex(root)&2)!=0;
+}
+// 꾸미는 말 없이는 쓰이지 않는 말로 시작하는 줄: "뒤에", "채로", "동안" …
+static bool dependentNounStart(const S& y){
+    return repairOneOf(repairFirst(y),{U"뒤",U"뒤에",U"뒤에야",U"뒤에도",U"뒤로",U"뒤엔",U"뒤에는",U"후",U"후에",U"후에야",U"후에도",U"후로",U"후엔",U"후에는",
+        U"직후",U"직후에",U"채",U"채로",U"동안",U"동안에",U"동안에도",U"때",U"때에",U"때에도",U"때마다",U"때까지",U"때부터",U"때는",U"때문에",U"때문이었다",
+        U"것",U"것이",U"것은",U"것을",U"것도",U"것이다",U"것이었다",U"것처럼",U"듯",U"듯이",U"듯한",U"만큼",U"대로",U"수",U"수가",U"수는",U"수도",U"수밖에",
+        U"적이",U"적은",U"적도",U"줄",U"줄은",U"줄을",U"탓에",U"덕분에",U"바람에",U"김에",U"와중에",U"도중에",U"지"});
+}
+static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s){
+    std::vector<mixed_break::Edit> out;
+    auto visible=[&](size_t i){return !isWS(s[i])&&!isInvisible(s[i])&&s[i]!=U'\r';};
+    std::vector<std::pair<size_t,size_t>> found;
+    size_t pa=0,pb=0;bool have=false;int blanks=0;
+    for(size_t a=0;a<s.size();){
+        size_t n=s.find(U'\n',a);if(n==S::npos)n=s.size();
+        size_t x=a,y=n;while(x<y&&!visible(x))++x;while(y>x&&!visible(y-1))--y;
+        if(x==y)++blanks;
+        else {
+            C e=have?s[pb-1]:0;int j=isHangulSyl(e)?int(e-0xAC00)%28:0;
+            if(have&&blanks==1&&isHangulSyl(s[x])&&(j==4||j==8)){
+                S t=visText(s.substr(pa,pb-pa)),u=visText(s.substr(x,y-x));
+                int ko=0,sp=0,ko2=0;for(C c:t){ko+=isHangulSyl(c);sp+=c==U' ';}for(C c:u)ko2+=isHangulSyl(c);
+                S w=repairLast(t);
+                bool dep=dependentNounStart(u);
+                bool one=dep&&w.size()==1&&t.size()>1&&isWS(t[t.size()-2])&&
+                    repairOneOf(w,{U"간",U"온",U"본",U"준",U"쓴",U"든",U"한",U"할",U"된",U"될",U"갈",U"올",U"볼",U"줄",U"난",U"선",U"탄"});
+                // "준비하는 / 동안", "남겨진 / 채로": 명사에 붙은 하다·되다·지다 꼴은 다음 줄이 의존 명사일 때만
+                bool light=dep&&w.size()>=3&&continuation_repair::anyEnd(w,{U"하는",U"되는",U"지는",U"하던",U"되던",U"있는",U"없는",U"있던",U"했던",U"었던",U"았던",U"였던",U"된",U"진",U"한"})&&!repairLex(w);
+                if((one||light||adnominalVerb(w))&&ko2>=5&&
+                   (dep?(ko>=12&&sp>=3):(ko>=22&&sp>=5&&continuation_repair::terminal(u))))found.push_back({pb,x});
+            }
+            pa=x;pb=y;have=true;blanks=0;
+        }
+        a=n==s.size()?n:n+1;
+    }
+    if(found.empty())return out;
+    auto series=chapseries::detect(s);
+    for(auto g:found){
+        size_t a=s.rfind(U'\n',g.first-1);a=a==S::npos?0:a+1;size_t b=s.find(U'\n',g.second);if(b==S::npos)b=s.size();
+        auto trim=[](S t){while(!t.empty()&&(isWS(t.back())||t.back()==U'\r'))t.pop_back();size_t k=0;while(k<t.size()&&isWS(t[k]))++k;return t.substr(k);};
+        S t=trim(visText(s.substr(a,g.first-a))),u=trim(visText(s.substr(g.second,b-g.second)));
+        if(continuation_repair::structural(t,series)||continuation_repair::structural(u,series)||continuation_repair::shift(u)||
+           mixed_break::unitRow(t,series)||mixed_break::unitRow(u,series)||isHeading(t,widthOf(t))||isHeading(u,widthOf(u))||
+           isTableRow(t)||isTableRow(u)||isFieldLine(t)||isFieldLine(u)||isListItemStart(t)||isListItemStart(u))continue;
+        out.push_back({g.first,g.second,U" ",true});
+    }
+    return out;
+}
+
 size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
@@ -5614,6 +5674,14 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
                    space==(!it->sep.empty()&&it->sep.front()==U' '))layout.push_back(*it);
             }
             std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+            layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+        }
+    }
+    {
+        auto lonely=lonelyClauseBreaks(inRaw);
+        if(!lonely.empty()){
+            layout.insert(layout.end(),lonely.begin(),lonely.end());
+            std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a!=b.a?a.a<b.a:a.exact>b.exact;});
             layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
         }
     }
