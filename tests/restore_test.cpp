@@ -289,6 +289,48 @@ int main(){
    }
   }
  }
+ // Physical-margin evidence is learned from unrelated intact tokens,
+ // not a title-specific dictionary. Weak-ending syllables, genuine
+ // grammatical spaces, and explicit scene breaks are tested independently.
+ {
+  U raw;std::vector<size_t> cuts,protectedEdges;
+  auto width=[](const U& t){int n=0;for(auto c:t)n+=hg(c)?2:1;return n;};
+  auto left=[&](const U& tail){
+   U p=U"새벽부터 사람들은 오래된 마을을 지나며";
+   while(width(p+U" "+tail)<74)p+=U" 또";
+   return U" "+p+U" "+tail;
+  };
+  auto row=[&](const U& t){raw+=t+U"\n\n";};
+  for(int i=0;i<25;++i){
+   for(int k=0;k<4;++k){row(left(U"기록을"));row(U" 살펴보았다.");}
+   const U l=i%2?U"다":U"가까",r=i%2?U"른":U"운";
+   raw+=left(l);cuts.push_back(raw.size());raw+=U"\n\n "+r+U" 장소를 찾아갔다.\n\n";
+   row(U" 그들은 "+l+r+U" 장소에 표시를 남겼다.");
+   if(i%5==0){
+    raw+=left(U"갈");protectedEdges.push_back(raw.size());raw+=U"\n\n 수 있는 곳을 확인했다.\n\n";
+    row(U" 그곳은 갈 수 있는 장소였다.");
+    raw+=left(l);protectedEdges.push_back(raw.size());raw+=U"\n\n\n "+r+U" 장소를 찾아갔다.\n\n";
+   }
+  }
+  auto evidence=TidyAdditionalGaps(raw);
+  auto has=[&](size_t p){return std::any_of(evidence.begin(),evidence.end(),[&](auto e){return e.a==p&&!e.space;});};
+  for(size_t p:cuts)assert(has(p));
+  for(size_t p:protectedEdges)assert(!has(p));
+  auto verify=[&](const U& result,const std::vector<int>& map){
+   assert(invariant(raw,result)&&map.size()==result.size());
+   for(size_t p:cuts){
+    auto at=std::find(map.begin(),map.end(),int(p-1));
+    assert(at!=map.end()&&at+1!=map.end()&&*(at+1)==int(p+3));
+   }
+  };
+  for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;std::vector<int> map;
+   auto result=TidyProcess(raw,opt,nullptr,&map);verify(result,map);
+  }
+  for(auto mode:{Mode::Full,Mode::Smart}){
+   std::vector<int> map;auto result=RestoreDocument(raw,{},mode,nullptr,&map);verify(result,map);
+  }
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
 
