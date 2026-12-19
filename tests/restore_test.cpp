@@ -331,6 +331,33 @@ int main(){
    std::vector<int> map;auto result=RestoreDocument(raw,{},mode,nullptr,&map);verify(result,map);
   }
  }
+ // Existing mixed-layout prose is not evidence of lost paragraph breaks.
+ // The same-mode second pass must preserve the complete layout.
+ {
+  std::mt19937 layoutRng(987);
+  const std::vector<U> words={U"조용히",U"천천히",U"작은",U"길을",U"따라",U"오래된",U"나무를",U"바라보며",U"잠시",U"생각을",U"정리하고",U"주변을",U"살피며"};
+  U clean;
+  for(int i=0;i<32;++i){
+   int sentences=1+layoutRng()%5;
+   for(int j=0;j<sentences;++j){
+    clean+=U"그는";
+    int n=2+layoutRng()%14;
+    for(int k=0;k<n;++k)clean+=U" "+words[layoutRng()%words.size()];
+    clean+=U" 걸었다.\n";
+   }
+   if(i!=31)clean+=U"\n";
+  }
+  for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;
+   auto first=TidyProcess(clean,opt,nullptr);
+   assert(first==clean&&TidyProcess(first,opt,nullptr)==first);
+  }
+  for(auto mode:{Mode::Full,Mode::Smart}){
+   std::vector<int> map;auto first=RestoreDocument(clean,{},mode,nullptr,&map);
+   assert(first==clean&&RestoreDocument(first,{},mode,nullptr,nullptr)==first);
+   assert(map.size()==first.size()&&std::is_sorted(map.begin(),map.end()));
+  }
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
 
