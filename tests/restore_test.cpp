@@ -312,7 +312,11 @@ int main(){
     raw+=left(l);protectedEdges.push_back(raw.size());raw+=U"\n\n\n "+r+U" 장소를 찾아갔다.\n\n";
    }
   }
-  auto evidence=TidyAdditionalGaps(raw);
+  auto collected=TidyCollectBoundaryEvidence(raw);
+  auto evidence=collected.additional;
+  // Each physical edge is present in the same original-coordinate plan.
+  for(auto p:collected.physical)assert(std::any_of(evidence.begin(),evidence.end(),
+      [&](auto g){return g.a==p.a&&g.b==p.b&&g.space==p.space&&g.breakOnly==p.breakOnly;}));
   auto has=[&](size_t p){return std::any_of(evidence.begin(),evidence.end(),[&](auto e){return e.a==p&&!e.space;});};
   for(size_t p:cuts)assert(has(p));
   for(size_t p:protectedEdges)assert(!has(p));
@@ -326,6 +330,7 @@ int main(){
   for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
    TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;std::vector<int> map;
    auto result=TidyProcess(raw,opt,nullptr,&map);verify(result,map);
+   assert(result==TidyProcess(raw,opt,nullptr));
   }
   for(auto mode:{Mode::Full,Mode::Smart}){
    std::vector<int> map;auto result=RestoreDocument(raw,{},mode,nullptr,&map);verify(result,map);
