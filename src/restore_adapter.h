@@ -65,7 +65,8 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
                     const int left=restore_fixed::measure(r.text).open;
                     if(mixed?left>=1:(left>=3&&left*5>=before.open)){
                         std::vector<int> m;TidyReport rep;
-                        U alt=TidyProcess(part,TidyOptions{},&rep,map?&m:nullptr);
+                        TidyOptions refOpt{};refOpt.shortProgressiveRepair=false;
+                        U alt=TidyProcess(part,refOpt,&rep,map?&m:nullptr);
                         const int altLeft=restore_fixed::measure(alt).open;
                         if((mixed?altLeft*4<=left*3:altLeft*2<=left)&&restore_fixed::sameText(part,alt)&&(!map||m.size()==alt.size())){
                             r.text=std::move(alt);r.map=std::move(m);

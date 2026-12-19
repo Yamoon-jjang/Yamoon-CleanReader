@@ -226,6 +226,29 @@ def main():
             if got.count(" 조용히 자료를 확인했다.") != len(subjects) or solid(got.encode()) != solid(local_prose.encode()) or "새로운 하루가 시작됐다.\n\n다음 날에는 비가 내렸다." not in got:
                 matrix_fails += 1
                 print("[실패] 국소 절단 복원 및 정상 문단 보호", opts)
+        # v2.7.5: isolated short progressive auxiliary across one blank line.
+        # Keep original punctuation, explicit settings, and real boundaries.
+        prefix = "그녀는 창밖을 바라보며 오랫동안 친구를 기다리고"
+        for tail in ("있었다.", "있었다", "있었고", "있어.", "있나?..", "있었는데,", "있습니다.", "있었을까?", "있지!"):
+            raw = prefix + "\n\n" + tail + "\n"
+            got = tidy(exe, raw.encode(), ["--mapcheck"]).decode()
+            if prefix + " " + tail not in got or solid(got.encode()) != solid(raw.encode()):
+                matrix_fails += 1
+                print("[실패] 짧은 보조용언:", tail)
+        for raw in (prefix+"\n\n\n있었다.", prefix+'\n\n"있었다."',
+                    "그 사건은 매우 심각하고 큰 규모의 교통 사고\n\n있었다.",
+                    "그녀는 그날 저녁에 집으로 돌아왔다.\n\n있었다."):
+            got = tidy(exe, raw.encode(), ["--mapcheck"]).decode()
+            if "\n\n" not in got or solid(got.encode()) != solid(raw.encode()):
+                matrix_fails += 1
+                print("[실패] 정상 문단 보호:", raw)
+        for opts in (["--blank1"], ["--join1"], ["--preserve"], ["--no-collapse"]):
+            raw = prefix + "\n\n있었다.\n"
+            got = tidy(exe, raw.encode(), [*opts,"--mapcheck"]).decode()
+            if "\n\n있었다." not in got:
+                matrix_fails += 1
+                print("[실패] 명시 옵션 보호:", opts)
+        print("짧은 보조용언 및 문단 보호 검사 완료")
         return 1 if fails or matrix_fails else 0
 
 

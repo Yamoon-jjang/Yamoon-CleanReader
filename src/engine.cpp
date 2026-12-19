@@ -5613,6 +5613,64 @@ static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s,bool single=
     return out;
 }
 
+// Recognize a complete auxiliary word, independent of its final punctuation.
+static bool shortProgressiveAuxiliary(const S& row){
+    if(row.empty()||row.size()>18||row.front()!=U'있')return false;
+    size_t e=0;
+    while(e<row.size()&&isHangulSyl(row[e]))++e;
+    // No trailing text or opening/closing quote is accepted.
+    for(size_t i=e;i<row.size();++i)
+        if(S(U".!?…⋯,。！？").find(row[i])==S::npos)return false;
+    return repairOneOf(row.substr(0,e),{
+        U"있다",U"있었다",U"있어",U"있었어",U"있고",U"있었고",
+        U"있나",U"있었나",U"있니",U"있었니",U"있냐",U"있었냐",
+        U"있지",U"있었지",U"있죠",U"있었죠",U"있어요",U"있었어요",
+        U"있습니다",U"있었습니다",U"있습니까",U"있었습니까",
+        U"있는데",U"있었는데",U"있으며",U"있었으며",U"있지만",U"있었지만",
+        U"있다가",U"있었다가",U"있으니",U"있었으니",U"있으면",U"있었으면",
+        U"있겠다",U"있겠지",U"있겠어",U"있을까",U"있었을까",
+        U"있더라",U"있었더라",U"있네",U"있었네",U"있군",U"있었군"});
+}
+// Automatic blank-line mode only: a short progressive auxiliary can be
+// a whole row (e.g. ...-고 / 있었다.). Do not relax the shared detector.
+// Return exact mapped boundaries so paragraph/scene classification is untouched.
+static std::vector<mixed_break::Edit> shortProgressiveGaps(const S& s){
+    std::vector<mixed_break::Edit> out;
+    size_t pa=0,pb=0; bool have=false;
+    for(size_t a=0;a<s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();
+        size_t x=a,y=b;
+        while(x<y&&(s[x]==U' '||s[x]==U'\t'))++x;
+        while(y>x&&(s[y-1]==U' '||s[y-1]==U'\t'||s[y-1]==U'\r'))--y;
+        if(x<y){
+            if(have&&x-a<=1&&y-x<=18&&shortProgressiveAuxiliary(s.substr(x,y-x))&&
+               std::count(s.begin()+pb,s.begin()+x,U'\n')==2&&
+               std::all_of(s.begin()+pb,s.begin()+x,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';})){
+                S left=s.substr(pa,pb-pa),w=repairLast(left);
+                int ko=0,sp=0;for(C c:left){ko+=isHangulSyl(c);sp+=c==U' ';}
+                // Require prose and an independently recognized inflected verb,
+                // not a noun ending in 고 (사고, 창고, 광고, etc.).
+                if(ko>=12&&sp>=3&&w.size()>=3&&w.back()==U'고'&&repairWordShape(w)==2&&
+                   (repairLex(w)&1)==0&&left.find_first_of(U"\"'“”‘’「」『』[]{}【】()|:：<>\t")==S::npos&&
+                   !isHeading(left,widthOf(left))&&!isTableRow(left)&&!isFieldLine(left)&&
+                   !isListItemStart(left)&&!isDashFramed(left))
+                    out.push_back({pb,x,U" ",true,true});
+            }
+            have=x-a<=1;pa=x;pb=y;
+        }
+        a=b==s.size()?b:b+1;
+    }
+    if(!out.empty()){
+        auto series=chapseries::detect(s);
+        out.erase(std::remove_if(out.begin(),out.end(),[&](const auto& g){
+            size_t a=s.rfind(U'\n',g.a-1);a=a==S::npos?0:a+1;
+            S left=s.substr(a,g.a-a);while(!left.empty()&&left.front()==U' ')left.erase(0,1);
+            return continuation_repair::structural(left,series);
+        }),out.end());
+    }
+    return out;
+}
+
 std::vector<TidyJoin> TidyClauseBreaks(const std::u32string& s){
     std::vector<TidyJoin> out;
     for(const auto& g:lonelyClauseBreaks(s,true))
@@ -5709,7 +5767,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         if(!extra.empty()){
             // The ordinary engine is a second, independent check of the exact
             // source edge and separator. Never adopt its paragraph layout.
-            TidyOptions refOpt=opt;refOpt.blankMode=0;refOpt.splitMode=0;
+            TidyOptions refOpt=opt;refOpt.blankMode=0;refOpt.splitMode=0;refOpt.shortProgressiveRepair=false;
             std::vector<int> refMap;S reference=TidyProcess(inRaw,refOpt,nullptr,&refMap);
             for(size_t i=0;i<reference.size();++i){
                 int pos=refMap[i];if(pos<0)continue;
@@ -5773,10 +5831,21 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
             copy(src.size());fixed.swap(next);perm.swap(map);gapJoined=true;
         }
     }
-    if(perm.empty()&&layout.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
+    auto progressive=opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2
+        ?shortProgressiveGaps(inRaw):std::vector<mixed_break::Edit>{};
+    if(perm.empty()&&layout.empty()&&progressive.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
     std::vector<int> localMap;
-    auto* m=outMap?outMap:layout.empty()?nullptr:&localMap;
-    S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,rep,m);
+    auto* m=outMap?outMap:(layout.empty()&&progressive.empty())?nullptr:&localMap;
+    TidyReport localReport;
+    auto* baseReport=rep?rep:(progressive.empty()?nullptr:&localReport);
+    S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,baseReport,m);
+    // Use the existing document-wide list/record classification. Only apply
+    // the new mapped edit on prose; preserve previously computed edits first.
+    if(!progressive.empty()&&!baseReport->listLike){
+        layout.insert(layout.end(),progressive.begin(),progressive.end());
+        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+    }
     if(m&&!perm.empty())for(int& x:*m)if(x>=0)x=size_t(x)<perm.size()?perm[x]:int(inRaw.size());
     if(rep&&!perm.empty()){rep->inLines+=int(std::count(inRaw.begin(),inRaw.end(),U'\n')-std::count(fixed.begin(),fixed.end(),U'\n'));rep->joined|=gapJoined;}
     // Preserve all existing engine decisions outside the proved boundary.

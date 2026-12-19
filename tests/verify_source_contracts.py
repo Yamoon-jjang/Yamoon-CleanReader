@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.7.4"' in main
-assert "FILEVERSION 2,7,4,0" in rc and "PRODUCTVERSION 2,7,4,0" in rc and 'VALUE "ProductVersion", "2.7.4"' in rc
-assert "야문 클린리더 v2.7.4" in manual
+assert 'kVersion = L"2.7.5"' in main
+assert "FILEVERSION 2,7,5,0" in rc and "PRODUCTVERSION 2,7,5,0" in rc and 'VALUE "ProductVersion", "2.7.5"' in rc
+assert "야문 클린리더 v2.7.5" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -436,7 +436,10 @@ assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"'
 assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
 assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
-assert extra.count(b"chapseries::detect(") == 3                                      # 기존 보조 판정, 두 보존 옵션용 국소 판정, 한 곳만 끊긴 문장 판정 각각 한 번
+assert extra.count(b"chapseries::detect(") == 4  # 기존 세 곳 + v2.7.5의 후보가 있을 때만 실행하는 구조 검사
+progressive = extra[extra.index(b"static std::vector<mixed_break::Edit> shortProgressiveGaps("):extra.index(b"std::vector<TidyJoin> TidyClauseBreaks(")]
+assert progressive.count(b"chapseries::detect(") == 1
+assert progressive.index(b"if(!out.empty()){") < progressive.index(b"chapseries::detect(")
 assert extra.index(b"if(found.empty())return out;") < extra.index(b"auto series=chapseries::detect(s);\n    for(auto g:found)")   # 후보가 있을 때만 회차 검사 (속도)
 assert extra.index(b"if(peak<8||peak*100<totalOpen*60)return {};") < extra.index(b"series=chapseries::detect(s);")
 
@@ -475,3 +478,11 @@ assert (root / "tests/restore_layout_test.cpp").exists()
 assert "formatRecoveredSentences" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
 assert 'L"YamoonCleanReader.ini"' in main and 'L"restoreMode"' in main
 print("v2.7.0 production release and recovery layout contracts: PASS")
+
+# v2.7.5: do not change the ordinary paragraph classifier, explicit modes or recovery fallback.
+assert "opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2" in engine
+assert "if(!progressive.empty()&&!baseReport->listLike)" in engine
+assert engine.count("refOpt.shortProgressiveRepair=false;") == 1
+assert "refOpt.shortProgressiveRepair=false;" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
+assert (root / ".github/release-notes/v2.7.5.md").exists()
+print("v2.7.5 progressive auxiliary correction isolation contracts: PASS")

@@ -32,6 +32,8 @@ struct TidyOptions {
     std::vector<std::pair<std::wstring, std::wstring>> regexReplaces;
     // 이 정규식에 맞는 원본 줄은 통째로 지움
     std::vector<std::wstring> regexDeleteLines;
+    // Internal only: keep recovery/reference calls on the pre-2.7.5 boundary rules.
+    bool shortProgressiveRepair = true;
 };
 
 struct TidyReport {
