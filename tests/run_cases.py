@@ -205,6 +205,17 @@ def main():
         if "林\n\n星\n\n海\n\n月" not in got or records[0]+"\n\n"+records[1] not in got:
             matrix_fails += 1
             print("[실패] 독립 기록·한 글자 목록 보호")
+        # Explicit blank-as-paragraph keeps normal paragraph separators, but
+        # independently confirmed physical word cuts can still be repaired.
+        forced_blank = tidy(exe, src.encode(), ["--blank1", "--mapcheck"]).decode()
+        required = ["박물관을 찾았다.", "지도책을 펼쳤다.", "손잡이를 잡았다.", "자전거를 고쳤다."]
+        if not all(t in forced_blank for t in required) or solid(forced_blank.encode()) != solid(src.encode()):
+            matrix_fails += 1
+            print("[실패] 빈 줄 문단 구분의 확실한 어절 복원")
+        intact = "그날 밤에는 별이 빛났다.\n\n다음 날에는 비가 내렸다.\n\n친구가 전화를 걸었다.\n"
+        if tidy(exe, intact.encode(), ["--blank1", "--mapcheck"]).decode() != intact:
+            matrix_fails += 1
+            print("[실패] 빈 줄 문단 구분의 정상 문단 보호")
         return 1 if fails or matrix_fails else 0
 
 

@@ -5522,6 +5522,30 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         });
         layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
     }
+    // Only the explicit "blank line = paragraph" option. Keep its paragraph
+    // classifier untouched; repair a mapped boundary solely when independent
+    // physical wrapping and lexical/grammatical evidence agree.
+    if(opt.blankMode==1&&opt.splitMode!=2){
+        auto physical=paddedProseBreaks(inRaw,true);
+        if(!physical.empty()){
+            auto syntax=continuation_repair::find(inRaw,true);
+            std::sort(syntax.begin(),syntax.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+            for(auto e:physical){
+                if(!e.a||e.b>=inRaw.size()||isTermChar(inRaw[e.a-1]))continue;
+                int nl=int(std::count(inRaw.begin()+e.a,inRaw.begin()+e.b,U'\n'));
+                if(nl<1||nl>2)continue;
+                bool space=!e.sep.empty()&&e.sep.front()==U' ';
+                if(space){
+                    auto it=std::lower_bound(syntax.begin(),syntax.end(),e.a,
+                        [](const auto& a,size_t p){return a.a<p;});
+                    if(it==syntax.end()||it->a!=e.a||it->b!=e.b)continue;
+                }
+                e.exact=true;layout.push_back(std::move(e));
+            }
+        }
+        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+    }
     if(opt.blankMode!=1 && opt.splitMode!=2) {
         if(opt.blankMode==0){
             const S& src=perm.empty()?inRaw:fixed;
