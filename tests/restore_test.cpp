@@ -183,6 +183,9 @@ int main(){
  legacy+=cutLead+U"\n다.\n"+lead+U"\n\n\n조심스럽게 걸어갔다.\n"+
          U"  그날의 일은 여기서 끝났다.\n\n\n제2화 새 길\n";
  assert(legacyFixedWidthDocument(legacy));
+ // The independent byte-width detector must inspect the original rows.
+ assert(!physicalWrapEdits(legacy,Mode::Full,language(legacy)).empty());
+
  for(auto m:{Mode::Full,Mode::Smart}){
    auto r=RestoreDocument(legacy,{},m,nullptr,nullptr);
    assert(r!=legacy&&invariant(legacy,r)&&r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
@@ -309,6 +312,10 @@ int main(){
    if(i%5==0){
     raw+=left(U"갈");protectedEdges.push_back(raw.size());raw+=U"\n\n 수 있는 곳을 확인했다.\n\n";
     row(U" 그곳은 갈 수 있는 장소였다.");
+    for(const auto& pair:std::vector<std::pair<U,U>>{{U"큰",U"손이었다."},{U"지난",U"지 오래였다."},{U"좋아진",U"게 분명했다."}}){
+     raw+=left(pair.first);protectedEdges.push_back(raw.size());raw+=U"\n\n "+pair.second+U"\n\n";
+    }
+
     raw+=left(l);protectedEdges.push_back(raw.size());raw+=U"\n\n\n "+r+U" 장소를 찾아갔다.\n\n";
    }
   }
