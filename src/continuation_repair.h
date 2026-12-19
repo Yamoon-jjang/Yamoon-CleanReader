@@ -95,7 +95,7 @@ inline std::vector<CharEdge> characterSentenceEdges(const U& raw){
             if(i&&std::count(raw.begin()+run[i-1].b,raw.begin()+run[i].a,U'\n')==1)++adjacent;
         }
         bool cjk=asian>=5&&asian*100>=run.size()*65&&ends>=1&&(adjacent>=4||ends>=2);
-        bool spaced=digits==0&&letters>=15&&letters*100>=run.size()*62&&spaces>=2&&ends>=1&&adjacent>=6;
+        bool spaced=(digits==0||(asian>=5&&digits*10<=run.size()))&&letters>=15&&letters*100>=run.size()*62&&spaces>=2&&ends>=1&&adjacent>=6;
         // A short bracketed East Asian word/title, cut into glyph rows.
         // Do not interpret angle-bracket markup or mathematical lists as prose.
         bool wrapped=run.size()>=4&&run.size()<=18&&asian+2==run.size()&&
