@@ -394,13 +394,14 @@ inline Result processOnce(const U& raw,Mode mode,bool wantmap=true){
     if(mode==Mode::Off||raw.empty()||raw.size()>=size_t(INT_MAX))return processOnceBase(raw,mode,wantmap);
     std::vector<Edit> chars;
     for(auto g:continuation_repair::characterRows(raw))chars.push_back({g.a,g.b,U""});
+    for(auto g:continuation_repair::characterSentenceRows(raw))chars.push_back({g.a,g.b,U""});
     // Legacy byte-width needs the original rows for its established detector.
     if(!legacyFixedWidthDocument(raw)){
         auto shortRows=continuation_repair::fixedShortRows(raw);
         for(auto g:shortRows)chars.push_back({g.a,g.b,U""});
-        std::sort(chars.begin(),chars.end(),[](const Edit&a,const Edit&b){return a.a<b.a;});
-        std::vector<Edit> safe;for(auto e:chars)if(safe.empty()||safe.back().b<=e.a)safe.push_back(e);chars.swap(safe);
     }
+    std::sort(chars.begin(),chars.end(),[](const Edit&a,const Edit&b){return a.a<b.a;});
+    std::vector<Edit> safe;for(auto e:chars)if(safe.empty()||safe.back().b<=e.a)safe.push_back(e);chars.swap(safe);
     Result out;
     if(chars.empty())out=processOnceBase(raw,mode,wantmap);
     else{

@@ -5094,13 +5094,33 @@ static S fixDetachedWrappers(const S& in,std::vector<int>& perm) {
 #include "continuation_repair.h"
 #include "normal_fragment_repair.h"
 #include "mixed_break_repair.h"
-static std::vector<mixed_break::Edit> mixedBreaks(const std::u32string& s){
+// A repeated joint spelling can reflect the author's inconsistent spacing,
+// not proof that a wrapped edge was inside a word. Protect common productive
+// grammatical word boundaries independently of the document's frequency.
+static bool protectedKoreanSpace(const S& l,const S& r){
+    if(l.empty()||r.empty())return false;
+    const C c=l.back();if(!isHangulSyl(c))return false;
+    int j=int(c-0xac00)%28;
+    bool modifier=j==4||j==8||c==U'는'||c==U'던';
+    if(modifier){
+        for(const C* prefix:{U"수",U"것",U"듯",U"때",U"후",U"전",U"바",U"뿐",U"만큼",U"때문",U"사람",U"정도"})
+            if(repairStarts(r,prefix))return true;
+    }
+    if(S(U"고아어여해서게").find(c)!=S::npos&&
+       (repairStarts(r,U"있")||repairStarts(r,U"없")))return true;
+    if(c==U'지'&&repairStarts(r,U"않"))return true;
+    if(repairOneOf(l,{U"안",U"못",U"잘",U"더",U"덜",U"또",U"한",U"두",U"세",U"네",U"첫",U"큰",U"긴",U"새",U"온",U"전",U"현"})&&
+       (repairStandaloneShape(r)||(repairOneOf(l,{U"안",U"못",U"잘"})&&
+       (repairStarts(r,U"했")||repairStarts(r,U"하")||repairStarts(r,U"되")||repairStarts(r,U"됐")))))return true;
+    return false;
+}
+static std::vector<mixed_break::Edit> mixedBreaks(const std::u32string& s,bool repeatedAsciiPad=false){
     return mixed_break::find(s,[](const S& a,const S& b){return repairStrictCross(a,b)||repairLexicalCross(a,b);},
                              [](const S& w){return repairStandaloneShape(w);},
-       [](const S& p,const S& q,std::u32string_view next,const S& src,size_t pos,bool cut,bool bound){
+       [repeatedAsciiPad](const S& p,const S& q,std::u32string_view next,const S& src,size_t pos,bool cut,bool bound){
         // Already accepted joins only. Do not change paragraph decisions, ordinary spaces,
         // lexical tables, or independent words. Context is bounded to the preceding 240 characters.
-        if(p.empty()||q.empty())return false;
+        if(p.empty()||q.empty()||(repeatedAsciiPad&&protectedKoreanSpace(p,q)))return false;
         bool tense=(p.back()-0xac00)%28==20&&q==U"다"&&next.size()>1&&mixed_break::term(next[1]);
         if(tense)return true;
         bool strict=repairStrictCross(p,q);
@@ -5124,8 +5144,244 @@ static std::vector<mixed_break::Edit> mixedBreaks(const std::u32string& s){
             }
         }
         return false;
-       });
+       },repeatedAsciiPad);
 }
+// Detect the physical wrapping pattern independently of the requested output paragraph
+// style. A uniformly padded continuation is not evidence of a word space.
+// Require repeated prose-width evidence before crossing a real blank line.
+static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve) {
+    struct Row {size_t a,x,y;int pad,w,ko,words;bool open,unit;};
+    std::vector<Row> rows;
+    chapseries::Series series;
+    int pads[4]={}, hist[201]={}, totalOpen=0, ended=0, blanks=0;
+    for(size_t a=0;a<s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();
+        size_t x=a,y=b;int pad=0;
+        while(x<y&&(isWS(s[x])||isInvisible(s[x]))){pad+=isWS(s[x]);++x;}
+        while(y>x&&(isWS(s[y-1])||isInvisible(s[y-1])||s[y-1]==U'\r'))--y;
+        if(x<y){
+            S t=visText(s.substr(x,y-x)); int ko=0,words=0,w=widthOf(t);
+            for(C c:t){ko+=isHangulSyl(c);words+=isWS(c);}
+            bool unit=mixed_break::unitRow(t,series)||isTableRow(t)||isListItemStart(t)||isDashFramed(t)||isFieldLine(t);
+            bool open=!unit&&endKind(t)==0&&!sentenceTail(t);
+            if(!rows.empty()&&std::count(s.begin()+rows.back().y,s.begin()+x,U'\n')==2)++blanks;
+            rows.push_back({a,x,y,pad,w,ko,words,open,unit});
+            if(!unit&&ko>=6&&pad<4)++pads[pad];
+            if(!unit&&pad<4){
+                if(open&&ko>=12&&words>=3){++totalOpen;if(w<=200)++hist[w];}
+                else if(ko>=4&&endKind(t)==2)++ended;
+            }
+        }
+        a=b+1;
+    }
+    int dominant=int(std::max_element(pads,pads+4)-pads);
+    int totalPads=pads[0]+pads[1]+pads[2]+pads[3];
+    if((dominant==0&&!preserve)||rows.size()<16||totalOpen<8||ended<6||pads[dominant]*100<totalPads*80||
+       blanks*5<int(rows.size()))return {};
+    int width=0,peak=0;
+    for(int w=30;w<=200;++w){int n=hist[w]+hist[w-1]+hist[w-2]+hist[w-3]+hist[w-4];
+        if(n>peak){peak=n;width=w;}}
+    if(peak<8||peak*100<totalOpen*60)return {};
+    series=chapseries::detect(s);
+    auto view=[&](size_t i){return visText(s.substr(rows[i].x,rows[i].y-rows[i].x));};
+    std::vector<char> candidates(rows.size()), anchors(rows.size()), punctuation(rows.size());
+    for(size_t i=0;i+1<rows.size();++i){
+        const auto& a=rows[i];const auto& b=rows[i+1];
+        if(a.unit||b.unit||a.pad<dominant||a.pad>dominant+1||b.pad<dominant||b.pad>dominant+1||
+           a.ko<12||a.words<3||a.w>width+5||
+           std::count(s.begin()+a.y,s.begin()+b.x,U'\n')>2)continue;
+        S x=view(i),y=view(i+1);
+        if(series.match(x)||series.match(y))continue;
+        // An isolated sentence mark or comma that wrapped onto the next
+        // physical row is not a paragraph break, even after a weak ending.
+        bool mark=S(U".,!?。！？").find(y.front())!=S::npos&&
+                  (y.size()==1||isWS(y[1])||isCloseQuote(y[1]));
+        if(mark&&endKind(x)!=2&&isHangulSyl(lastVis(x))&&a.w>=width-10&&b.pad==dominant){
+            candidates[i]=anchors[i]=punctuation[i]=1;continue;
+        }
+        if(!a.open||b.ko<1||continuation_repair::shift(y)||continuation_repair::quoteStart(y)||
+           !(isHangulSyl(lastVis(x))||lastVis(x)==U',')||
+           !(isHangulSyl(firstVis(y))||isDigit(firstVis(y))))continue;
+        // At the usual margin, a nonterminal prose row is strong evidence. Shorter
+        // rows need a grammatical dependency or a sentence already inside the row.
+        bool full=a.w>=width-5;
+        bool syntax=a.w*5>=width*4&&(continuation_repair::grammatical(x,y)||
+                   mixed_break::innerEnd(x)||repairStrictCross(repairLast(x),repairFirst(y)));
+        if(full||(syntax&&b.pad==dominant)){candidates[i]=1;anchors[i]=full;}
+    }
+    struct Pair {S l,r;}; std::vector<Pair> edges(rows.size());
+    std::unordered_map<S,int> joined,spaced;
+    for(size_t i=0;i+1<rows.size();++i)if(candidates[i]){
+        int nearby=0;for(size_t j=i>12?i-12:0;j<std::min(rows.size(),i+13);++j)nearby+=anchors[j];
+        if(nearby<2){candidates[i]=0;continue;}
+        auto l=repairLast(view(i)),r=repairFirst(view(i+1));
+        if(!l.empty()&&!r.empty()&&l.size()+r.size()<=20&&joined.size()<16384){
+            joined.emplace(l+r,0);spaced.emplace(l+U" "+r,0);edges[i]={std::move(l),std::move(r)};
+        }
+    }
+    // Learn only the competing spellings for candidate boundaries, not a full
+    // dictionary. Actual unbroken spellings override speculative morphology.
+    for(size_t i=0;i<rows.size();++i){
+        S t=view(i),prev;bool gap=false;
+        for(size_t p=0;p<t.size();){
+            if(!isHangulSyl(t[p])){if(isWS(t[p]))gap=true;else{prev.clear();gap=false;}++p;continue;}
+            size_t e=p+1;while(e<t.size()&&isHangulSyl(t[e]))++e;
+            S w=t.substr(p,e-p);
+            auto j=joined.find(w);if(j!=joined.end()&&j->second<3)++j->second;
+            if(gap&&!prev.empty()){auto k=spaced.find(prev+U" "+w);if(k!=spaced.end()&&k->second<3)++k->second;}
+            prev=std::move(w);gap=false;p=e;
+        }
+    }
+    std::vector<mixed_break::Edit> out;
+    for(size_t i=0;i+1<rows.size();++i)if(candidates[i]){
+        const auto&a=rows[i];const auto&b=rows[i+1];const auto& l=edges[i].l;const auto& r=edges[i].r;
+        bool attach=punctuation[i];
+        if(!l.empty()&&!r.empty()&&!protectedKoreanSpace(l,r)){
+            int j=joined[l+r],k=spaced[l+U" "+r];
+            bool separate=repairStandaloneShape(l)&&repairStandaloneShape(r);
+            bool tense=(l.back()-0xac00)%28==20&&r==U"다";
+            if(!k)attach=tense||(!separate&&(j>=1||repairStrictCross(l,r)||repairConnective(l+r)))||
+                        (j>=2&&(!repairStandaloneShape(r)||repairWordShape(l+r)))||j>=3;
+        }
+        if(!punctuation[i]){
+            if(b.pad>dominant)attach=false;
+            // A real trailing space is stronger than an inferred word break.
+            for(size_t p=a.y;p<b.a&&s[p]!=U'\n';++p)if(isWS(s[p]))attach=false;
+        }
+        S sep; if(!attach)sep=U" ";
+        for(size_t p=a.y;p<b.x;++p)if(!isWS(s[p])&&s[p]!=U'\r'&&s[p]!=U'\n')sep+=s[p];
+        out.push_back({a.y,b.x,std::move(sep)});
+    }
+    return out;
+}
+
+// Short Japanese grammatical continuations and three-row CJK word fragments.
+// Never merge a complete sentence, an isolated list, or a table field.
+static std::vector<mixed_break::Edit> shortEastChains(const S& s){
+    struct Row{size_t a,b;};std::vector<Row> row;
+    for(size_t a=0;a<s.size();){
+        size_t n=s.find(U'\n',a);if(n==S::npos)n=s.size();
+        size_t x=a,y=n;while(x<y&&(isWS(s[x])||isInvisible(s[x])))++x;
+        while(y>x&&(isWS(s[y-1])||isInvisible(s[y-1])||s[y-1]==U'\r'))--y;
+        if(x<y)row.push_back({x,y});a=n+1;
+    }
+    auto east=[](C c){return isKanaHan(c);};
+    auto han=[](C c){return (c>=0x3400&&c<=0x9fff)||(c>=0xf900&&c<=0xfaff);};
+    auto view=[&](size_t i){return visText(s.substr(row[i].a,row[i].b-row[i].a));};
+    auto plain=[&](const S& t){return !t.empty()&&east(t.front())&&
+        std::all_of(t.begin(),t.end(),[&](C c){return east(c)||isTermChar(c)||isWS(c)||c==U'、'||c==U'，';});};
+    auto particle=[&](const S& t){return t.size()>=2&&S(U"はがをのにへでとも").find(t.front())!=S::npos&&east(t[1]);};
+    std::vector<mixed_break::Edit> out;
+    for(size_t i=0;i+1<row.size();++i){
+        S a=view(i),b=view(i+1);
+        if(!plain(a)||endKind(a)==2||a.size()>100||b.empty()||!east(b.front())||
+           isHeading(a,widthOf(a))||isHeading(b,widthOf(b))||isFieldLine(b))continue;
+        auto gap=[&](size_t j){return std::count(s.begin()+row[j].b,s.begin()+row[j+1].a,U'\n');};
+        if(gap(i)>3)continue;
+        bool jp=a.size()==1&&han(a.front())&&particle(b);
+        size_t e=i+1,shorts=0;
+        // A name followed by a particle is conclusive by itself. A chain of
+        // short fragments also needs a following complete sentence.
+        for(size_t j=i+1;j<row.size()&&j<=i+8;++j){
+            S t=view(j);if(t.empty()||!east(t.front())||isHeading(t,widthOf(t))||isFieldLine(t))break;
+            if(j>i+1&&gap(j-1)>(jp?4:2))break;
+            if(endKind(t)==2){e=j;break;}
+            if(!plain(t))break;
+            if(t.size()<=3)++shorts;
+            if(j==i+8||j+1>=row.size())break;
+            e=j;
+        }
+        bool closed=endKind(view(e))==2;
+        bool cjk=a.size()>=4&&shorts>=1&&e>=i+2&&closed&&view(e).size()<=3;
+        if(!jp&&!cjk)continue;
+        if(!closed&&shorts<2)e=i+1; // otherwise only the proved name + particle boundary
+        for(size_t j=i;j<e;++j)out.push_back({row[j].b,row[j+1].a,U"",true});
+        i=e-1;
+    }
+    return out;
+}
+
+// Exact repeated context is an independent source of evidence for short,
+// irregular continuations. It also distinguishes a word boundary from a
+// broken word without inventing a spelling. Use only *unbroken* source rows,
+// with at least two agreeing witnesses and no contrary observed spelling.
+static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
+    constexpr size_t half=6,n=half*2;
+    constexpr uint64_t base=1000003;
+    struct Row{size_t a,b;};
+    struct Evidence{S pattern;int joined=0,spaced=0;bool collision=false;};
+    struct Candidate{size_t a,b;uint64_t key;int nl;bool protect;};
+    std::vector<Row> rows;
+    chapseries::Series none;
+    for(size_t a=0;a<s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();
+        size_t x=a,y=b;
+        while(x<y&&(isWS(s[x])||isInvisible(s[x])))++x;
+        while(y>x&&(isWS(s[y-1])||isInvisible(s[y-1])||s[y-1]==U'\r'))--y;
+        if(x<y)rows.push_back({x,y});
+        a=b+1;
+    }
+    if(rows.size()<8)return {};
+    auto hash=[](const S& t){uint64_t h=0;for(C c:t)h=h*base+uint64_t(c)+1;return h;};
+    auto east=[](C c){return isHangulSyl(c)||isKanaHan(c);};
+    auto context=[&](size_t p,bool backward){
+        S t;int blanks=0;
+        while(t.size()<half&&(backward?p>0:p<s.size())){
+            C c=backward?s[--p]:s[p++];
+            if(c==U'\n'){if(++blanks>4)break;continue;}
+            if(isWS(c)||isInvisible(c)||c==U'\r')continue;
+            if(!east(c))break;
+            blanks=0;t+=c;
+        }
+        if(backward)std::reverse(t.begin(),t.end());
+        return t;
+    };
+    std::unordered_map<uint64_t,Evidence> seen;std::vector<Candidate> candidates;
+    for(size_t i=0;i+1<rows.size();++i){
+        auto a=rows[i],b=rows[i+1];if((a.b-a.a<3&&b.b-b.a<3)||!east(s[a.b-1])||!east(s[b.a]))continue;
+        int nl=int(std::count(s.begin()+a.b,s.begin()+b.a,U'\n'));if(nl<1||nl>4)continue;
+        S left=visText(s.substr(a.a,a.b-a.a)),right=visText(s.substr(b.a,b.b-b.a));
+        if(endKind(left)==2||sentenceTail(left)||continuation_repair::shift(right)||continuation_repair::quoteStart(right)||
+           mixed_break::unitRow(left,none)||mixed_break::unitRow(right,none)||isListItemStart(right)||isTableRow(left)||
+           isTableRow(right)||isFieldLine(left)||isFieldLine(right)||isHeading(left,widthOf(left))||isHeading(right,widthOf(right)))continue;
+        S l=context(a.b,true),r=context(b.a,false);
+        if(l.size()!=half||r.size()!=half)continue;
+        S signature=l+r;
+        auto key=hash(signature);auto it=seen.find(key);
+        if(it==seen.end()){
+            if(seen.size()>=16384)continue;
+            seen.emplace(key,Evidence{std::move(signature)});
+        }else if(it->second.pattern!=signature)it->second.collision=true;
+        bool protect=protectedKoreanSpace(repairLast(left),repairFirst(right));
+        for(size_t p=a.b;p<b.a&&s[p]!=U'\n';++p)if(isWS(s[p]))protect=true;
+        candidates.push_back({a.b,b.a,key,nl,protect});
+    }
+    if(candidates.size()<3)return {};
+    uint64_t power=1;for(size_t k=1;k<n;++k)power*=base;
+    for(const auto& row:rows){
+        S v;std::vector<size_t> pos;
+        for(size_t p=row.a;p<row.b;++p)if(!isWS(s[p])&&!isInvisible(s[p])){v+=s[p];pos.push_back(p);}
+        if(v.size()<n)continue;
+        uint64_t h=hash(v.substr(0,n));
+        for(size_t start=0;start+n<=v.size();++start){
+            auto it=seen.find(h);
+            if(it!=seen.end()&&!it->second.collision&&v.compare(start,n,it->second.pattern)==0){
+                size_t a=pos[start+half-1]+1,b=pos[start+half];bool spaced=false;
+                for(size_t p=a;p<b;++p)spaced|=isWS(s[p]);
+                int& count=spaced?it->second.spaced:it->second.joined;if(count<3)++count;
+            }
+            if(start+n<v.size())h=(h-(uint64_t(v[start])+1)*power)*base+uint64_t(v[start+n])+1;
+        }
+    }
+    std::vector<mixed_break::Edit> out;
+    for(const auto& c:candidates){
+        const auto& e=seen.at(c.key);int min=c.nl>=3?3:2;
+        bool join=!c.protect&&e.joined>=min&&e.spaced==0,space=e.spaced>=min&&e.joined==0;
+        if(!e.collision&&(join||space))out.push_back({c.a,c.b,space?U" ":U"",true});
+    }
+    return out;
+}
+
 size_t TidyMixedBreaks(const std::u32string& s){return mixedBreaks(s).size()+mixed_break::characterRuns(s).size();}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
@@ -5134,6 +5390,57 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     std::vector<int> perm;S fixed=fixDetachedWrappers(inRaw,perm);
     // Explicit blank-line preservation and manual spacing modes keep their existing meaning.
     bool gapJoined=false;
+    // Collect physical evidence before any formatting pass changes the row widths.
+    // Unlike paragraph formatting, the evidence is common to every output style.
+    // The blank/scene options are inactive in original-paragraph mode.
+    const bool autoLayout=opt.blankMode==0||opt.splitMode==2;
+    auto layout=autoLayout?paddedProseBreaks(inRaw,opt.splitMode==2):std::vector<mixed_break::Edit>{};
+    if(opt.splitMode!=2)layout.erase(std::remove_if(layout.begin(),layout.end(),[](const auto& e){return !e.sep.empty()&&e.sep.front()==U' ';}),layout.end());
+    // Irregular-width documents may still contain repeated one-space padding.
+    // Consult the existing mixed-break detector in its evidence-only mode;
+    // only its independently proved Hangul word-internal joins are candidates.
+    if(autoLayout&&layout.empty()&&inRaw.find(U"\n ")!=S::npos){
+        auto irregular=mixedBreaks(inRaw,true);
+        for(auto& e:irregular){
+            if(!e.a||e.b>=inRaw.size()||(!e.sep.empty()&&e.sep.front()==U' ')||
+               !isHangulSyl(inRaw[e.a-1])||!isHangulSyl(inRaw[e.b]))continue;
+            int nl=0,spaces=0;bool after=false,safe=true;
+            for(size_t k=e.a;k<e.b;++k){
+                if(inRaw[k]==U'\n'){++nl;after=true;}
+                else if(inRaw[k]==U' '){++spaces;safe&=after;}
+                else if(inRaw[k]!=U'\r'&&!isInvisible(inRaw[k]))safe=false;
+            }
+            if(safe&&spaces==1&&nl>=1&&nl<=2)layout.push_back(std::move(e));
+        }
+    }
+    if(opt.splitMode==2){
+        // Existing grammatical continuation evidence is independent of output
+        // formatting too. Never consume a wider (possible scene) gap, and
+        // only bridge genuinely empty lines, not deliberate single line breaks.
+        auto gaps=continuation_repair::find(inRaw,false);
+        for(const auto& g:gaps)if(std::count(inRaw.begin()+g.a,inRaw.begin()+g.b,U'\n')==2)
+            layout.push_back({g.a,g.b,U" "});
+        // Stable sort: when both detectors agree on the boundary, the physical
+        // layout/word evidence (inserted first) decides the separator.
+        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+    }
+    if(autoLayout){
+        auto witnesses=documentWitnessBreaks(inRaw);
+        layout.insert(layout.end(),witnesses.begin(),witnesses.end());
+        auto eastChains=shortEastChains(inRaw);
+        layout.insert(layout.end(),eastChains.begin(),eastChains.end());
+        for(auto e:continuation_repair::characterSentenceEdges(inRaw)){
+            // A sentence-splitting mode must not erase a genuine sentence
+            // boundary just because every glyph was originally on its own row.
+            if(opt.splitMode!=2&&isTermChar(inRaw[e.a-1])&&!isCloseQuote(inRaw[e.b])&&!isCloseBracket(inRaw[e.b]))continue;
+            layout.push_back({e.a,e.b,e.space?U" ":U"",true});
+        }
+        std::stable_sort(layout.begin(),layout.end(),[](const auto& a,const auto& b){
+            return a.a!=b.a?a.a<b.a:a.exact>b.exact;
+        });
+        layout.erase(std::unique(layout.begin(),layout.end(),[](const auto& a,const auto& b){return a.a==b.a;}),layout.end());
+    }
     if(opt.blankMode!=1 && opt.splitMode!=2) {
         if(opt.blankMode==0){
             const S& src=perm.empty()?inRaw:fixed;
@@ -5172,10 +5479,47 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
             copy(src.size());fixed.swap(next);perm.swap(map);gapJoined=true;
         }
     }
-    if(perm.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
-    S out=TidyProcessBase(fixed,opt,rep,outMap);
-    if(outMap)for(int& x:*outMap)if(x>=0)x=size_t(x)<perm.size()?perm[x]:int(inRaw.size());
-    if(rep){rep->inLines+=int(std::count(inRaw.begin(),inRaw.end(),U'\n')-std::count(fixed.begin(),fixed.end(),U'\n'));rep->joined|=gapJoined;}
+    if(perm.empty()&&layout.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
+    std::vector<int> localMap;
+    auto* m=outMap?outMap:layout.empty()?nullptr:&localMap;
+    S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,rep,m);
+    if(m&&!perm.empty())for(int& x:*m)if(x>=0)x=size_t(x)<perm.size()?perm[x]:int(inRaw.size());
+    if(rep&&!perm.empty()){rep->inLines+=int(std::count(inRaw.begin(),inRaw.end(),U'\n')-std::count(fixed.begin(),fixed.end(),U'\n'));rep->joined|=gapJoined;}
+    // Preserve all existing engine decisions outside the proved boundary.
+    // Normal modes remove a spurious word-internal space or an exactly
+    // witnessed false break. Preserve may also close a bounded, proved
+    // physical/grammatical continuation without reclassifying real paragraphs.
+    if(m&&!layout.empty()){
+        size_t e=0,write=0;
+        for(size_t i=0;i<out.size();){
+            while(e<layout.size()&&int(layout[e].a-1)<(*m)[i])++e;
+            if(e<layout.size()&&(*m)[i]==int(layout[e].a-1)&&out[i]==inRaw[layout[e].a-1]){
+                const auto& g=layout[e];size_t end=i+1;bool newline=false,space=false;
+                while(end<out.size()&&(isWS(out[end])||isInvisible(out[end])||out[end]==U'\n'||out[end]==U'\r')){
+                    newline|=out[end]==U'\n'||out[end]==U'\r';space|=isWS(out[end]);++end;
+                }
+                bool wantSpace=!g.sep.empty()&&g.sep.front()==U' ';
+                bool change=newline?(opt.splitMode==2||g.exact):(!wantSpace&&space);
+                if(change&&end<out.size()&&(*m)[end]==int(g.b)&&out[end]==inRaw[g.b]){
+                    out[write]=out[i];(*m)[write++]=(*m)[i++];
+                    // Reuse an existing separator slot; only delete whitespace,
+                    // and retain invisible characters and their exact source mappings.
+                    if(wantSpace){
+                        // The first actual whitespace is replaced in place, not an
+                        // invisible marker that happens to precede it.
+                        while(i<end&&isInvisible(out[i])){out[write]=out[i];(*m)[write++]=(*m)[i++];}
+                        out[write]=U' ';(*m)[write++]=int(g.a);++i;
+                    }
+                    while(i<end){if(isWS(out[i])||out[i]==U'\n'||out[i]==U'\r')++i;
+                        else {out[write]=out[i];(*m)[write++]=(*m)[i++];}}
+                    if(rep){++rep->spaceFixes;if(newline){rep->joined=true;rep->outParas=std::max(0,rep->outParas-1);}}
+                    ++e;continue;
+                }
+            }
+            out[write]=out[i];(*m)[write++]=(*m)[i++];
+        }
+        out.resize(write);m->resize(write);
+    }
     return out;
 }
 

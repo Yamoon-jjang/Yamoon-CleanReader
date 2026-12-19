@@ -72,6 +72,89 @@ inline std::vector<Gap> characterRows(const U& raw){
     }
     flush();return edits;
 }
+// Character-per-row corruption can be interrupted by blank rows or a short
+// sentence. Evaluate a local stream instead of pooling unrelated nearby
+// decorative rows into one giant ratio. Retain literal space rows (words)
+// and every invisible character. Real gaps after sentence endings survive.
+struct CharEdge {size_t a,b;bool space;};
+inline std::vector<CharEdge> characterSentenceEdgesImpl(const U& raw,bool withDigits){
+    struct CRow{size_t a,b,x;char32_t c;};
+    std::vector<CRow> run;std::vector<CharEdge> edits;
+    auto east=[](char32_t c){return fragmentEast(c);};
+    auto digit=[](char32_t c){return (c>=U'0'&&c<=U'9')||(c>=U'０'&&c<=U'９');};
+    auto mark=[](char32_t c){return V(U"。！？、，；：.!?,;:…⋯？！「」『』（）《》〈〉〔〕【】“”‘’<>").find(c)!=V::npos;};
+    auto term=[](char32_t c){return V(U"。！？.!?").find(c)!=V::npos;};
+    auto close=[](char32_t c){return V(U"」』）》〉〕】”’>").find(c)!=V::npos;};
+    auto invisible=[](char32_t c){return (c>=0x200b&&c<=0x200f)||c==0xad||c==0xfeff||c==0x2060||
+        (c>=0x2061&&c<=0x2064)||(c>=0xfe00&&c<=0xfe0f);};
+    auto flush=[&](){
+        while(!run.empty()&&run.back().c==U' ')run.pop_back();
+        size_t letters=0,asian=0,spaces=0,ends=0,adjacent=0,digits=0;
+        for(size_t i=0;i<run.size();++i){
+            auto c=run[i].c;letters+=fragmentLetter(c);asian+=east(c);spaces+=c==U' ';ends+=term(c);digits+=digit(c);
+            if(i&&std::count(raw.begin()+run[i-1].b,raw.begin()+run[i].a,U'\n')==1)++adjacent;
+        }
+        bool cjk=asian>=5&&asian*100>=run.size()*65&&ends>=1&&(adjacent>=4||ends>=2);
+        bool spaced=(digits==0||(asian>=5&&digits*10<=run.size()))&&letters>=15&&letters*100>=run.size()*62&&spaces>=2&&ends>=1&&adjacent>=6;
+        // A short bracketed East Asian word/title, cut into glyph rows.
+        // Do not interpret angle-bracket markup or mathematical lists as prose.
+        bool wrapped=run.size()>=4&&run.size()<=18&&asian+2==run.size()&&
+            ((run.front().c==U'<'&&run.back().c==U'>')||(run.front().c==U'《'&&run.back().c==U'》')||
+             (run.front().c==U'〈'&&run.back().c==U'〉')||(run.front().c==U'（'&&run.back().c==U'）')||
+             (run.front().c==U'〔'&&run.back().c==U'〕')||(run.front().c==U'【'&&run.back().c==U'】'))&&
+            adjacent+1==run.size();
+        if(cjk||spaced||wrapped){
+            for(size_t i=1;i<run.size();++i){
+                const auto &a=run[i-1];
+                if(a.c==U' ')continue;
+                bool space=run[i].c==U' ';
+                if(space&&i+1==run.size())continue;
+                size_t k=i+(space?1:0);const auto& b=run[k];
+                int nl=int(std::count(raw.begin()+a.x+1,raw.begin()+b.x,U'\n'));
+                if(nl>(space?2:1)&&(term(a.c)||close(a.c))&&!close(b.c))continue;
+                edits.push_back({a.x+1,b.x,space});i=k;
+            }
+        }
+        run.clear();
+    };
+    int spaceStreak=0;
+    for(size_t a=0;a<raw.size();){
+        size_t n=raw.find(U'\n',a);if(n==U::npos)n=raw.size();
+        size_t b=n;if(b>a&&raw[b-1]==U'\r')--b;
+        size_t x=a,y=b;while(x<y&&invisible(raw[x]))++x;while(y>x&&invisible(raw[y-1]))--y;
+        if(x==y){if(!run.empty()&&std::count(raw.begin()+run.back().b,raw.begin()+n,U'\n')>=3){flush();spaceStreak=0;}}
+        else if(y-x==1&&(fragmentLetter(raw[x])||mark(raw[x])||(withDigits&&digit(raw[x]))||raw[x]==U' ')){
+            if(raw[x]==U' '&&(run.empty()||++spaceStreak>1)){flush();spaceStreak=0;}
+            else {if(raw[x]!=U' ')spaceStreak=0;run.push_back({a,b,x,raw[x]});}
+        }else {flush();spaceStreak=0;}
+        a=n==raw.size()?n:n+1;
+    }
+    flush();return edits;
+}
+// Keep every established glyph edge when the additional numeric-aware scan
+// changes the extent of a run. It may add evidence, never replace old edges.
+inline std::vector<CharEdge> characterSentenceEdges(const U& raw){
+    auto out=characterSentenceEdgesImpl(raw,false);
+    auto extra=characterSentenceEdgesImpl(raw,true);
+    out.insert(out.end(),extra.begin(),extra.end());
+    std::stable_sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+    out.erase(std::unique(out.begin(),out.end(),[](const auto& a,const auto& b){return a.a==b.a;}),out.end());
+    return out;
+}
+// Recovery preflight uses deletions only. Keep the actual space row and any
+// invisible markers; the general engine instead consumes the mapped edges.
+inline std::vector<Gap> characterSentenceRows(const U& raw){
+    std::vector<Gap> out;
+    for(auto e:characterSentenceEdges(raw)){
+        size_t keep=e.b;if(e.space)for(size_t i=e.a;i<e.b;++i)if(raw[i]==U' '){keep=i;break;}
+        for(size_t p=e.a;p<e.b;){
+            if(!ws(raw[p])||p==keep){++p;continue;}
+            size_t q=p+1;while(q<e.b&&q!=keep&&ws(raw[q]))++q;
+            out.push_back({p,q});p=q;
+        }
+    }
+    return out;
+}
 inline std::vector<Gap> fixedShortRows(const U& raw){
     struct R{size_t a,b;};
     std::vector<R> rows;std::vector<Gap> edits;

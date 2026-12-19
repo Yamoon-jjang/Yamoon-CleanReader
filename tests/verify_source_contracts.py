@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.7.2"' in main
-assert "FILEVERSION 2,7,2,0" in rc and "PRODUCTVERSION 2,7,2,0" in rc and 'VALUE "ProductVersion", "2.7.2"' in rc
-assert "야문 클린리더 v2.7.2" in manual
+assert 'kVersion = L"2.7.3"' in main
+assert "FILEVERSION 2,7,3,0" in rc and "PRODUCTVERSION 2,7,3,0" in rc and 'VALUE "ProductVersion", "2.7.3"' in rc
+assert "야문 클린리더 v2.7.3" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -225,7 +225,14 @@ assert actual == "435f568b9d818465d5f4ee7cc95d3c5f7d2b8458", actual
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
 assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
 # TEST5: preserve mode does not bypass the narrowly scoped detached-wrapper pass.
-assert b"opt.splitMode==2" not in extra
+wrapper = extra[extra.index(b"std::u32string TidyProcess("):extra.index(b"// Collect physical evidence")]
+assert b"opt.splitMode==2" not in wrapper
+assert b"fixDetachedWrappers(inRaw,perm)" in wrapper
+# Shared evidence is post-processing only: normal modes may close a
+# false break only with an exact physical/contextual proof. Preserve mode
+# may also use the bounded physical/grammatical continuation evidence.
+assert b"bool change=newline?(opt.splitMode==2||g.exact):(!wantSpace&&space);" in extra
+assert b"(*m)[end]==int(g.b)&&out[end]==inRaw[g.b]" in extra
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -428,7 +435,10 @@ series = (root / "src/chapter_series.h").read_text(encoding="utf-8")
 assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"' in main
 assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
-assert engine.count("chapseries::detect(") == 1                                       # 줄마다 다시 훑지 않음 (속도)
+assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
+assert extra.count(b"chapseries::detect(") == 1                                      # 새 보조 판정도 문서당 한 번만
+assert extra.index(b"if(peak<8||peak*100<totalOpen*60)return {};") < extra.index(b"series=chapseries::detect(s);")
+
 assert 'bool edge = chapEdge(v, u + 1) || (di && cjkUnit && chapIn(v[u], U"章話话回"));' in engine
 assert 'chapIn(v[p - 1], U"章話话回")' in engine
 assert "if (chapUnit[i] && chapUnit[i + 1] && chapUnit[i] != chapUnit[i + 1]) continue;" in engine  # 제1부 끝 / 제1장은 묶지 않음

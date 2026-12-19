@@ -94,6 +94,104 @@ def main():
                 matrix_fails += 1
                 print("[실패] 원문 문단 유지 옵션 조합", opts)
         print(f"원문 문단 유지 옵션 조합 108개 중 실패 {matrix_fails}개")
+        # Independent layout variants of the original-paragraph regression.
+        # Compare with the hand-written clean text, not an engine-generated baseline.
+        sample = cases / "padded_prose_blank_preserve"
+        src = (sample / "input.txt").read_text(encoding="utf-8")
+        want = (sample / "expected.txt").read_text(encoding="utf-8")
+        variants = [
+            ("no padding", "\n".join(x[1:] if x.startswith(" ") else x for x in src.split("\n")), want),
+            ("two spaces", "\n".join(" " + x if x.startswith(" ") else x for x in src.split("\n")), want),
+            ("tab padding", "\n".join("\t" + x[1:] if x.startswith(" ") else x for x in src.split("\n")), want),
+            ("different width", src.replace("그날 아침", "해가 뜨기 전 그날 아침"), want.replace("그날 아침", "해가 뜨기 전 그날 아침")),
+            ("mixed gaps", src.replace("박물\n\n 관", "박물\n 관"), want),
+            ("invisible markers", src.replace("박물\n\n 관", "박물\u200b\n\n \u2060관"), want.replace("박물관", "박물\u200b\u2060관", 1)),
+            ("Windows CRLF", src.replace("\n", "\r\n"), want),
+        ]
+        for name, raw, expected in variants:
+            got = tidy(exe, raw.encode(), ["--preserve", "--mapcheck"])
+            if got != expected.encode() or solid(got) != solid(raw.encode()):
+                matrix_fails += 1
+                print("[실패] 반복 들여쓰기·빈 줄 복원:", name)
+        print(f"반복 들여쓰기·빈 줄 복원 변형 {len(variants)}개 확인")
+        # In preserve mode the saved blank/scene settings must not change
+        # repaired boundaries or the original real paragraph spacing.
+        for blank, para, scene in itertools.product(range(3), range(2), range(3)):
+            opts = ["--preserve", "--mapcheck"] + ["--" + k + str(v) for k, v in
+                [("blank", blank), ("parasep", para), ("scene", scene)] if v]
+            if tidy(exe, src.encode(), opts) != want.encode():
+                matrix_fails += 1
+                print("[실패] 원문 유지 복원 옵션 호환", opts)
+        # Independent grammatical boundaries are not fused merely because an
+        # author repeatedly uses the corresponding unspaced spelling elsewhere.
+        prefix = "그날 아침 사람들은 평소와 달리 일찍 일어나서 "
+        additions = [("친구를 믿고", "있는 사람을 만났다.", " "),
+                     ("이제 나갈", "수 있는 시간을 확인했다.", " "),
+                     ("정말 좋은", "것을 골랐다.", " "),
+                     ("그렇게 말했을", "때를 떠올렸다.", " "),
+                     ("준비가 되지", "않았다.", " "),
+                     ("한참 기다렸다", ". 저녁에 떠났다.", ""),
+                     ("곰곰 생각했다", ", 그리고 말했다.", "")]
+        # Place the test edges at the same measured margin as the fixture.
+        source_variation = src
+        for left, right, _ in additions:
+            source_variation += "\n " + prefix + left + "\n\n " + right + "\n"
+        source_variation += "\n 믿고있는 사람. 믿고있는 사람. 믿고있는 사람. 나갈수 있는 시간. 나갈수 있는 시간. 나갈수 있는 시간.\n"
+        got = tidy(exe, source_variation.encode(), ["--preserve", "--mapcheck"]).decode()
+        for left, right, sep in additions:
+            if prefix + left + sep + right not in got:
+                matrix_fails += 1
+                print("[실패] 어절·문장부호 경계:", left, right)
+        if solid(got.encode()) != solid(source_variation.encode()):
+            matrix_fails += 1
+            print("[실패] 어절·문장부호 경계 글자 보존")
+        # Irregular widths and mixed blank gaps: a repeated ordinary leading
+        # space is not an actual lexical separator. Check both repaired
+        # compounds and genuine word boundaries (without freezing unresolved
+        # ambiguous boundaries as expected errors).
+        local = (cases / "v272_padded_korean_context" / "input.txt").read_text(encoding="utf-8")
+        local = "\n".join(" " + x.strip() if x.strip() else "" for x in local.splitlines()) + "\n"
+        got = tidy(exe, local.encode(), ["--mapcheck"]).decode()
+        required = ["덜컹거렸다.", "정비 일지에는", "내려다보았다.", "볼륨을 낮추고", "잡음 사이로",
+                    "쌓여 있었다.", "내려놓고 상황을", "그 조각에는", "지도 위에", "한 모금"]
+        if not all(x in got for x in required) or solid(got.encode()) != solid(local.encode()):
+            matrix_fails += 1
+            print("[실패] 불규칙한 일반 공백 들여쓰기")
+        # An unrelated multilingual glyph stream with intermittent empty
+        # lines, and a small bracketed label, must be reconstructed while
+        # genuine stanza/label gaps remain separate.
+        glyph_texts = ["雨が止んだ。", "雫が一つ。", "遠處的光消失了。", "窗边挂着【观测记录】编号第9号。",
+                       "나는 작은 창문 너머로 바다의 불빛을 바라보았다."]
+        def glyph_rows(t):
+            return "".join(c + ("\n\n" if i % 5 == 2 else "\n") for i, c in enumerate(t)).rstrip("\n")
+        glyph = "\n\n\n".join(glyph_rows(t) for t in glyph_texts) + "\n\n\n" + "\n".join("<觀測記錄>") + "\n\n\n\n林\n\n星\n\n海\n\n月\n"
+        for opts in (["--mapcheck"], ["--preserve", "--mapcheck"]):
+            got = tidy(exe, glyph.encode(), opts).decode()
+            if not all(t in got for t in glyph_texts+["<觀測記錄>"]) or solid(got.encode()) != solid(glyph.encode()):
+                matrix_fails += 1
+                print("[실패] 한 글자 줄바꿈 혼합 문자 복원", opts)
+        got = tidy(exe, glyph.encode(), ["--preserve", "--mapcheck"]).decode()
+        if "林\n\n星\n\n海\n\n月" not in got:
+            matrix_fails += 1
+            print("[실패] 의도적으로 분리한 한 글자 항목 보호")
+        # Repeated exact, unbroken contextual witnesses independent of width.
+        clean = "이른 아침 사람들은 마을의 작은 도서관으로 조용히 걸어갔다."
+        broken = "이른 아침 사람들은 마을의 작\n\n은 도서관으로\n\n 조용히 걸어갔다."
+        witness = "\n\n".join([clean, clean, clean, broken, broken, "새로운 하루가 시작됐다."]) + "\n"
+        for opts in (["--mapcheck"], ["--preserve", "--mapcheck"]):
+            got = tidy(exe, witness.encode(), opts).decode()
+            if got.count(clean) != 5 or solid(got.encode()) != solid(witness.encode()):
+                matrix_fails += 1
+                print("[실패] 반복 문맥의 끊긴 어절/문장 복원", opts)
+        # Short CJK fragments are not always one glyph per row. Recognize
+        # a particle continuation and a complete three-row word fragment,
+        # not a table field or a stand-alone Chinese label.
+        cjk = "光\n\nは静かに窓を開けた。\n\n遠くの灯が\n\n消\n\nえた。\n\n夜空中的星光突然\n\n消\n\n失了。\n\n┃ 温\n\n度\n\n18.3℃\n"
+        for opts in (["--mapcheck"], ["--preserve", "--mapcheck"]):
+            got = tidy(exe, cjk.encode(), opts).decode()
+            if not all(t in got for t in ["光は静かに窓を開けた。","遠くの灯が消えた。","夜空中的星光突然消失了。"]) or solid(got.encode()) != solid(cjk.encode()):
+                matrix_fails += 1
+                print("[실패] 짧은 한자·일본어 문장 조각", opts)
         return 1 if fails or matrix_fails else 0
 
 
