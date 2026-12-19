@@ -248,6 +248,39 @@ def main():
             if "\n\n있었다." not in got:
                 matrix_fails += 1
                 print("[실패] 명시 옵션 보호:", opts)
+        # Grammatical boundary classes, not literal novel snippets.
+        predicates = [
+            ("그녀는 창가에 쌓인 낡은 상자를 거칠게 밀쳐", "버렸다."),
+            ("그는 가방에서 오래된 편지를 조심스럽게 꺼내", "보았다."),
+            ("그는 어두운 방에서 오래된 물건을 조심스럽게 집어", "들었다."),
+            ("그는 마을 언덕 위의 아름다운 야경을 바라보고", "싶었다."),
+            ("그는 오래된 지도에 표시된 작은 마을을 찾지", "못했다."),
+            ("그는 도서관에서 가져온 오래된 책을 마저 읽고", "말았다."),
+            ("그녀는 아침부터 마당에 떨어진 작은 물건을", "주웠다."),
+            ("그는 맑은 날씨에 바람을 맞으며 들판을 뛰어다니기", "시작했다."),
+        ]
+        for a,b in predicates:
+            for tail in ("", " 다음 문장이 이어졌다."):
+                raw = a+"\n\n "+b+tail
+                got = tidy(exe,raw.encode(),["--mapcheck"]).decode()
+                if a+" "+b not in got or solid(got.encode()) != solid(raw.encode()):
+                    matrix_fails += 1
+                    print("[실패] 문법적 연결:",a,b,tail)
+        for a,b in (("그는 오랜 여행을 떠나기 전에 꼭 필요한 귀중한 물","건이었다."),
+                    ("그는 어제까지 책을 읽고 있었고 마침내 집으로 돌아왔다.","있었다."),
+                    ("그 사건은 매우 심각하고 큰 규모의 교통 사고","있었다.")):
+            raw=a+"\n\n "+b
+            got=tidy(exe,raw.encode(),["--mapcheck"]).decode()
+            expected=(a+b in got) if a.endswith("귀중한 물") else ("\n\n" in got)
+            if not expected or solid(got.encode())!=solid(raw.encode()):
+                matrix_fails += 1
+                print("[실패] 어절 절단/정상 경계:",a,b)
+        for heading in ("기다리는","꿈꾸기"):
+            raw="그는 오래된 도서관에서 책을 조용히 읽고\n\n"+heading
+            got=tidy(exe,raw.encode(),["--mapcheck"]).decode()
+            if "\n\n"+heading not in got:
+                matrix_fails+=1
+                print("[실패] 불완전한 제목형 어절 보호",heading)
         print("짧은 보조용언 및 문단 보호 검사 완료")
         # Same-version multilingual physical-gap improvements; not a paragraph classifier.
         foreign = [
@@ -275,6 +308,15 @@ def main():
             if (a+sep+b in got)!=(b=="た。"):
                 matrix_fails+=1
                 print("[실패] 외국어 장면 경계:",a,b)
+        # Confident foreign sections must remain eligible even in a document
+        # that also contains Korean. The surrounding Korean paragraph stays intact.
+        mixed_input = "한글 문단은 그대로 보존한다.\n\n"+"\n\n한글 문단은 그대로 보존한다.\n\n".join(
+            "\n\n".join((prev,a,b,nxt)) for prev,a,b,nxt,sep in (foreign[0],foreign[4],foreign[7]))
+        for opts in (["--mapcheck"],["--preserve","--mapcheck"]):
+            got=tidy(exe,mixed_input.encode(),opts).decode()
+            if any(a+sep+b not in got for _,a,b,_,sep in (foreign[0],foreign[4],foreign[7])) or got.count("한글 문단은 그대로 보존한다.")!=3 or solid(got.encode())!=solid(mixed_input.encode()):
+                matrix_fails+=1
+                print("[실패] 다국어 혼합 문서:",opts)
         print("중·일·영 일반 정리 및 원문 유지 절단 검사 완료")
         return 1 if fails or matrix_fails else 0
 

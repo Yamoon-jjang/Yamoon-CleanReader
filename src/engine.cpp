@@ -5736,6 +5736,44 @@ static std::vector<mixed_break::Edit> foreignLineGaps(const S& s){
     return out;
 }
 
+// Mixed-language documents need local language context, not a document-wide
+// Hangul veto. Preserve the established pure-language path verbatim; only
+// examine contiguous, single-script foreign rows in a mixed Korean document.
+// Never let a candidate cross a Korean/mixed-script row or a script change.
+static std::vector<mixed_break::Edit> documentForeignLineGaps(const S& s){
+    bool hasKo=false;
+    for(C c:s)if(isHangul(c)||(c>=0xa960&&c<=0xa97c)||(c>=0xd7b0&&c<=0xd7ff)){hasKo=true;break;}
+    if(!hasKo)return foreignLineGaps(s);
+    std::vector<mixed_break::Edit> out;
+    size_t start=0,end=0;int family=0,rows=0;
+    auto flush=[&](){
+        if(rows>=2&&end>start){
+            auto local=foreignLineGaps(s.substr(start,end-start));
+            for(auto& g:local){g.a+=start;g.b+=start;out.push_back(std::move(g));}
+        }
+        family=rows=0;
+    };
+    for(size_t a=0;a<s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();
+        int latin=0,east=0;bool ko=false,other=false,nonblank=false;
+        for(size_t i=a;i<b;++i){
+            C c=s[i];
+            if(!isWS(c)&&c!=U'\r'&&!isInvisible(c))nonblank=true;
+            if(isHangul(c)||(c>=0xa960&&c<=0xa97c)||(c>=0xd7b0&&c<=0xd7ff))ko=true;
+            else if(isAsciiAlpha(c))++latin;
+            else if((c>=0x3400&&c<=0x9fff)||(c>=0x20000&&c<=0x2fa1f)||(c>=0x3040&&c<=0x30ff)||(c>=0x31f0&&c<=0x31ff)||(c>=0xff66&&c<=0xff9f))++east;
+            else if((c>=0x370&&c<=0x1fff)||(c>=0x2c00&&c<=0x2dff))other=true;
+        }
+        if(nonblank){
+            int lang=!ko&&!other?(latin&&!east?1:east&&!latin?2:0):0;
+            if(!lang||lang!=family)flush();
+            if(lang){if(!rows){start=a;family=lang;}end=b;++rows;}
+        }
+        a=b==s.size()?b:b+1;
+    }
+    flush();return out;
+}
+
 // Recognize a complete auxiliary word, independent of its final punctuation.
 static bool shortProgressiveAuxiliary(const S& row){
     if(row.empty()||row.size()>18||row.front()!=U'있')return false;
@@ -5754,8 +5792,173 @@ static bool shortProgressiveAuxiliary(const S& row){
         U"있겠다",U"있겠지",U"있겠어",U"있을까",U"있었을까",
         U"있더라",U"있었더라",U"있네",U"있었네",U"있군",U"있었군"});
 }
-// Automatic blank-line mode only: a short progressive auxiliary can be
-// a whole row (e.g. ...-고 / 있었다.). Do not relax the shared detector.
+// A short continuation is not a vocabulary exception. Analyze the stem and
+// inflection using the existing lexicon and grammatical ending inventory.
+// The small monosyllabic inventory is already used to protect independent
+// words; closed-class auxiliary stems supplement it only here.
+static bool clauseVerbStem(const S& stem){
+    auto known=[](const S& r){
+        return repairVerbStem(r)||(r.size()==1&&((repairStandaloneShape(r+U"었다")&&!(repairWordShape(r+U"었다")&1))||
+            repairOneOf(r,{U"있",U"없",U"싶",U"않",U"말",U"지"})));
+    };
+    if(stem.empty())return false;
+    if(known(stem))return true;
+    C c=stem.back();
+    if(!isHangulSyl(c))return false;
+    int j=(c-0xAC00)%28,v=((c-0xAC00)/28)%21;
+    if(j!=0&&j!=20)return false;
+    S r=stem;r.back()=c-j;
+    if(j&&known(r))return true;
+    // Reconstruct vowel contraction only when the resulting stem is known.
+    for(auto pair:{std::pair<int,int>{9,8},{14,13},{6,20},{10,11},{4,18},{0,18}}){
+        if(v!=pair.first)continue;
+        r.back()=c-j+(pair.second-v)*28;
+        if(known(r))return true;
+    }
+    if(v==1&&((c-0xAC00)/588)==18){r.back()=c-j-28;if(known(r))return true;} // 하여 → 해
+    if(stem.size()>=2&&(c-j==U'라'||c-j==U'러')){
+        r=stem;
+        if((r[r.size()-2]-0xAC00)%28==8){
+            r[r.size()-2]-=8;r.back()=U'르';if(known(r))return true;
+        }
+    }
+    return false;
+}
+static bool clausePredicateTail(const S& tail){
+    if(tail.empty())return false;
+    if(repairVerbTail(tail)||repairOneOf(tail,{U"나",U"냐",U"니",U"네",U"군",U"더라",U"더군",U"던가",U"나요",U"을까",U"을",U"은"}))return true;
+    for(const C* tense:{U"았",U"었",U"였",U"겠"})
+        if(repairStarts(tail,tense)&&tail.size()>1){
+            S rest=tail.substr(1);
+            if(repairVerbTail(rest)||repairOneOf(rest,{U"나",U"냐",U"니",U"네",U"군",U"더라",U"더군",U"던가",U"나요"}))return true;
+        }
+    return false;
+}
+static bool clausePredicateWord(const S& word){
+    if(word.size()<2||word.size()>10)return false;
+    if(repairWordShape(word)==2)return true;
+    // Nominal homographs may be independent headings or fragments.
+    if((repairWordShape(word)&1)||(repairLex(word)&1))return false;
+    for(size_t k=1;k<word.size();++k){
+        if(!clausePredicateTail(word.substr(k)))continue;
+        S stem=word.substr(0,k);
+        if(clauseVerbStem(stem))return true;
+    }
+    return false;
+}
+static bool markedFinitePredicate(const S& w){
+    if(w.size()<2||w.size()>10||(repairLex(w)&1)||(repairWordShape(w)&1))return false;
+    for(size_t k=1;k<w.size();++k){
+        if(!clausePredicateTail(w.substr(k)))continue;
+        C c=w[k-1];
+        if((c-0xAC00)%28==20||c==U'았'||c==U'었'||c==U'였'||c==U'겠')return true;
+        if(continuation_repair::anyStart(w.substr(k),{U"았다",U"었다",U"였다",U"았고",U"었고",U"였고",U"겠습니다"}))return true;
+    }
+    return false;
+}
+// Accept a short first predicate ending in punctuation, even when the
+// same physical row continues with a new sentence. Never consume that sentence.
+static S shortClauseHead(const S& row){
+    size_t n=0;while(n<row.size()&&isHangulSyl(row[n]))++n;
+    if(n<1||n>10)return {};
+    size_t k=n;
+    while(k<row.size()&&S(U".!?…⋯,。！？").find(row[k])!=S::npos)++k;
+    if(k==row.size()||(k>n&&continuation_repair::terminal(row.substr(0,k))&&row[k]==U' '))
+        return row.substr(0,k);
+    return {};
+}
+static bool clauseObjectWord(const S& w){
+    if(w.size()<2)return false;
+    if(w.back()!=U'을'&&w.back()!=U'를')return false;
+    int j=(w[w.size()-2]-0xAC00)%28;
+    // Do not confuse the adnominal verb ending -을 with an object particle.
+    S root=w.substr(0,w.size()-1);
+    return (w.back()==U'을')==(j!=0)&&((repairLex(root)&1)||!clauseVerbStem(root));
+}
+static bool shortClauseContinuation(const S& left,const S& w,const S& row){
+    const S right=repairFirst(row);
+    if(right.empty())return false;
+    // A lone adnominal/nominalized phrase can be a genuine heading or list
+    // entry. Without a complete predicate, retain the existing boundary.
+    const C last=right.back();
+    const int jong=(last-0xAC00)%28;
+    if(continuation_repair::anyEnd(right,{U"는",U"은",U"을",U"던",U"기"})||
+       ((jong==4||jong==8||jong==16)&&last!=U'군'))return false;
+    const bool lexical=clausePredicateWord(right);
+    if(w.empty()||w.size()>10||(!lexical&&!markedFinitePredicate(right)))return false;
+    const bool nominal=(repairWordShape(w)&1)||(repairLex(w)&1);
+    const bool terminal=continuation_repair::terminal(row);
+    const bool compound=clausePredicateWord(w+right);
+    // A full object or nominal case/degree phrase needs a following predicate.
+    if(terminal&&clauseObjectWord(w))return true;
+    if(terminal&&lexical){
+        for(const C* suffix:{U"과도",U"와도",U"에도",U"으로도",U"보다도",U"처럼",U"만큼"}){
+            S e=suffix;
+            if(w.size()>e.size()&&continuation_repair::ends(w,e)&&(repairLex(w.substr(0,w.size()-e.size()))&1))return true;
+        }
+    }
+    // Context: an object or another non-final predicate may precede adverbs.
+    bool object=false,previousConnective=false;
+    size_t end=left.size()-w.size();
+    for(int i=0;i<4&&end;++i){
+        while(end&&left[end-1]==U' ')--end;
+        size_t begin=end;while(begin&&isHangulSyl(left[begin-1]))--begin;
+        if(begin==end)break;
+        S token=left.substr(begin,end-begin);
+        if(clauseObjectWord(token))object=true;
+        if(token.size()>=2&&continuation_repair::anyEnd(token,{U"고",U"며",U"면서",U"아서",U"어서",U"여서",U"하여"})&&
+           (repairWordShape(token)&2))previousConnective=true;
+        end=begin;
+    }
+    bool connective=false;
+    if(!nominal||object){
+        for(const C* ending:{U"고",U"지",U"며",U"면서",U"려고",U"으려고",U"도록",U"다가",U"아서",U"어서",U"여서",U"게",U"기"}){
+            S e=ending;
+            if(w.size()>e.size()&&continuation_repair::ends(w,e)&&
+               clauseVerbStem(w.substr(0,w.size()-e.size()))){connective=true;break;}
+        }
+    }
+    if(connective)return true;
+    if(!lexical)return false;
+    // Nominalized predicates and comparison particles may be attached to
+    // an inflected form rather than appear as separate dictionary tokens.
+    if(terminal&&!nominal&&w.size()>2&&continuation_repair::ends(w,U"듯")&&
+       (adnominalVerb(w.substr(0,w.size()-1))||(repairWordShape(w.substr(0,w.size()-1))&2)))return true;
+    // -아/-어 is ambiguous without punctuation; a lexical compound or
+    // a clear serial-predicate context must corroborate the connection.
+    const C c=w.back();
+    const int v=(int(c-0xAC00)/28)%21,j=int(c-0xAC00)%28;
+    const bool direct=c==U'아'||c==U'어'||c==U'여';
+    const bool contracted=j==0&&(v==0||v==1||v==4||v==6||v==9||v==10||v==14);
+    if(!direct&&!contracted)return false;
+    if(compound&&w.size()>=2)return true;
+    if(!terminal||(!object&&!previousConnective)||(w.size()==1&&!previousConnective))return false;
+    const S root=w.substr(0,w.size()-1);
+    return direct?(clauseVerbStem(root)||(!nominal&&!repairIndependent(w)&&root.size()==1)):
+                  (!nominal&&clauseVerbStem(w));
+}
+// Word-internal tears use a distinct no-space rule. A known combined word
+// alone is insufficient if both halves are independently valid predicates.
+static bool shortClauseWordCut(const S& w,const S& row){
+    const S right=repairFirst(row);
+    if(w.empty()||right.empty()||w.size()+right.size()>12)return false;
+    if(!continuation_repair::terminal(row)||clausePredicateWord(right))return false;
+    const S combined=w+right;
+    if(clausePredicateWord(combined)&&!(repairWordShape(w)&1)&&!(repairLex(w)&1))return true;
+    // A nominal stem followed by a copula can straddle a physical boundary.
+    // Require the dictionary noun itself to cross the boundary.
+    if(w.size()==1){
+        for(size_t k=w.size()+1;k<combined.size();++k){
+            if(!(repairLex(combined.substr(0,k))&1))continue;
+            S tail=combined.substr(k);
+            if(tail==U"이다"||tail==U"였다"||
+               (repairStarts(tail,U"이")&&clausePredicateTail(tail.substr(1))))return true;
+        }
+    }
+    return false;
+}
+// Automatic blank-line mode only: a short inflected predicate can occupy
+// a whole row. Keep the established evidence and add morphological proof.
 // Return exact mapped boundaries so paragraph/scene classification is untouched.
 static std::vector<mixed_break::Edit> shortProgressiveGaps(const S& s){
     std::vector<mixed_break::Edit> out;
@@ -5766,18 +5969,21 @@ static std::vector<mixed_break::Edit> shortProgressiveGaps(const S& s){
         while(x<y&&(s[x]==U' '||s[x]==U'\t'))++x;
         while(y>x&&(s[y-1]==U' '||s[y-1]==U'\t'||s[y-1]==U'\r'))--y;
         if(x<y){
-            if(have&&x-a<=1&&y-x<=18&&shortProgressiveAuxiliary(s.substr(x,y-x))&&
+            if(have&&x-a<=1&&
                std::count(s.begin()+pb,s.begin()+x,U'\n')==2&&
                std::all_of(s.begin()+pb,s.begin()+x,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';})){
                 S left=s.substr(pa,pb-pa),w=repairLast(left);
                 int ko=0,sp=0;for(C c:left){ko+=isHangulSyl(c);sp+=c==U' ';}
                 // Require prose and an independently recognized inflected verb,
                 // not a noun ending in 고 (사고, 창고, 광고, etc.).
-                if(ko>=12&&sp>=3&&w.size()>=3&&w.back()==U'고'&&repairWordShape(w)==2&&
-                   (repairLex(w)&1)==0&&left.find_first_of(U"\"'“”‘’「」『』[]{}【】()|:：<>\t")==S::npos&&
+                const S right=shortClauseHead(s.substr(x,y-x));
+                const bool oldRule=(right.size()==y-x)&&shortProgressiveAuxiliary(right)&&w.size()>=3&&w.back()==U'고'&&repairWordShape(w)==2&&(repairLex(w)&1)==0;
+                const bool joinSpace=oldRule||shortClauseContinuation(left,w,right);
+                const bool joinWord=!joinSpace&&shortClauseWordCut(w,right);
+                if(ko>=12&&sp>=3&&(joinSpace||joinWord)&&left.find_first_of(U"\"'“”‘’「」『』[]{}【】()|:：<>\t")==S::npos&&
                    !isHeading(left,widthOf(left))&&!isTableRow(left)&&!isFieldLine(left)&&
                    !isListItemStart(left)&&!isDashFramed(left))
-                    out.push_back({pb,x,U" ",true,true});
+                    out.push_back({pb,x,joinSpace?U" ":U"",true,true});
             }
             have=x-a<=1;pa=x;pb=y;
         }
@@ -5802,10 +6008,12 @@ std::vector<TidyJoin> TidyClauseBreaks(const std::u32string& s){
 }
 // Evidence only, shared by the recovery adapter after its own engine finishes.
 std::vector<TidyJoin> TidyAdditionalGaps(const std::u32string& s){
-    auto g=foreignLineGaps(s);
-    if(g.empty())g=shortProgressiveGaps(s);
+    auto g=documentForeignLineGaps(s);
+    auto ko=shortProgressiveGaps(s);
+    g.insert(g.end(),ko.begin(),ko.end());
+    std::stable_sort(g.begin(),g.end(),[](const auto& a,const auto& b){return a.a<b.a;});
     std::vector<TidyJoin> out;
-    for(const auto& e:g)out.push_back({e.a,e.b,!e.sep.empty()});
+    for(const auto& e:g)out.push_back({e.a,e.b,!e.sep.empty(),e.breakOnly});
     return out;
 }
 
@@ -5966,7 +6174,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     auto progressive=opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2
         ?shortProgressiveGaps(inRaw):std::vector<mixed_break::Edit>{};
     auto foreign=opt.shortProgressiveRepair&&(opt.blankMode==0||opt.splitMode==2)
-        ?foreignLineGaps(inRaw):std::vector<mixed_break::Edit>{};
+        ?documentForeignLineGaps(inRaw):std::vector<mixed_break::Edit>{};
     if(perm.empty()&&layout.empty()&&progressive.empty()&&foreign.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
     std::vector<int> localMap;
     auto* m=outMap?outMap:(layout.empty()&&progressive.empty()&&foreign.empty())?nullptr:&localMap;

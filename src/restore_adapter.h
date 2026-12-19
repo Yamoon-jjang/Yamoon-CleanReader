@@ -48,7 +48,7 @@ inline std::vector<paragraph_restore::Edit> RestoreClauseEdits(const std::u32str
 }
 inline std::vector<paragraph_restore::Edit> RestoreAdditionalClauseEdits(const std::u32string& s){
     std::vector<paragraph_restore::Edit> r;
-    for(const auto& g:TidyAdditionalGaps(s))r.push_back({g.a,g.b,g.space?U" ":U""});
+    for(const auto& g:TidyAdditionalGaps(s))r.push_back({g.a,g.b,g.space?U" ":U"",g.breakOnly});
     return r;
 }
 inline const bool kRestoreClauseReady=(paragraph_restore::clauseFinder=&RestoreClauseEdits,

@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.7.5"' in main
-assert "FILEVERSION 2,7,5,0" in rc and "PRODUCTVERSION 2,7,5,0" in rc and 'VALUE "ProductVersion", "2.7.5"' in rc
-assert "야문 클린리더 v2.7.5" in manual
+assert 'kVersion = L"2.7.6"' in main
+assert "FILEVERSION 2,7,6,0" in rc and "PRODUCTVERSION 2,7,6,0" in rc and 'VALUE "ProductVersion", "2.7.6"' in rc
+assert "야문 클린리더 v2.7.6" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -500,3 +500,10 @@ adapter = (root / "src/restore_adapter.h").read_text(encoding="utf-8")
 assert adapter.index("const int altLeft=restore_fixed::measure(alt).open;") < adapter.index("r=applyAdditionalEdges(part,std::move(r),candidates);")
 assert "additionalClauseFinder=&RestoreAdditionalClauseEdits" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
 print("v2.7.5 supplementary multilingual/recovery isolation: PASS")
+
+# v2.7.6: mixed-script evidence remains local; fallback validates only the new whitespace edit.
+assert "documentForeignLineGaps(inRaw)" in engine
+assert "clausePredicateWord" in engine and "shortClauseHead" in engine
+assert "remapRecoveryStage(apply(accepted.text,edits,true),accepted,accepted.text,true)" in recovery
+assert (root / ".github/release-notes/v2.7.6.md").exists()
+print("v2.7.6 local grammatical and mixed-language evidence contracts: PASS")

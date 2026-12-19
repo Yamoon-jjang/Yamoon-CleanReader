@@ -35,6 +35,17 @@ int main(){
    assert(RestoreDocument(sample.first,{},mode,nullptr,nullptr)==got);
    assert(process(sample.first,mode).text==sample.second);
   }
+  U multilingual;
+  for(size_t i=1;i<samples.size();++i){
+   multilingual+=U"한글 문단은 그대로 보존한다.\n\n";
+   multilingual+=samples[i].first;
+   multilingual+=U"\n";
+  }
+  for(auto mode:{Mode::Full,Mode::Smart}){
+   auto out=RestoreDocument(multilingual,{},mode,nullptr,nullptr);
+   assert(out.find(U"the village.")!=U::npos&&out.find(U"远处的山峦。")!=U::npos&&out.find(U"見ながら友人")!=U::npos);
+   assert(invariant(multilingual,out));
+  }
   for(const U& tail:{U"있었고",U"있어.",U"있나?.."})for(auto mode:{Mode::Full,Mode::Smart}){
    U a=U"그는 오른손을 붙잡은채로 흙 바닥을 뒹굴고";
    U raw=a+U"\n\n"+tail;
@@ -53,6 +64,25 @@ int main(){
    expected.replace(i+3,2,U" ");
    assert(fixed.text==expected&&invariant(raw,fixed.text));
    assert(fixed.map.size()==fixed.text.size()&&std::is_sorted(fixed.map.begin(),fixed.map.end()));
+  }
+  // The same grammatical categories must survive independent full/smart
+  // recovery, including a second sentence on the physical continuation row.
+  const std::vector<std::pair<U,U>> clauses={
+   {U"그녀는 창가에 쌓인 낡은 상자를 거칠게 밀쳐",U"버렸다."},
+   {U"그는 가방에서 오래된 편지를 조심스럽게 꺼내",U"보았다."},
+   {U"그는 어두운 방에서 오래된 물건을 조심스럽게 집어",U"들었다."},
+   {U"그는 마을 언덕 위의 아름다운 야경을 바라보고",U"싶었다."},
+   {U"그는 오래된 지도에 표시된 작은 마을을 찾지",U"못했다."},
+   {U"그는 도서관에서 가져온 오래된 책을 마저 읽고",U"말았다."},
+   {U"그녀는 아침부터 마당에 떨어진 작은 물건을",U"주웠다."},
+   {U"그는 맑은 날씨에 바람을 맞으며 들판을 뛰어다니기",U"시작했다."}
+  };
+  for(const auto& [a,b]:clauses)for(auto mode:{Mode::Full,Mode::Smart}){
+   for(const U& extra:{U"",U" 다음 문장이 이어졌다."}){
+    U raw=a+U"\n\n "+b+extra;
+    auto out=RestoreDocument(raw,{},mode,nullptr,nullptr);
+    assert(out.find(a+U" "+b)!=U::npos&&invariant(raw,out));
+   }
   }
   const U hyphen=U"The station was unusually quiet that morning.\n\nThe well-\n\nknown guide had arrived earlier.\n\nThe train was leaving the station.\n";
   for(auto mode:{Mode::Full,Mode::Smart})assert(RestoreDocument(hyphen,{},mode,nullptr,nullptr).find(U"The well-known guide")!=U::npos);

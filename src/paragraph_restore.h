@@ -16,7 +16,7 @@ using U = std::u32string; using V = std::u32string_view;
 enum class Mode { Off=0, Full=1, Smart=2 };
 struct Stats { int lines=0, paragraphs=0, edits=0, joined=0; bool unsupported=false, rejected=false; };
 struct Result { U text; std::vector<int> map; Stats stats; };
-struct Edit { size_t a,b; U replacement; };
+struct Edit { size_t a,b; U replacement; bool breakOnly=false; };
 inline bool ws(char32_t c) { return c==U' '||c==U'\t'||c==U'\r'||c==U'\n'; }
 inline bool hg(char32_t c) { return c>=0xAC00 && c<=0xD7A3; }
 inline bool term(char32_t c) { return c==U'.'||c==U'!'||c==U'?'||c==U'…'||c==U'。'||c==U'！'||c==U'？'; }
@@ -481,13 +481,17 @@ inline Result applyAdditionalEdges(const U& raw,Result accepted,const std::vecto
         if(g.a-1!=pos||accepted.text[i]!=raw[pos])continue;
         size_t j=i+1;while(j<accepted.text.size()&&ws(accepted.text[j]))++j;
         if(j>i+1&&j<accepted.text.size()&&accepted.map[j]==int(g.b)&&accepted.text[j]==raw[g.b]&&
-           accepted.text.compare(i+1,j-i-1,g.replacement)!=0)
+           accepted.text.compare(i+1,j-i-1,g.replacement)!=0&&
+           (!g.breakOnly||g.replacement!=U""||accepted.text.find(U'\n',i+1)<j))
             edits.push_back({i+1,j,g.replacement});
         ++k;
     }
     if(!edits.empty()){
         auto stats=accepted.stats;
-        auto fixed=remapRecoveryStage(apply(accepted.text,edits,true),accepted,raw,true);
+        // The selected reference may already have normalized non-ASCII spaces.
+        // Compare this whitespace-only edit to the accepted result, not the
+        // pre-normalization input; exact original coordinates were checked above.
+        auto fixed=remapRecoveryStage(apply(accepted.text,edits,true),accepted,accepted.text,true);
         if(!fixed.stats.rejected){
             fixed.stats=stats;fixed.stats.edits+=int(edits.size());fixed.stats.joined+=int(edits.size());
             accepted=std::move(fixed);
