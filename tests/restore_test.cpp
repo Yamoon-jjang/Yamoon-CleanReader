@@ -453,6 +453,26 @@ int main(){
    assert(map.size()==first.size()&&std::is_sorted(map.begin(),map.end()));
   }
  }
+ // A badly torn region must not dictate the formatting of an already
+ // complete sentence-line region elsewhere in the same source.
+ {
+  std::mt19937 rng(123);
+  const std::vector<U> words={U"조용히",U"천천히",U"작은",U"길을",U"따라",U"오래된",U"나무를",U"바라보며",U"잠시",U"생각을",U"정리하고",U"주변을",U"살피며"};
+  U damaged,clean,interior;
+  for(int i=0;i<50;++i)damaged+=U"가\n\n 도\n록\n 서\n\n";
+  for(int i=0;i<100;++i){
+   U row=U"그는";
+   int n=4+rng()%11;
+   for(int j=0;j<n;++j)row+=U" "+words[rng()%words.size()];
+   row+=U" 걸었다.\n";if(i%3==0)row+=U"\n";
+   clean+=row;if(i>=20&&i<80)interior+=row;
+  }
+  U source=damaged+clean+damaged;
+  TidyOptions opt;opt.blankMode=2;
+  auto first=TidyProcess(source,opt,nullptr);
+  assert(invariant(source,first)&&first.find(interior)!=U::npos);
+  assert(TidyProcess(first,opt,nullptr)==first);
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
 
