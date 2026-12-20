@@ -343,6 +343,39 @@ int main(){
    std::vector<int> map;auto result=RestoreDocument(raw,{},mode,nullptr,&map);verify(result,map);
   }
  }
+ // Document-internal evidence for unfamiliar (non-dictionary) surface forms.
+ // Exactly two independent unbroken witnesses are sufficient at a verified
+ // margin when both fragments are otherwise not independent words.
+ {
+  U raw;std::vector<size_t> cuts;
+  auto width=[](const U& t){int n=0;for(auto c:t)n+=hg(c)?2:1;return n;};
+  auto row=[&](const U& t){raw+=U" "+t+U"\n\n";};
+  auto wrap=[&](const U& tail,const U& r){
+   U l=U"새벽부터 사람들은 오래된 마을을 지나며";
+   while(width(l+U" "+tail)<75)l+=U" 또";
+   raw+=U" "+l+U" "+tail;cuts.push_back(raw.size());raw+=U"\n\n "+r+U" 길을 지나갔다.\n\n";
+  };
+  for(int i=0;i<55;++i){
+   // Sustained physical margin with independent finished rows.
+   U l=U"새벽부터 사람들은 오래된 마을을 지나며";
+   while(width(l+U" 기록을")<75)l+=U" 또";
+   row(l+U" 기록을");row(U"살펴보았다.");
+   if(i==15||i==35){
+    wrap(U"레프탄",U"티온즈");
+    row(U"그들은 레프탄티온즈 이름을 확인했다.");
+   }
+   if(i%5==0){row(U"표본 레프탄 이름은 따로 기록했다.");row(U"표본 티온즈 이름은 따로 기록했다.");}
+  }
+  auto e=TidyCollectBoundaryEvidence(raw);
+  for(size_t p:cuts)assert(std::any_of(e.physical.begin(),e.physical.end(),
+     [&](auto g){return g.a==p&&!g.space;}));
+  for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;
+   std::vector<int> m;auto result=TidyProcess(raw,opt,nullptr,&m);
+   assert(invariant(raw,result)&&m.size()==result.size());
+   for(size_t p:cuts){auto at=std::find(m.begin(),m.end(),int(p-1));assert(at!=m.end()&&at+1!=m.end()&&*(at+1)==int(p+3));}
+  }
+ }
  // Existing mixed-layout prose is not evidence of lost paragraph breaks.
  // The same-mode second pass must preserve the complete layout.
  {
