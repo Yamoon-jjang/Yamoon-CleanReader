@@ -30,7 +30,7 @@ def boundary_map(text):
     return "".join(chars), out
 
 
-def damage(sentences, width, padding, mixed=False):
+def damage(sentences, width, padding, mixed=False, trailing=False):
     rng = random.Random(2519)
     rows = []
     for sent in sentences:
@@ -44,7 +44,8 @@ def damage(sentences, width, padding, mixed=False):
             chunks.append(sent[k:k+w])
             k += w
         gap = "\n\n" if padding else "\n"
-        rows.append(gap.join((" " if padding else "") + x for x in chunks))
+        rows.append(gap.join((" " if padding else "") + x + ("   " if trailing and i+1<len(chunks) else "")
+                             for i,x in enumerate(chunks)))
     return "\n\n".join(rows)
 
 
@@ -61,6 +62,7 @@ def cases():
         # source rows, never entries in a test-specific spelling dictionary.
         recurrent = sentences * 4
         yield lang, "witness", gold + "\n\n" + gold + "\n\n" + gold + "\n\n" + damage(sentences,26,True,True), "\n\n".join(recurrent)
+        yield lang, "witness_padded", gold + "\n\n" + gold + "\n\n" + gold + "\n\n" + damage(sentences,26,True,True,True), "\n\n".join(recurrent)
     # Cross-script scenes, separate languages without a document-wide veto.
     sentences = [s for group in zip(*(list(itertools.chain.from_iterable(DATA[l])) for l in DATA))
                  for s in group]
