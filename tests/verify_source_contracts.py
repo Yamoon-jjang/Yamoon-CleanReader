@@ -446,7 +446,11 @@ assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"'
 assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
 assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
-assert extra.count(b"chapseries::detect(") == 6  # 기존 다섯 곳 + 공통 문자폭 절단 경계 검사
+legacy, new_plan = extra.split(b"namespace source_boundary {", 1)
+assert legacy.count(b"chapseries::detect(") == 6  # 기존 검사 횟수 유지
+assert new_plan.count(b"chapseries::detect(") == 1  # 원본 경계 계획의 구조 보호 검사
+assert b"source_boundary::collect(inRaw)" in new_plan
+assert b"source_boundary::reconcile(inRaw,sourcePlan" in new_plan
 progressive = extra[extra.index(b"static std::vector<mixed_break::Edit> shortProgressiveGaps("):extra.index(b"std::vector<TidyJoin> TidyClauseBreaks(")]
 assert progressive.count(b"chapseries::detect(") == 1
 assert progressive.index(b"if(!out.empty()){") < progressive.index(b"chapseries::detect(")
