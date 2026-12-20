@@ -34,6 +34,8 @@ struct TidyOptions {
     std::vector<std::wstring> regexDeleteLines;
     // Internal only: keep recovery/reference calls on the pre-2.7.5 additional boundary rules.
     bool shortProgressiveRepair = true;
+    // Internal legacy-layout comparison; not a UI option.
+    bool preserveSentenceLayout = true;
 };
 
 struct TidyReport {
