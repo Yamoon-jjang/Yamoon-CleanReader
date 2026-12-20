@@ -7363,7 +7363,307 @@ static void reconcile(const S& raw,const std::vector<Decision>& plan,S& out,std:
 }
 } // namespace source_boundary
 
-std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
+// Independent source witnesses for broken boundaries in mixed-width,
+// densely fragmented regions. Never infer a paragraph from repetition
+// alone. Use exact surrounding glyphs, local damage geometry and the
+// established renderer as independent evidence, without sample vocabulary.
+namespace source_witness {
+using source_boundary::Decision;
+using source_boundary::Separator;
+struct Edge {size_t a,b;int nl;bool cleanSpace,empty;};
+struct Vote {int joined=0,spaced=0,broken=0;};
+static bool ws(C c){return isWS(c)||c==U'\r'||c==U'\n';}
+static bool letter(C c){return isHangulSyl(c)||isKanaHan(c)||isAsciiAlpha(c)||isDigit(c);}
+static bool closing(C c){return S(U".,!?。！？、，；：;:)]}）］】」』》〉”’").find(c)!=S::npos;}
+static bool opening(C c){return S(U"([{（［【「『《〈“‘").find(c)!=S::npos;}
+static bool sentenceEnd(C c){return S(U".!?。！？…⋯”’」』)]】》〉）").find(c)!=S::npos;}
+static bool tokenPunct(C c){return c==U'.'||c==U'\''||c==U'’'||c==U'-'||c==U'‐';}
+static bool compatible(C a,C b){
+    return (isHangulSyl(a)&&isHangulSyl(b))||(isKanaHan(a)&&isKanaHan(b))||
+        ((isAsciiAlpha(a)||isDigit(a))&&(isAsciiAlpha(b)||isDigit(b)));
+}
+// A compound inflection must be explained by real lexical stems and
+// productive endings. This is not a list of words seen in a test file.
+static bool derivative(const S& l,const S& r){
+    if(l.empty()||r.empty()||protectedKoreanSpace(l,r))return false;
+    const S w=l+r;
+    if(stemEnding(l,r)&&!physicalFreeNominal(r))return true;
+    if(clauseVerbStem(l)&&r.size()>=2&&S(U"아어여").find(r.front())!=S::npos){
+        // Bound -아/어지- inflection, including nominalization (ㅁ).
+        S t=r.substr(1);C c=t.front();int j=(c-0xAC00)%28;
+        if(isHangulSyl(c)&&c-j==U'지'){
+            if(j==16&&(t.size()==1||physicalParticleChain(S(1,c),t.substr(1))))return true;
+            if(j==0&&t.size()>1&&clausePredicateTail(t.substr(1)))return true;
+        }
+    }
+    if((repairLex(l)&1)&&!clausePredicateWord(l)){
+        for(size_t n=l.size()+1;n<w.size()&&n<=10;++n)
+            if((repairLex(w.substr(0,n))&2)&&clausePredicateTail(w.substr(n)))
+                return !physicalFreeNominal(r);
+    }
+    return false;
+}
+static std::vector<Decision> collect(const S& raw,const TidyOptions& opt){
+    if(opt.splitMode!=1&&opt.splitMode!=2)return {};
+    S solid;std::vector<Edge> edges;
+    solid.reserve(raw.size());edges.reserve(raw.size());
+    size_t last=0;int nl=0;bool clean=true;
+    for(size_t p=0;p<raw.size();++p){
+        if(ws(raw[p])){nl+=raw[p]==U'\n';clean&=raw[p]==U' ';continue;}
+        solid+=raw[p];
+        edges.push_back({last,p,nl,clean&&p==last+1,p==last});
+        last=p+1;nl=0;clean=true;
+    }
+    if(solid.size()<4)return {};
+    std::vector<size_t> cuts;
+    for(size_t i=1;i<edges.size();++i)if(edges[i].nl)cuts.push_back(i);
+    if(cuts.empty())return {};
+    const auto series=chapseries::detect(raw);
+    auto dense=[&](size_t i){
+        auto a=std::lower_bound(cuts.begin(),cuts.end(),i>45?i-45:0);
+        auto b=std::upper_bound(cuts.begin(),cuts.end(),i+45);
+        if(b-a<4)return false;
+        int shortGaps=0,blank=0;size_t prev=*a;
+        for(auto j=a;j!=b;++j){if(j!=a&&*j-prev<=10)++shortGaps;prev=*j;blank+=edges[*j].nl>=2;}
+        return shortGaps>=2||(b-a>=5&&blank>=2);
+    };
+    // Context keys are full literal glyph windows, not a hash match alone.
+    // Index only source cuts; a vote is taken from an untouched local window.
+    constexpr size_t W=6;
+    std::unordered_map<S,Vote> votes;
+    for(size_t i:cuts){
+        if(i<W||i+W>solid.size()||votes.size()>=65536)continue;
+        if(!dense(i)&&edges[i].nl>1)continue;
+        C l=solid[i-1],r=solid[i];
+        if(!(letter(l)||closing(l)||opening(l)||tokenPunct(l))||
+           !(letter(r)||closing(r)||opening(r)||tokenPunct(r)))continue;
+        votes.emplace(solid.substr(i-W,2*W),Vote{});
+    }
+    if(!votes.empty())for(size_t i=W;i+W<=solid.size();++i){
+        auto it=votes.find(solid.substr(i-W,2*W));if(it==votes.end())continue;
+        bool safe=true,wordSpace=false,west=false;
+        for(size_t p=i-W;p<i+W;++p){
+            west|=isHangulSyl(solid[p])||isAsciiAlpha(solid[p]);
+            if(p==i||p==i-W)continue;
+            if(edges[p].nl||(!edges[p].empty&&!edges[p].cleanSpace)){safe=false;break;}
+            wordSpace|=edges[p].cleanSpace;
+        }
+        if(!safe||(west&&!wordSpace))continue; // all-spaces-lost corruption is not a witness
+        auto& v=it->second;
+        if(edges[i].nl)++v.broken;
+        else if(edges[i].empty)++v.joined;
+        else if(edges[i].cleanSpace)++v.spaced;
+    }
+    struct Proposal{size_t index;Separator sep;bool reference;};
+    std::vector<Proposal> proposals;
+    bool needReference=false;
+    for(size_t i:cuts){
+        const auto& e=edges[i];if(e.nl>1&&opt.blankMode!=0)continue;
+        C l=solid[i-1],r=solid[i];
+        if(isInvisible(l)||isInvisible(r))continue;
+        const bool damage=dense(i);
+        const bool decimal=(l==U'.'&&i>=2&&isDigit(solid[i-2])&&isDigit(r))||
+            (r==U'.'&&i+1<solid.size()&&isDigit(l)&&isDigit(solid[i+1]));
+        // A sentence-ending period followed by an uppercase word is
+        // never an inline token separator. Recognize abbreviated dotted
+        // forms by the actual opposite-side source adjacency.
+        const bool latinPunct=(tokenPunct(l)&&l!=U'.'&&i>=2&&isAsciiAlpha(solid[i-2])&&isAsciiAlpha(r)&&edges[i-1].empty)||
+            (tokenPunct(r)&&r!=U'.'&&i+1<solid.size()&&isAsciiAlpha(l)&&isAsciiAlpha(solid[i+1])&&edges[i+1].empty);
+        bool abbreviation=false;
+        if(l==U'.'&&i>=2&&edges[i-1].empty&&isAsciiAlpha(solid[i-2])&&r>=U'a'&&r<=U'z'){
+            size_t j=i-1;while(j&&isAsciiAlpha(solid[j-1])&&edges[j].empty)--j;
+            abbreviation=i-1-j<=3&&i+1<solid.size()&&solid[i+1]==U'.'&&edges[i+1].empty;
+        }
+        const bool inlinePunct=decimal||latinPunct||abbreviation;
+        if(!letter(l)&&!letter(r)&&!inlinePunct)continue;
+        if(sentenceEnd(l)&&!inlinePunct&&!closing(r))continue;
+        if(!letter(l)&&!opening(l)&&!closing(l)&&!tokenPunct(l))continue;
+        if(!letter(r)&&!closing(r)&&!opening(r)&&!tokenPunct(r))continue;
+        // Do not merge independent quoted lines, headings, or decorated
+        // rows simply because a neighbouring sentence is repeated.
+        if(opening(r)&&sentenceEnd(l))continue;
+        if(!damage&&!compatible(l,r)&&!inlinePunct)continue;
+        if(e.nl>1&&!damage)continue;
+        size_t lo=e.a;while(lo&&raw[lo-1]!=U'\n')--lo;
+        size_t hi=e.b;while(hi<raw.size()&&raw[hi]!=U'\n')++hi;
+        S left=raw.substr(lo,e.a-lo),right=raw.substr(e.b,hi-e.b);
+        while(!left.empty()&&ws(left.front()))left.erase(left.begin());
+        while(!right.empty()&&ws(right.back()))right.pop_back();
+        // Actual list/table delimiters and scene ornament remain untouched.
+        auto structural=[](const S& t){
+            if(t.find_first_of(U"|=<>\\")!=S::npos)return true;
+            for(C c:t)if(c>=0x2500&&c<=0x259f)return true; // table/box layout
+            size_t col=t.find_first_of(U":：");
+            return isFieldLine(t)||(col!=S::npos&&col<18&&col>=2&&isHangulSyl(firstVis(t)));
+        };
+        if(left.empty()||right.empty()||isTableRow(left)||isTableRow(right)||
+           isDashFramed(left)||isDashFramed(right)||isListItemStart(right)||
+           structural(left)||structural(right)||continuation_repair::shift(right)||
+           continuation_repair::structural(left,series)||continuation_repair::structural(right,series))continue;
+        if(continuation_repair::quoteEnd(left)&&continuation_repair::quoteStart(right))continue;
+        if(e.nl>1&&(continuation_repair::quoteStart(left)||continuation_repair::quoteEnd(right)))continue;
+        if(e.nl>1&&left.size()==1&&right.size()==1)continue;
+        const S a=repairLast(left),b=repairFirst(right);
+        // A productive suffix may establish the word boundary even in
+        // non-repeating text. Keep explicit retained spaces and structural
+        // lines untouched; this is independent of the damage-zone branch.
+        if(e.nl==1&&raw[e.a]!=U' '&&isHangulSyl(l)&&isHangulSyl(r)&&
+           left.size()>=16&&derivative(a,b)){
+            proposals.push_back({i,Separator::Joined,false});continue;
+        }
+        auto it=i>=W&&i+W<=solid.size()?votes.find(solid.substr(i-W,2*W)):votes.end();
+        Separator sep=Separator::Unknown;
+        if(it!=votes.end()){
+            auto v=it->second;bool join=v.joined>v.spaced;
+            int yes=join?v.joined:v.spaced,against=(join?v.spaced:v.joined)+v.broken;
+            if(yes>=2&&yes>=3*against+1){
+                if(join){
+                    if(!protectedKoreanSpace(a,b)&&(compatible(l,r)||inlinePunct||
+                       (damage&&(closing(r)||opening(l)))))sep=Separator::Joined;
+                }else if(damage&&!sentenceEnd(l)&&!closing(r))sep=Separator::Spaced;
+            }
+        }
+        if(sep!=Separator::Unknown){proposals.push_back({i,sep,false});continue;}
+        // For a genuinely unique broken text, accept the independently
+        // rendered continuation only inside a dense local damage zone.
+        // Do not infer it from a paragraph-wide mode or from a sample.
+        if(!damage||!opt.shortProgressiveRepair)continue;
+        // No terminal boundary in sentence layout can be flattened merely
+        // because the long-paragraph reference put it on one line.
+        if(sentenceEnd(l)&&!inlinePunct&&!closing(r))continue;
+        if(S(U"[{【<").find(r)!=S::npos||S(U"[{【<").find(l)!=S::npos)continue;
+        bool shape=compatible(l,r)||inlinePunct||
+             (letter(l)&&(closing(r)||opening(r)))||(opening(l)&&letter(r));
+        if(!shape)continue;
+        if(continuation_repair::quoteStart(right)||continuation_repair::quoteEnd(left))continue;
+        // Two unfinished neighbouring fragments, one of which is short:
+        // a long ordinary paragraph with a blank after it is not a zone.
+        if(left.size()>24&&right.size()>24)continue;
+        if(e.nl>1&&left.size()>18&&right.size()>18)continue;
+        proposals.push_back({i,Separator::Unknown,true});needReference=true;
+    }
+    std::vector<Decision> result;
+    // Count only clean, complete source tokens. An exact local context
+    // may differ at a proper name; the word itself can still be witnessed.
+    struct Pair{S l,r;};std::vector<Pair> pairs(proposals.size());
+    std::unordered_map<S,int> tokens,wordSpaces;
+    auto script=[](C c){return isHangulSyl(c)?1:isAsciiAlpha(c)?2:0;};
+    for(size_t k=0;k<proposals.size();++k){
+        size_t i=proposals[k].index;int t=script(solid[i-1]);
+        if(!t||t!=script(solid[i]))continue;
+        size_t l=i-1,r=i+1;
+        while(l&&script(solid[l-1])==t&&edges[l].empty&&i-l<20)--l;
+        while(r<solid.size()&&script(solid[r])==t&&edges[r].empty&&r-i<20)++r;
+        if(i-l+r-i>24||tokens.size()>=65536)continue;
+        auto& f=pairs[k];f={solid.substr(l,i-l),solid.substr(i,r-i)};
+        tokens.emplace(f.l,0);tokens.emplace(f.r,0);tokens.emplace(f.l+f.r,0);
+        wordSpaces.emplace(f.l+U" "+f.r,0);
+    }
+    if(!tokens.empty()){
+        S prev;size_t prevEnd=0;
+        for(size_t p=0;p<solid.size();){
+            int t=script(solid[p]);if(!t){prev.clear();++p;continue;}
+            size_t e=p+1;while(e<solid.size()&&script(solid[e])==t&&edges[e].empty)++e;
+            S w=solid.substr(p,e-p);
+            // Exclude any token adjacent to a physical break: it may be
+            // the very fragment we are trying to recover.
+            bool clean=p>0&&e<solid.size()&&!edges[p].nl&&!edges[e].nl;
+            if(clean){
+                auto it=tokens.find(w);if(it!=tokens.end()&&it->second<10000)++it->second;
+                if(!prev.empty()&&prevEnd==p&&edges[p].cleanSpace){
+                    auto jt=wordSpaces.find(prev+U" "+w);if(jt!=wordSpaces.end()&&jt->second<10000)++jt->second;
+                }
+                prev=w;prevEnd=e;
+            }else prev.clear();
+            p=e;
+        }
+    }
+    std::vector<int> refMap;S refText;
+    if(needReference){
+        TidyOptions ref=opt;ref.splitMode=0;ref.blankMode=0;ref.shortProgressiveRepair=false;
+        refText=tidyBoundaryOnce(raw,ref,nullptr,&refMap);
+    }
+    size_t q=0;
+    for(size_t k=0;k<proposals.size();++k){
+        const auto& p=proposals[k];
+        const auto& e=edges[p.index];Separator sep=p.sep;
+        const auto& f=pairs[k];
+        bool wordProof=false;
+        if(!f.l.empty()){
+            int intact=tokens[f.l+f.r],left=tokens[f.l],right=tokens[f.r],space=wordSpaces[f.l+U" "+f.r];
+            wordProof=!space&&intact>=2&&intact>=2*std::min(left,right)+2&&
+                (left==0||right==0)&&!protectedKoreanSpace(f.l,f.r);
+        }
+        if(p.reference){
+            if(refText.size()!=refMap.size())continue;
+            while(q<refMap.size()&&refMap[q]<int(e.a-1))++q;
+            if(q==refMap.size()||refMap[q]!=int(e.a-1)||refText[q]!=raw[e.a-1])continue;
+            size_t j=q+1;bool br=false,gap=false;
+            while(j<refText.size()&&ws(refText[j])){br|=refText[j]==U'\n';gap=true;++j;}
+            if(j==refText.size()||refMap[j]!=int(e.b)||refText[j]!=raw[e.b]||(br&&!wordProof))continue;
+            sep=gap?Separator::Spaced:Separator::Joined;
+            if(wordProof)sep=Separator::Joined;
+            if(sep==Separator::Spaced&&isKanaHan(raw[e.a-1])&&isKanaHan(raw[e.b])&&raw[e.a]!=U' ')
+                sep=Separator::Joined;
+            // Only actual lexical evidence may override the reference's
+            // separator. Preserve a real grammatical space.
+            if(sep==Separator::Spaced&&isHangulSyl(raw[e.a-1])&&isHangulSyl(raw[e.b])){
+                S l=repairLast(raw.substr(e.a>24?e.a-24:0,std::min<size_t>(e.a,24)));
+                S r=repairFirst(raw.substr(e.b,std::min<size_t>(raw.size()-e.b,24)));
+                PhysicalWordEvidence ev{};ev.nearMargin=true;
+                if(!protectedKoreanSpace(l,r)&&(derivative(l,r)||physicalWordBoundary(l,r,ev)==PhysicalWordBoundary::Join))
+                    sep=Separator::Joined;
+            }
+        }
+        result.push_back({e.a,e.b,sep,!p.reference||wordProof});
+    }
+    // Exact original punctuation tokens are indivisible. This covers
+    // decimals, dotted identifiers and contractions even if the sentence
+    // renderer introduces a break where the source had no whitespace.
+    for(size_t i=1;i<edges.size();++i){
+        const auto& e=edges[i];if(!e.empty)continue;
+        C l=solid[i-1],r=solid[i];
+        C mark=tokenPunct(l)?l:tokenPunct(r)?r:0;
+        if(!mark)continue;
+        C x=tokenPunct(l)?(i>=2?solid[i-2]:0):l;
+        C y=tokenPunct(r)?(i+1<solid.size()?solid[i+1]:0):r;
+        size_t other=tokenPunct(l)?i-1:i+1;
+        if(other>=edges.size()||!edges[other].empty)continue;
+        if((isAsciiAlpha(x)&&isAsciiAlpha(y))||
+           (isDigit(x)&&isDigit(y)&&(mark==U'.'||mark==U'-')))
+            result.push_back({e.a,e.b,Separator::Joined,true});
+    }
+    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+    result.erase(std::unique(result.begin(),result.end(),[](const auto& a,const auto& b){return a.a==b.a;}),result.end());
+    return result;
+}
+static void reconcile(const S& raw,const std::vector<Decision>& plan,S& out,std::vector<int>& map,TidyReport& report){
+    if(plan.empty()||out.size()!=map.size())return;
+    S text;std::vector<int> newMap;text.reserve(out.size());newMap.reserve(map.size());
+    size_t k=0;
+    for(size_t i=0;i<out.size();){
+        while(k<plan.size()&&int(plan[k].a-1)<map[i])++k;
+        if(k<plan.size()&&map[i]==int(plan[k].a-1)&&out[i]==raw[plan[k].a-1]){
+            auto e=plan[k];size_t j=i+1;int nl=0;bool gap=false;
+            while(j<out.size()&&ws(out[j])){nl+=out[j]==U'\n';gap=true;++j;}
+            bool wantSpace=e.separator==Separator::Spaced;
+            if(j<out.size()&&map[j]==int(e.b)&&out[j]==raw[e.b]&&
+               (nl||((gap!=wantSpace)&&e.strongWord))){
+                text+=out[i];newMap.push_back(map[i]);
+                if(wantSpace){text+=U' ';newMap.push_back(int(e.a));}
+                i=j;++report.spaceFixes;
+                if(nl){report.joined=true;report.outParas=std::max(0,report.outParas-1);}
+                continue;
+            }
+        }
+        text+=out[i];newMap.push_back(map[i]);++i;
+    }
+    out.swap(text);map.swap(newMap);
+}
+} // namespace source_witness
+
+
+static std::u32string tidyProcessImpl(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap,bool finish){
     // Explicit textual transformations and manual spacing are intentionally
     // not idempotent (e.g. user replacement a -> aa). Never replay them.
     const bool automatic=opt.shortProgressiveRepair&&opt.joinMode==0&&opt.spaceMode==0&&opt.collapseSp&&
@@ -7372,6 +7672,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         opt.deleteLines.empty()&&opt.regexDeleteLines.empty();
     if(!automatic||inRaw.empty()||inRaw.size()>=size_t(INT_MAX))return tidyBoundaryOnce(inRaw,opt,rep,outMap);
     auto sourcePlan=source_boundary::collect(inRaw);
+    const auto witnessed=source_witness::collect(inRaw,opt);
     if(opt.splitMode==2){
         auto flow=source_boundary::paragraphFlow(inRaw,opt);
         sourcePlan.insert(sourcePlan.end(),flow.begin(),flow.end());
@@ -7399,7 +7700,36 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         first=boundary_settlement::settle(std::move(first),step);
     }
     source_boundary::reconcile(inRaw,sourcePlan,first.text,first.map,first.report);
+    const int beforeWitness=first.report.spaceFixes;
+    source_witness::reconcile(inRaw,witnessed,first.text,first.map,first.report);
+    // A severely fragmented document may expose additional genuine
+    // continuations only after the first set of proved cuts is repaired.
+    // Reuse the existing bounded, content- and map-checked settlement
+    // only for substantial new repairs. Ordinary prose and small fixes
+    // retain their exact one-pass result; never replay manual options.
+    if(finish&&first.report.spaceFixes-beforeWitness>=8&&
+       boundary_settlement::hasDocumentContext(first.text,space)){
+        auto step=[&](const State& prev,State& next){
+            next.text=tidyProcessImpl(prev.text,opt,&next.report,&next.map,false);
+            if(!boundary_settlement::sameContent(prev.text,next.text,space)||
+               next.map.size()!=next.text.size()||prev.map.size()!=prev.text.size())return false;
+            for(size_t i=0;i<next.map.size();++i){
+                int& p=next.map[i];if(p<0||size_t(p)>prev.text.size())return false;
+                if(!space(next.text[i])&&(size_t(p)>=prev.text.size()||prev.text[p]!=next.text[i]))return false;
+                p=size_t(p)==prev.text.size()?int(inRaw.size()):prev.map[p];
+            }
+            auto stage=next.report;next.report=prev.report;
+            next.report.outParas=stage.outParas;next.report.spaceFixes+=stage.spaceFixes;
+            next.report.joined|=stage.joined;next.report.sceneBreaks=stage.sceneBreaks;
+            return true;
+        };
+        first=boundary_settlement::settle(std::move(first),step);
+    }
     if(rep)*rep=first.report;
     if(outMap)*outMap=std::move(first.map);
     return std::move(first.text);
+}
+
+std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
+    return tidyProcessImpl(inRaw,opt,rep,outMap,true);
 }
