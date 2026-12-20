@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.7.0).
+"""Build-time checks for the current release (v2.8.0).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.7.6"' in main
-assert "FILEVERSION 2,7,6,0" in rc and "PRODUCTVERSION 2,7,6,0" in rc and 'VALUE "ProductVersion", "2.7.6"' in rc
-assert "야문 클린리더 v2.7.6" in manual
+assert 'kVersion = L"2.8.0"' in main
+assert "FILEVERSION 2,8,0,0" in rc and "PRODUCTVERSION 2,8,0,0" in rc and 'VALUE "ProductVersion", "2.8.0"' in rc
+assert "야문 클린리더 v2.8.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -154,7 +154,7 @@ assert "strong >= 2 && strong >= badc * 3 && narr * 6 <= sp" in engine          
 assert (root / "tests/cases/shifted_close_quote/expected.txt").exists()
 assert (root / "tests/cases/stray_quote_glued_dialogue/expected.txt").exists()        # 짝 없는 따옴표가 섞인 보통 글은 그대로
 # v2.5.3: 한 파일 안에서 빈 줄 형식이 크게 바뀌면 그곳에서 나눠 따로 판단 (설정은 전체에 똑같이)
-assert "static std::vector<size_t> styleCuts(" in engine and "if (opt.blankMode == 0) cuts = styleCuts(in);" in engine
+assert "static std::vector<size_t> styleCuts(" in engine and "if (opt.blankMode == 0 && !(context&&context->established())) cuts = styleCuts(in);" in engine
 assert "static const int kStyleRun = 200;" in engine and "if (!ended(big[k - 1]) || !ended(big[k]) || !plain(big[k - 1]) || !plain(big[k])) continue;" in engine
 assert "opt.paraSep == 1 ? 1 : 2" in engine                                            # 이음매도 [문단 사이] 설정대로
 assert (root / "tests/cases/mixed_blank_styles/expected.txt").exists()
@@ -167,7 +167,7 @@ assert "if (bl * 100 >= cnt * 15) st[i] = 1;" in engine                         
 assert (root / "tests/cases/plain_then_block_paragraphs/expected.txt").exists()
 assert "bool j1 = content && firstQ && i > ls && !sp(in[i - 1]) && !isInvisible(in[i - 1]);" in engine    # …것이다!" "너는… / …주마!""…
 assert "moves.push_back({pe - 1, f});" in engine                                                        # 줄 첫머리 " 그는… → 앞 줄 끝으로
-assert "if (blockStyle && opt.blankMode == 0) {" in engine and "longBlock[k] = 1;" in engine            # 8줄 넘는 문장 줄 덩어리 = 줄마다 문단
+assert "if (blockStyle && opt.blankMode == 0 && !establishedLayout) {" in engine and "longBlock[k] = 1;" in engine            # 8줄 넘는 문장 줄 덩어리 = 줄마다 문단
 assert "static void glueLoneQuotes(" in engine
 assert (root / "tests/cases/half_space_dialogue_junction/expected.txt").exists()
 assert (root / "tests/cases/long_block_sentence_lines/expected.txt").exists()
@@ -211,8 +211,8 @@ assert "dq % 2 == 1) carry = 0;" in eng
 assert "auto dotLike = [](C c)" in eng
 assert "k - o - 1 >= kLongSpeech" in eng
 
-# TEST4: only the explicitly reviewed detached-wrapper preflight may differ.
-# Verify the entire pre-existing v2.6.3 engine byte-for-byte, undoing its entry-point rename.
+# TEST4: reviewed core includes the source-coordinate boundary context.
+# Guard the reviewed core byte-for-byte, undoing its entry-point rename.
 import hashlib
 raw = (root / "src" / "engine.cpp").read_bytes()
 marker = b"\n\n// Repair detached wrappers before the ordinary engine"
@@ -221,18 +221,28 @@ before, extra = raw.split(marker, 1)
 assert before.count(b"static std::u32string TidyProcessBase(") == 1
 before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32string TidyProcess(", 1)
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
-assert actual == "fe274c5c76bc7766f892441f37f0b790f29b8722", actual
+# Reviewed core also protects distinct vertical box-drawing rows.
+# The local source-layout and symbol-row tests verify these changes.
+assert actual == "e6e068134c1437531055f6568c2a05cd055b4b4b", actual
+assert b"std::vector<char> localSentenceLine(n,0)" in before
+assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
 assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
 # TEST5: preserve mode does not bypass the narrowly scoped detached-wrapper pass.
-wrapper = extra[extra.index(b"std::u32string TidyProcess("):extra.index(b"// Collect physical evidence")]
+wrapper = extra[extra.index(b"static S renderBoundaryPlan("):extra.index(b"// Collect physical evidence")]
 assert b"opt.splitMode==2" not in wrapper
 assert b"fixDetachedWrappers(inRaw,perm)" in wrapper
-# Shared evidence is post-processing only: normal modes may close a
-# false break only with an exact physical/contextual proof. Preserve mode
-# may also use the bounded physical/grammatical continuation evidence.
-assert b"bool change=newline?(opt.splitMode==2||g.exact):(!g.breakOnly&&!wantSpace&&space);" in extra
-assert b"(*m)[end]==int(g.b)&&out[end]==inRaw[g.b]" in extra
+# Exact source evidence participates in the measured core boundary decision.
+# Residual reconciliation uses one scan and still validates both anchors.
+assert b"context->match(lines[i-1],lines[i])" in before
+assert b"return newline?(opt.splitMode==2||g->exact):(!g->breakOnly&&!wantSpace&&space);" in extra
+assert b"(*m)[end]!=int(g->b)||out[end]!=inRaw[g->b]" in extra
+assert b"renderBoundaryPlan(inRaw,refOpt,nullptr,&refMap,{})" in extra
+assert b"reference=renderBoundaryPlan" in extra
+assert extra.count(b"renderBoundaryPlan(")==3  # definition, reference, public entry; never recursive
+assert extra.count(b"physicalFinal.begin(),physicalFinal.end()") == 1
+assert b"size_t primary=0,fallback=0,write=0;" in extra
+assert b"input.apply(deletionEdges(chars));" in extra
 
 name = "static size_t RpHitFrom("
 start = search.index(name)
@@ -436,7 +446,7 @@ assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"'
 assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
 assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
-assert extra.count(b"chapseries::detect(") == 5  # 기존 네 곳 + 독립 외국어 절단 경계 검사
+assert extra.count(b"chapseries::detect(") == 6  # 기존 다섯 곳 + 공통 문자폭 절단 경계 검사
 progressive = extra[extra.index(b"static std::vector<mixed_break::Edit> shortProgressiveGaps("):extra.index(b"std::vector<TidyJoin> TidyClauseBreaks(")]
 assert progressive.count(b"chapseries::detect(") == 1
 assert progressive.index(b"if(!out.empty()){") < progressive.index(b"chapseries::detect(")
@@ -479,8 +489,10 @@ assert "formatRecoveredSentences" in (root / "src/restore_adapter.h").read_text(
 assert 'L"YamoonCleanReader.ini"' in main and 'L"restoreMode"' in main
 print("v2.7.0 production release and recovery layout contracts: PASS")
 
-# v2.7.5: do not change the ordinary paragraph classifier, explicit modes or recovery fallback.
-assert "opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2" in engine
+# v2.7.5: retain the explicit option and recovery reference isolation.
+assert "opt.shortProgressiveRepair?shortProgressiveGaps(inRaw)" in engine
+assert "const bool weakAllowed=opt.blankMode==0&&opt.splitMode!=2;" in engine
+assert "return !e.breakOnly||!weakAllowed;" in engine
 assert "if(!progressive.empty()&&!baseReport->listLike)" in engine
 assert engine.count("refOpt.shortProgressiveRepair=false;") == 1
 assert "refOpt.shortProgressiveRepair=false;" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
@@ -497,7 +509,9 @@ recovery = (root / "src/paragraph_restore.h").read_text(encoding="utf-8")
 assert recovery.index("inline Result processEstablished(") < recovery.index("inline Result applyAdditionalEdges(") < recovery.index("auto fixed=remapRecoveryStage(apply(accepted.text,edits,true)")
 assert "applyAdditionalEdges(raw,processEstablished(raw,mode,true),candidates)" in recovery
 adapter = (root / "src/restore_adapter.h").read_text(encoding="utf-8")
-assert adapter.index("const int altLeft=restore_fixed::measure(alt).open;") < adapter.index("r=applyAdditionalEdges(part,std::move(r),candidates);")
+assert adapter.index("const int altLeft=restore_fixed::measure(alt).open;") < adapter.rindex("r=applyAdditionalEdges(part,std::move(r),candidates);")
+assert adapter.count("TidyCollectBoundaryEvidence(part)")==1
+assert adapter.count("formatRecoveredSentences(std::move(r)")==1
 assert "additionalClauseFinder=&RestoreAdditionalClauseEdits" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
 print("v2.7.5 supplementary multilingual/recovery isolation: PASS")
 
@@ -507,3 +521,5 @@ assert "clausePredicateWord" in engine and "shortClauseHead" in engine
 assert "remapRecoveryStage(apply(accepted.text,edits,true),accepted,accepted.text,true)" in recovery
 assert (root / ".github/release-notes/v2.7.6.md").exists()
 print("v2.7.6 local grammatical and mixed-language evidence contracts: PASS")
+
+assert (root / ".github/release-notes/v2.8.0.md").exists()

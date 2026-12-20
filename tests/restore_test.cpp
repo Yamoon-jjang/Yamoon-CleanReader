@@ -183,6 +183,9 @@ int main(){
  legacy+=cutLead+U"\n다.\n"+lead+U"\n\n\n조심스럽게 걸어갔다.\n"+
          U"  그날의 일은 여기서 끝났다.\n\n\n제2화 새 길\n";
  assert(legacyFixedWidthDocument(legacy));
+ // The independent byte-width detector must inspect the original rows.
+ assert(!physicalWrapEdits(legacy,Mode::Full,language(legacy)).empty());
+
  for(auto m:{Mode::Full,Mode::Smart}){
    auto r=RestoreDocument(legacy,{},m,nullptr,nullptr);
    assert(r!=legacy&&invariant(legacy,r)&&r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
@@ -288,6 +291,187 @@ int main(){
     if(!variant)assert(out.find(U"잡음 사이로")!=U::npos);
    }
   }
+ }
+ // Physical-margin evidence is learned from unrelated intact tokens,
+ // not a title-specific dictionary. Weak-ending syllables, genuine
+ // grammatical spaces, and explicit scene breaks are tested independently.
+ {
+  U raw;std::vector<size_t> cuts,protectedEdges;
+  auto width=[](const U& t){int n=0;for(auto c:t)n+=hg(c)?2:1;return n;};
+  auto left=[&](const U& tail){
+   U p=U"새벽부터 사람들은 오래된 마을을 지나며";
+   while(width(p+U" "+tail)<74)p+=U" 또";
+   return U" "+p+U" "+tail;
+  };
+  auto row=[&](const U& t){raw+=t+U"\n\n";};
+  for(int i=0;i<25;++i){
+   for(int k=0;k<4;++k){row(left(U"기록을"));row(U" 살펴보았다.");}
+   const U l=i%2?U"다":U"가까",r=i%2?U"른":U"운";
+   raw+=left(l);cuts.push_back(raw.size());raw+=U"\n\n "+r+U" 장소를 찾아갔다.\n\n";
+   row(U" 그들은 "+l+r+U" 장소에 표시를 남겼다.");
+   if(i%5==0){
+    for(const auto& pair:std::vector<std::pair<U,U>>{{U"군인",U"들로"},{U"학생",U"에게서"},{U"나무",U"로만"}}){
+     raw+=left(pair.first);cuts.push_back(raw.size());raw+=U"\n\n "+pair.second+U" 보이는 모양을 살펴보았다.\n\n";
+     row(U" 문서에는 "+pair.first+pair.second+U" 기록된 흔적이 남아 있었다.");
+    }
+    for(const auto& pair:std::vector<std::pair<U,U>>{{U"한",U"명"},{U"두",U"마리"}}){
+     raw+=left(pair.first);protectedEdges.push_back(raw.size());raw+=U"\n\n "+pair.second+U" 있었다.\n\n";
+     row(U" 기록에는 "+pair.first+U" "+pair.second+U" 남아 있었다.");
+    }
+    raw+=left(U"갈");protectedEdges.push_back(raw.size());raw+=U"\n\n 수 있는 곳을 확인했다.\n\n";
+    row(U" 그곳은 갈 수 있는 장소였다.");
+    for(const auto& pair:std::vector<std::pair<U,U>>{{U"큰",U"손이었다."},{U"지난",U"지 오래였다."},{U"좋아진",U"게 분명했다."}}){
+     raw+=left(pair.first);protectedEdges.push_back(raw.size());raw+=U"\n\n "+pair.second+U"\n\n";
+    }
+
+    raw+=left(l);protectedEdges.push_back(raw.size());raw+=U"\n\n\n "+r+U" 장소를 찾아갔다.\n\n";
+   }
+  }
+  auto collected=TidyCollectBoundaryEvidence(raw);
+  auto evidence=collected.additional;
+  // Each physical edge is present in the same original-coordinate plan.
+  for(auto p:collected.physical)assert(std::any_of(evidence.begin(),evidence.end(),
+      [&](auto g){return g.a==p.a&&g.b==p.b&&g.space==p.space&&g.breakOnly==p.breakOnly;}));
+  auto has=[&](size_t p){return std::any_of(evidence.begin(),evidence.end(),[&](auto e){return e.a==p&&!e.space;});};
+  for(size_t p:cuts)assert(has(p));
+  for(size_t p:protectedEdges)assert(!has(p));
+  auto verify=[&](const U& result,const std::vector<int>& map){
+   assert(invariant(raw,result)&&map.size()==result.size());
+   for(size_t p:cuts){
+    auto at=std::find(map.begin(),map.end(),int(p-1));
+    assert(at!=map.end()&&at+1!=map.end()&&*(at+1)==int(p+3));
+   }
+  };
+  for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;std::vector<int> map;
+   auto result=TidyProcess(raw,opt,nullptr,&map);verify(result,map);
+   assert(result==TidyProcess(raw,opt,nullptr));
+  }
+  for(auto mode:{Mode::Full,Mode::Smart}){
+   std::vector<int> map;auto result=RestoreDocument(raw,{},mode,nullptr,&map);verify(result,map);
+  }
+ }
+ // Document-internal evidence for unfamiliar (non-dictionary) surface forms.
+ // Exactly two independent unbroken witnesses are sufficient at a verified
+ // margin when both fragments are otherwise not independent words.
+ {
+  U raw;std::vector<size_t> cuts;
+  auto width=[](const U& t){int n=0;for(auto c:t)n+=hg(c)?2:1;return n;};
+  auto row=[&](const U& t){raw+=U" "+t+U"\n\n";};
+  auto wrap=[&](const U& tail,const U& r){
+   U l=U"새벽부터 사람들은 오래된 마을을 지나며";
+   while(width(l+U" "+tail)<75)l+=U" 또";
+   raw+=U" "+l+U" "+tail;cuts.push_back(raw.size());raw+=U"\n\n "+r+U" 길을 지나갔다.\n\n";
+  };
+  for(int i=0;i<55;++i){
+   // Sustained physical margin with independent finished rows.
+   U l=U"새벽부터 사람들은 오래된 마을을 지나며";
+   while(width(l+U" 기록을")<75)l+=U" 또";
+   row(l+U" 기록을");row(U"살펴보았다.");
+   if(i==15||i==35){
+    wrap(U"레프탄",U"티온즈");
+    row(U"그들은 레프탄티온즈 이름을 확인했다.");
+   }
+   if(i%5==0){row(U"표본 레프탄 이름은 따로 기록했다.");row(U"표본 티온즈 이름은 따로 기록했다.");}
+  }
+  auto e=TidyCollectBoundaryEvidence(raw);
+  for(size_t p:cuts)assert(std::any_of(e.physical.begin(),e.physical.end(),
+     [&](auto g){return g.a==p&&!g.space;}));
+  for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;
+   std::vector<int> m;auto result=TidyProcess(raw,opt,nullptr,&m);
+   assert(invariant(raw,result)&&m.size()==result.size());
+   for(size_t p:cuts){auto at=std::find(m.begin(),m.end(),int(p-1));assert(at!=m.end()&&at+1!=m.end()&&*(at+1)==int(p+3));}
+  }
+ }
+ // An incomplete tense-marked syllable survives arbitrary physical
+ // indentation. This evidence is shared by both engines and all paragraph
+ // layout policies, but cannot cross a deliberately wider scene break.
+ {
+  U raw=U"그날 사람들은 오랫동안 소식이 오기를 기다리고 있었   \n      고, 마침내 편지가 도착했다.\n\n";
+  size_t cut=raw.find(U"   \n");
+  auto evidence=TidyCollectBoundaryEvidence(raw);
+  assert(std::any_of(evidence.additional.begin(),evidence.additional.end(),[&](auto g){return g.a==cut&&!g.space&&!g.breakOnly;}));
+  auto check=[&](const U& out){assert(invariant(raw,out)&&out.find(U"있었고,")!=U::npos);};
+  for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;
+   check(TidyProcess(raw,opt,nullptr));
+  }
+  for(auto mode:{Mode::Full,Mode::Smart})check(RestoreDocument(raw,{},mode,nullptr,nullptr));
+  U scene=U"그날 사람들은 오랫동안 소식이 오기를 기다리고 있었\n\n\n고, 마침내 편지가 도착했다.";
+  auto safe=TidyCollectBoundaryEvidence(scene);
+  assert(std::none_of(safe.additional.begin(),safe.additional.end(),[](auto g){return !g.space&&!g.breakOnly;}));
+ }
+ // Existing mixed-layout prose is not evidence of lost paragraph breaks.
+ // The same-mode second pass must preserve the complete layout.
+ {
+  std::mt19937 layoutRng(987);
+  const std::vector<U> words={U"조용히",U"천천히",U"작은",U"길을",U"따라",U"오래된",U"나무를",U"바라보며",U"잠시",U"생각을",U"정리하고",U"주변을",U"살피며"};
+  U clean;
+  for(int i=0;i<32;++i){
+   int sentences=1+layoutRng()%5;
+   for(int j=0;j<sentences;++j){
+    clean+=U"그는";
+    int n=2+layoutRng()%14;
+    for(int k=0;k<n;++k)clean+=U" "+words[layoutRng()%words.size()];
+    clean+=U" 걸었다.\n";
+   }
+   if(i!=31)clean+=U"\n";
+  }
+  for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;
+   auto first=TidyProcess(clean,opt,nullptr);
+   assert(first==clean&&TidyProcess(first,opt,nullptr)==first);
+  }
+  for(auto mode:{Mode::Full,Mode::Smart}){
+   std::vector<int> map;auto first=RestoreDocument(clean,{},mode,nullptr,&map);
+   assert(first==clean&&RestoreDocument(first,{},mode,nullptr,nullptr)==first);
+   assert(map.size()==first.size()&&std::is_sorted(map.begin(),map.end()));
+  }
+ }
+ // Canonical sentence-line output can have sustained single-line groups
+ // and bracketed dialogue. Its source profile must not reinterpret those
+ // groups as missing paragraph gaps on a second pass.
+ {
+  std::mt19937 rng(19);
+  const std::vector<U> words={U"천천히",U"조용히",U"작은",U"길을",U"따라",U"오래된",U"나무를",U"바라보며",U"잠시",U"생각을",U"정리하고",U"주변을",U"살피며"};
+  U clean;
+  for(int i=0;i<520;++i){
+   U line=U"그는";
+   int n=3+rng()%22;
+   for(int k=0;k<n;++k)line+=U" "+words[rng()%words.size()];
+   line+=U" 걸었다.";
+   if(i%3==0)line=U"["+line+U"]";
+   clean+=line+U"\n";
+   if(i>=250&&i<519)clean+=U"\n";
+  }
+  for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.blankMode=blank;
+   std::vector<int> map;
+   auto first=TidyProcess(clean,opt,nullptr,&map);
+   assert(first==clean&&TidyProcess(first,opt,nullptr)==first);
+   assert(map.size()==first.size()&&std::is_sorted(map.begin(),map.end()));
+  }
+ }
+ // A badly torn region must not dictate the formatting of an already
+ // complete sentence-line region elsewhere in the same source.
+ {
+  std::mt19937 rng(123);
+  const std::vector<U> words={U"조용히",U"천천히",U"작은",U"길을",U"따라",U"오래된",U"나무를",U"바라보며",U"잠시",U"생각을",U"정리하고",U"주변을",U"살피며"};
+  U damaged,clean,interior;
+  for(int i=0;i<50;++i)damaged+=U"가\n\n 도\n록\n 서\n\n";
+  for(int i=0;i<100;++i){
+   U row=U"그는";
+   int n=4+rng()%11;
+   for(int j=0;j<n;++j)row+=U" "+words[rng()%words.size()];
+   row+=U" 걸었다.\n";if(i%3==0)row+=U"\n";
+   clean+=row;if(i>=20&&i<80)interior+=row;
+  }
+  U source=damaged+clean+damaged;
+  TidyOptions opt;opt.blankMode=2;
+  auto first=TidyProcess(source,opt,nullptr);
+  assert(invariant(source,first)&&first.find(interior)!=U::npos);
+  assert(TidyProcess(first,opt,nullptr)==first);
  }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }

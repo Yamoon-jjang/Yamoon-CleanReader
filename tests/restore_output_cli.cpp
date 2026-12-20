@@ -11,7 +11,7 @@ int main(int argc,char**argv){
  std::vector<int> map;paragraph_restore::Stats stats;
  auto text=RestoreDocument(s,{},mode,nullptr,&map,&stats);
  auto no=RestoreDocument(s,{},mode,nullptr,nullptr);
- if(stats.rejected||text!=no||!paragraph_restore::invariant(s,text))return 4;
+ if(stats.rejected||text!=no||!restore_fixed::sameText(s,text))return 4;
  if(map.size()!=text.size()||!std::is_sorted(map.begin(),map.end()))return 3;
  for(size_t i=0;i<text.size();++i)if(!paragraph_restore::ws(text[i])&&(map[i]<0||size_t(map[i])>=s.size()||s[map[i]]!=text[i]))return 5;
  std::cout<<cv.to_bytes(text);
