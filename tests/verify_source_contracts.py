@@ -545,4 +545,4 @@ assert (root / ".github/release-notes/v2.7.6.md").exists()
 print("v2.7.6 local grammatical and mixed-language evidence contracts: PASS")
 
 assert (root / ".github/release-notes/v2.8.0.md").exists()
-assert (root / ".github/release-notes/v2.8.1.md").exists()
+assert (root / ".github/release-notes/v2.8.1.pending.md").exists()
