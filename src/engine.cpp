@@ -5427,6 +5427,73 @@ static PhysicalWordBoundary physicalWordBoundary(const S& l,const S& r,const Phy
     return repairStrictCross(l,r)&&(!repairStandaloneShape(l)||!repairStandaloneShape(r))
         ?PhysicalWordBoundary::Join:PhysicalWordBoundary::Unknown;
 }
+// Exact codepoint-column wrapping is distinct from a display-width or
+// word-wrapped document. When the original rows preserve spaces at the
+// cut, the separator itself is recoverable without a language dictionary.
+// Require many exact-width open rows, varied shorter completed rows, and
+// retained word spaces; do not infer this policy from an isolated line.
+static std::vector<mixed_break::Edit> exactCharacterWrap(const S& s){
+    struct Row{size_t a,x,y,b;int lead;bool closed,unit;};
+    std::vector<Row> rows;
+    auto chapterProfile=chapseries::detect(s);
+    int widths[201]={},open=0,completed=0;
+    size_t western=0,eastern=0;
+    for(size_t a=0;a<s.size();){
+        size_t n=s.find(U'\n',a);if(n==S::npos)n=s.size();
+        size_t b=n,x=a,y=b;if(y>a&&s[y-1]==U'\r')--y;b=y;
+        while(x<y&&s[x]==U' ')++x;
+        while(y>x&&s[y-1]==U' ')--y;
+        if(x<y){
+            S t=s.substr(x,y-x);
+            // Tabs, non-ASCII spacing and invisible glyphs have unknown
+            // column widths. Leave their reconstruction to other evidence.
+            bool unit=std::any_of(t.begin(),t.end(),[](C c){
+                return (isWS(c)&&c!=U' ')||isInvisible(c);
+            })||mixed_break::unitRow(t,chapterProfile)||isTableRow(t)||isFieldLine(t)||isDashFramed(t)||
+                continuation_repair::quoteStart(t);
+            bool closed=endKind(t)==2;
+            if(!unit){
+                for(C c:t){western+=isAsciiAlpha(c)||isHangulSyl(c);eastern+=isKanaHan(c);}
+                if(closed)++completed;
+                else {++open;if(b-a<=200)++widths[b-a];}
+            }
+            rows.push_back({a,x,y,b,int(x-a),closed,unit});
+        }
+        a=n==s.size()?n:n+1;
+    }
+    if(rows.size()<24||open<12||completed<8)return {};
+    int width=int(std::max_element(widths+10,widths+201)-widths);
+    if(widths[width]<12||widths[width]*100<open*85||
+       widths[width]*100<int(rows.size())*35)return {};
+    int pad=1,over=0,shortDone=0,closedGaps=0,unitRows=0;
+    bool ends[201]={};int endKinds=0;
+    for(size_t i=0;i<rows.size();++i){
+        auto r=rows[i];unitRows+=r.unit;
+        if(r.unit)continue;
+        pad=std::min(pad,r.lead);over+=r.b-r.a>size_t(width);
+        if(r.closed&&r.b-r.a<size_t(width)){
+            ++shortDone;if(!ends[r.b-r.a]){ends[r.b-r.a]=true;++endKinds;}
+            if(i+1<rows.size()&&std::count(s.begin()+r.y,s.begin()+rows[i+1].x,U'\n')>=2)++closedGaps;
+        }
+    }
+    if(unitRows*100>int(rows.size())*5||over*100>int(rows.size())*2||
+       shortDone<8||shortDone*100<completed*65||endKinds<4||closedGaps<6)return {};
+    std::vector<mixed_break::Edit> out;
+    int actualSpaces=0;
+    for(size_t i=0;i+1<rows.size();++i){
+        const auto& a=rows[i];const auto& b=rows[i+1];
+        if(a.unit||b.unit||a.closed||a.b-a.a!=size_t(width)||b.lead<pad||
+           std::count(s.begin()+a.y,s.begin()+b.x,U'\n')>2)continue;
+        if(!std::all_of(s.begin()+a.y,s.begin()+b.x,[](C c){return c==U' '||c==U'\n'||c==U'\r';}))continue;
+        // Exact slicing retains original spaces on either side. Systematic
+        // one-column padding is not a word separator.
+        bool space=a.y<a.b||b.lead>pad;
+        actualSpaces+=space;
+        out.push_back({a.y,b.x,space?U" ":U"",true});
+    }
+    if(out.size()<12||(western>eastern&&actualSpaces<3))return {};
+    return out;
+}
 // Detect the physical wrapping pattern independently of the requested output paragraph
 // style. A uniformly padded continuation is not evidence of a word space.
 // Require repeated prose-width evidence before crossing a real blank line.
@@ -5654,11 +5721,11 @@ static std::vector<mixed_break::Edit> shortEastChains(const S& s){
 // broken word without inventing a spelling. Use only *unbroken* source rows,
 // with at least two agreeing witnesses and no contrary observed spelling.
 static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
-    constexpr size_t half=6,n=half*2;
+    constexpr size_t half=6;
     constexpr uint64_t base=1000003;
     struct Row{size_t a,b;};
-    struct Evidence{S pattern;int joined=0,spaced=0;bool collision=false;};
-    struct Candidate{size_t a,b;uint64_t key;int nl;bool protect;bool shortPair;};
+    struct Evidence{S pattern;size_t pivot;int joined=0,spaced=0,fullJoined=0,fullSpaced=0,lastJoined=-1,lastSpaced=-1,lastFullJoined=-1,lastFullSpaced=-1;};
+    struct Candidate{size_t a,b,index;int min;bool protect;};
     std::vector<Row> rows;
     chapseries::Series none;
     for(size_t a=0;a<s.size();){
@@ -5671,61 +5738,101 @@ static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
     }
     if(rows.size()<8)return {};
     auto hash=[](const S& t){uint64_t h=0;for(C c:t)h=h*base+uint64_t(c)+1;return h;};
-    auto east=[](C c){return isHangulSyl(c)||isKanaHan(c);};
-    auto context=[&](size_t p,bool backward){
+    auto family=[](C c){return isHangulSyl(c)?1:isKanaHan(c)?2:isAsciiAlpha(c)?3:0;};
+    auto context=[&](size_t p,bool backward,int script){
         S t;int blanks=0;
-        while(t.size()<half&&(backward?p>0:p<s.size())){
+        while(t.size()<10&&(backward?p>0:p<s.size())){
             C c=backward?s[--p]:s[p++];
             if(c==U'\n'){if(++blanks>4)break;continue;}
             if(isWS(c)||isInvisible(c)||c==U'\r')continue;
-            if(!east(c))break;
+            if(family(c)!=script)break;
             blanks=0;t+=c;
         }
         if(backward)std::reverse(t.begin(),t.end());
         return t;
     };
-    std::unordered_map<uint64_t,Evidence> seen;std::vector<Candidate> candidates;
+    std::unordered_map<uint64_t,std::vector<size_t>> seen;
+    std::vector<Evidence> evidence;std::vector<Candidate> candidates;
+    bool lengths[13]={};
     for(size_t i=0;i+1<rows.size();++i){
-        auto a=rows[i],b=rows[i+1];if(!east(s[a.b-1])||!east(s[b.a]))continue;
+        auto a=rows[i],b=rows[i+1];int script=family(s[a.b-1]);
+        if(!script||family(s[b.a])!=script)continue;
         int nl=int(std::count(s.begin()+a.b,s.begin()+b.a,U'\n'));if(nl<1||nl>4)continue;
         S left=visText(s.substr(a.a,a.b-a.a)),right=visText(s.substr(b.a,b.b-b.a));
         if(endKind(left)==2||sentenceTail(left)||continuation_repair::shift(right)||continuation_repair::quoteStart(right)||
            mixed_break::unitRow(left,none)||mixed_break::unitRow(right,none)||isListItemStart(right)||isTableRow(left)||
-           isTableRow(right)||isFieldLine(left)||isFieldLine(right)||isHeading(left,widthOf(left))||isHeading(right,widthOf(right)))continue;
-        S l=context(a.b,true),r=context(b.a,false);
-        if(l.size()!=half||r.size()!=half)continue;
-        S signature=l+r;
-        auto key=hash(signature);auto it=seen.find(key);
-        if(it==seen.end()){
-            if(seen.size()>=16384)continue;
-            seen.emplace(key,Evidence{std::move(signature)});
-        }else if(it->second.pattern!=signature)it->second.collision=true;
-        bool protect=protectedKoreanSpace(repairLast(left),repairFirst(right));
+           isTableRow(right)||isFieldLine(left)||isFieldLine(right))continue;
+        bool heading=isHeading(left,widthOf(left))||isHeading(right,widthOf(right));
+        // A short fragment may look like a heading in isolation. The actual
+        // chapter/list/table gates above still apply; require stronger proof.
+        if(heading&&left.size()>3&&right.size()>3)continue;
+        S l=context(a.b,true,script),r=context(b.a,false,script);
+        if(l.size()<2||r.size()<2)continue;
+        size_t ls=std::min(half,l.size()),rs=std::min(half,r.size());
+        if(ls<half)rs=std::min(12-ls,r.size());
+        if(rs<half)ls=std::min(12-rs,l.size());
+        if(ls+rs<(script==3?10u:7u))continue;
+        bool strict=script==3||ls!=half||rs!=half||heading||nl>=3||(a.b-a.a<3&&b.b-b.a<3);
+        S signature=l.substr(l.size()-ls)+r.substr(0,rs);
+        auto key=hash(signature);
+        if(evidence.size()>=16384&&seen.find(key)==seen.end())continue;
+        auto & indices=seen[key];size_t idx=evidence.size();
+        for(size_t j:indices)if(evidence[j].pattern==signature&&evidence[j].pivot==ls){idx=j;break;}
+        if(idx==evidence.size()){
+            if(evidence.size()>=16384)continue;
+            indices.push_back(idx);lengths[signature.size()]=true;
+            evidence.push_back({std::move(signature),ls});
+        }
+        bool protect=script==1&&protectedKoreanSpace(repairLast(left),repairFirst(right));
         for(size_t p=a.b;p<b.a&&s[p]!=U'\n';++p)if(isWS(s[p]))protect=true;
-        candidates.push_back({a.b,b.a,key,nl,protect,a.b-a.a<3&&b.b-b.a<3});
+        candidates.push_back({a.b,b.a,idx,strict?3:2,protect});
     }
     if(candidates.size()<3)return {};
-    uint64_t power=1;for(size_t k=1;k<n;++k)power*=base;
-    for(const auto& row:rows){
-        S v;std::vector<size_t> pos;
-        for(size_t p=row.a;p<row.b;++p)if(!isWS(s[p])&&!isInvisible(s[p])){v+=s[p];pos.push_back(p);}
-        if(v.size()<n)continue;
+    // A witness's *pivot* must be intact. Surrounding context may contain
+    // line-wrap damage itself; that is not a reason to discard the original
+    // separator. This makes the evidence less dependent on prior cleanup.
+    S v;std::vector<size_t> pos;std::vector<int> rowAt;
+    v.reserve(s.size());pos.reserve(s.size());rowAt.reserve(s.size());
+    for(size_t i=0;i<rows.size();++i){
+        const auto& row=rows[i];
+        for(size_t p=row.a;p<row.b;++p)if(!isWS(s[p])&&!isInvisible(s[p])){
+            v+=s[p];pos.push_back(p);rowAt.push_back(int(i));
+        }
+    }
+    for(size_t n=7;n<=12;++n){
+        if(!lengths[n]||v.size()<n)continue;
+        uint64_t power=1;for(size_t k=1;k<n;++k)power*=base;
         uint64_t h=hash(v.substr(0,n));
         for(size_t start=0;start+n<=v.size();++start){
             auto it=seen.find(h);
-            if(it!=seen.end()&&!it->second.collision&&v.compare(start,n,it->second.pattern)==0){
-                size_t a=pos[start+half-1]+1,b=pos[start+half];bool spaced=false;
+            if(it!=seen.end()&&rowAt[start+n-1]-rowAt[start]<=3)for(size_t j:it->second){
+                auto& e=evidence[j];
+                if(e.pattern.size()!=n||v.compare(start,n,e.pattern)!=0)continue;
+                size_t k=start+e.pivot;
+                if(rowAt[k-1]!=rowAt[k])continue; // never infer a witness's separator
+                size_t a=pos[k-1]+1,b=pos[k];bool spaced=false;
                 for(size_t p=a;p<b;++p)spaced|=isWS(s[p]);
-                int& count=spaced?it->second.spaced:it->second.joined;if(count<3)++count;
+                // Disallow a remote match joined across a scene gap.
+                bool unsafe=false;
+                for(size_t q=start+1;q<start+n;++q)if(rowAt[q-1]!=rowAt[q]&&
+                    std::count(s.begin()+pos[q-1]+1,s.begin()+pos[q],U'\n')>2){unsafe=true;break;}
+                if(unsafe)continue;
+                int row=rowAt[k],& count=spaced?e.spaced:e.joined,& last=spaced?e.lastSpaced:e.lastJoined;
+                if(last!=row){if(count<3)++count;last=row;}
+                if(rowAt[start]==rowAt[start+n-1]){
+                    int& full=spaced?e.fullSpaced:e.fullJoined,& lastFull=spaced?e.lastFullSpaced:e.lastFullJoined;
+                    if(lastFull!=row){if(full<3)++full;lastFull=row;}
+                }
             }
             if(start+n<v.size())h=(h-(uint64_t(v[start])+1)*power)*base+uint64_t(v[start+n])+1;
         }
     }
     std::vector<mixed_break::Edit> out;
     for(const auto& c:candidates){
-        const auto& e=seen.at(c.key);int min=c.nl>=3||c.shortPair?3:2;
-        bool join=!c.protect&&e.joined>=min&&e.spaced==0,space=e.spaced>=min&&e.joined==0;
-        if(!e.collision&&(join||space))out.push_back({c.a,c.b,space?U" ":U"",true});
+        const auto& e=evidence[c.index];
+        bool join=!c.protect&&(e.fullJoined>=c.min||e.joined>=3)&&e.spaced==0;
+        bool space=(e.fullSpaced>=c.min||e.spaced>=3)&&e.joined==0;
+        if(join||space)out.push_back({c.a,c.b,space?U" ":U"",true});
     }
     return out;
 }
@@ -6379,7 +6486,10 @@ TidyBoundaryEvidence TidyCollectBoundaryEvidence(const std::u32string& s){
     auto g=documentForeignLineGaps(s);
     auto ko=shortProgressiveGaps(s);
     g.insert(g.end(),ko.begin(),ko.end());
-    auto physical=exactPhysicalGaps(s);
+    auto witnesses=documentWitnessBreaks(s);
+    g.insert(g.end(),witnesses.begin(),witnesses.end());
+    auto physical=exactCharacterWrap(s);
+    if(physical.empty())physical=exactPhysicalGaps(s);
     result.physical=exportGaps(physical);
     g.insert(g.end(),physical.begin(),physical.end());
     std::stable_sort(g.begin(),g.end(),[](const auto& a,const auto& b){return a.a<b.a;});
@@ -6451,7 +6561,9 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
     // Unlike paragraph formatting, the evidence is common to every output style.
     // The blank/scene options are inactive in original-paragraph mode.
     const bool autoLayout=opt.blankMode==0||opt.splitMode==2;
-    auto physical=paddedProseBreaks(inRaw,opt.splitMode==2||opt.blankMode!=0);
+    auto characterWrap=perm.empty()?exactCharacterWrap(inRaw):std::vector<mixed_break::Edit>{};
+    if(!characterWrap.empty())input.apply(characterWrap);
+    auto physical=characterWrap.empty()?paddedProseBreaks(inRaw,opt.splitMode==2||opt.blankMode!=0):std::vector<mixed_break::Edit>{};
     auto layout=autoLayout?std::move(physical):std::vector<mixed_break::Edit>{};
     auto orderEdges=[](auto& edges,bool exactFirst=false){
         std::stable_sort(edges.begin(),edges.end(),[&](const auto& a,const auto& b){
@@ -6495,9 +6607,13 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
         // layout/word evidence (inserted first) decides the separator.
         orderEdges(layout);
     }
+    // Intact repeated context is independent of the paragraph output style.
+    // Explicit blank policies still protect wider scene gaps.
+    auto witnesses=documentWitnessBreaks(inRaw);
+    for(auto& e:witnesses)if(autoLayout||std::count(inRaw.begin()+e.a,inRaw.begin()+e.b,U'\n')<=2)
+        layout.push_back(std::move(e));
+    if(!witnesses.empty())orderEdges(layout,true);
     if(autoLayout){
-        auto witnesses=documentWitnessBreaks(inRaw);
-        layout.insert(layout.end(),witnesses.begin(),witnesses.end());
         auto structures=structuredFragmentEdges(inRaw);
         layout.insert(layout.end(),structures.begin(),structures.end());
         auto eastChains=shortEastChains(inRaw);
