@@ -221,9 +221,9 @@ before, extra = raw.split(marker, 1)
 assert before.count(b"static std::u32string TidyProcessBase(") == 1
 before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32string TidyProcess(", 1)
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
-# Reviewed local source-layout classification changes only paragraph separator
-# presentation; the dedicated mixed-region test verifies input preservation.
-assert actual == "347c3d63ccc2cdc740547bb850b6c6c64f1105ce", actual
+# Reviewed core also protects distinct vertical box-drawing rows.
+# The local source-layout and symbol-row tests verify these changes.
+assert actual == "e6e068134c1437531055f6568c2a05cd055b4b4b", actual
 assert b"std::vector<char> localSentenceLine(n,0)" in before
 assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra

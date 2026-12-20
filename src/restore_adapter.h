@@ -4,6 +4,7 @@
 #include "engine.h"
 #include "paragraph_restore.h"
 #include "restore_layout.h"
+#include "boundary_settlement.h"
 #include <algorithm>
 #include <vector>
 namespace restore_fixed {
@@ -98,7 +99,7 @@ inline paragraph_restore::Result RestoreUniformPadding(const std::u32string& par
 }
 // A section follows one reconstruction workflow. The caller only assembles
 // independent files and reports offsets; it does not make paragraph decisions.
-inline paragraph_restore::Result RestoreSection(const std::u32string& part,
+inline paragraph_restore::Result RestoreSectionOnce(const std::u32string& part,
                                                 paragraph_restore::Mode mode,bool wantMap){
     using namespace paragraph_restore;
     const bool enabled=mode!=Mode::Off;
@@ -153,6 +154,27 @@ inline paragraph_restore::Result RestoreSection(const std::u32string& part,
         r=formatRecoveredSentences(std::move(r),wantMap);
     }
     return r;
+}
+inline paragraph_restore::Result RestoreSection(const std::u32string& part,
+                                                paragraph_restore::Mode mode,bool wantMap){
+    using namespace paragraph_restore;
+    if(mode==Mode::Off||part.empty()||part.size()>=size_t(INT_MAX))
+        return RestoreSectionOnce(part,mode,wantMap);
+    auto first=RestoreSectionOnce(part,mode,true);
+    if(!first.stats.rejected&&first.text!=part&&boundary_settlement::hasDocumentContext(first.text,ws)){
+        first=boundary_settlement::settle(std::move(first),[&](const Result& prev,Result& next){
+            next=RestoreSectionOnce(prev.text,mode,true);
+            if(next.stats.rejected||!invariant(prev.text,next.text))return false;
+            auto st=next.stats;
+            next=remapRecoveryStage(std::move(next),prev,prev.text,true);
+            if(next.stats.rejected)return false;
+            next.stats=prev.stats;next.stats.edits+=st.edits;next.stats.joined+=st.joined;
+            next.stats.unsupported|=st.unsupported;
+            return true;
+        });
+    }
+    if(!wantMap)first.map.clear();
+    return first;
 }
 inline std::u32string RestoreDocument(const std::u32string& text, const std::vector<size_t>& bounds,
                                       paragraph_restore::Mode mode, TidyReport* report, std::vector<int>* map,
