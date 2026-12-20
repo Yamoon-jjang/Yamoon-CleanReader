@@ -23,8 +23,8 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.8.0-TEST4"' in main
-assert "FILEVERSION 2,8,0,4" in rc and "PRODUCTVERSION 2,8,0,4" in rc and 'VALUE "ProductVersion", "2.8.0-TEST4"' in rc
+assert 'kVersion = L"2.8.0-TEST5"' in main
+assert "FILEVERSION 2,8,0,5" in rc and "PRODUCTVERSION 2,8,0,5" in rc and 'VALUE "ProductVersion", "2.8.0-TEST5"' in rc
 assert "야문 클린리더 v2.8.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
@@ -455,11 +455,12 @@ assert flow_plan.count(b"chapseries::detect(") == 1
 assert witness_plan.count(b"chapseries::detect(") == 1
 assert b"source_witness::collect(inRaw,opt)" in witness_plan
 assert b"source_witness::reconcile(inRaw,witnessed" in witness_plan
-assert b"if(opt.splitMode!=1&&opt.splitMode!=2)return {};" in witness_plan
+assert b"if(opt.splitMode!=1&&opt.splitMode!=2)return {};" not in witness_plan
 assert b"ref.shortProgressiveRepair=false;" in witness_plan
 assert b"source_boundary::collect(inRaw)" in new_plan
-assert b"if(opt.splitMode==1||opt.splitMode==2){\n        auto flow=source_boundary::paragraphFlow(inRaw,opt);" in new_plan
-assert b"if(opt.splitMode==1)flow.clear();" in new_plan
+assert b"auto flow=source_boundary::paragraphFlow(inRaw,opt);" in new_plan
+assert b"if(opt.splitMode==1)flow.clear();" not in new_plan
+assert b"Source recovery is independent of paragraph formatting" in new_plan
 assert b"source_witness::atomicContinuations(inRaw,opt)" in witness_plan
 assert b"source_witness::reconcile(inRaw,atoms" in witness_plan
 assert b"o.splitMode=1;o.blankMode=0;o.shortProgressiveRepair=false;" in witness_plan
