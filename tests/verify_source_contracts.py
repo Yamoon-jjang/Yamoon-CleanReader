@@ -154,7 +154,7 @@ assert "strong >= 2 && strong >= badc * 3 && narr * 6 <= sp" in engine          
 assert (root / "tests/cases/shifted_close_quote/expected.txt").exists()
 assert (root / "tests/cases/stray_quote_glued_dialogue/expected.txt").exists()        # 짝 없는 따옴표가 섞인 보통 글은 그대로
 # v2.5.3: 한 파일 안에서 빈 줄 형식이 크게 바뀌면 그곳에서 나눠 따로 판단 (설정은 전체에 똑같이)
-assert "static std::vector<size_t> styleCuts(" in engine and "if (opt.blankMode == 0) cuts = styleCuts(in);" in engine
+assert "static std::vector<size_t> styleCuts(" in engine and "if (opt.blankMode == 0 && !(context&&context->established())) cuts = styleCuts(in);" in engine
 assert "static const int kStyleRun = 200;" in engine and "if (!ended(big[k - 1]) || !ended(big[k]) || !plain(big[k - 1]) || !plain(big[k])) continue;" in engine
 assert "opt.paraSep == 1 ? 1 : 2" in engine                                            # 이음매도 [문단 사이] 설정대로
 assert (root / "tests/cases/mixed_blank_styles/expected.txt").exists()
@@ -221,7 +221,7 @@ before, extra = raw.split(marker, 1)
 assert before.count(b"static std::u32string TidyProcessBase(") == 1
 before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32string TidyProcess(", 1)
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
-assert actual == "2d50cd0af493383eccd10cce303c0dd404b713e3", actual
+assert actual == "5fd0d10a27c9a30c24ab363eb350853ea9e4f635", actual
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
 assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
 # TEST5: preserve mode does not bypass the narrowly scoped detached-wrapper pass.
