@@ -446,7 +446,7 @@ assert '#include "chapter_series.h"' in engine and '#include "chapter_series.h"'
 assert "inline Series detect(const U& text)" in series and "inline bool endMarker(const U& v0)" in series
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
 assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
-assert extra.count(b"chapseries::detect(") == 5  # 기존 네 곳 + 독립 외국어 절단 경계 검사
+assert extra.count(b"chapseries::detect(") == 6  # 기존 다섯 곳 + 공통 문자폭 절단 경계 검사
 progressive = extra[extra.index(b"static std::vector<mixed_break::Edit> shortProgressiveGaps("):extra.index(b"std::vector<TidyJoin> TidyClauseBreaks(")]
 assert progressive.count(b"chapseries::detect(") == 1
 assert progressive.index(b"if(!out.empty()){") < progressive.index(b"chapseries::detect(")
