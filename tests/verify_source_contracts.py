@@ -486,7 +486,9 @@ assert 'L"YamoonCleanReader.ini"' in main and 'L"restoreMode"' in main
 print("v2.7.0 production release and recovery layout contracts: PASS")
 
 # v2.7.5: retain the explicit option and recovery reference isolation.
-assert "opt.shortProgressiveRepair&&opt.blankMode==0&&opt.splitMode!=2" in engine
+assert "opt.shortProgressiveRepair?shortProgressiveGaps(inRaw)" in engine
+assert "const bool weakAllowed=opt.blankMode==0&&opt.splitMode!=2;" in engine
+assert "return !e.breakOnly||!weakAllowed;" in engine
 assert "if(!progressive.empty()&&!baseReport->listLike)" in engine
 assert engine.count("refOpt.shortProgressiveRepair=false;") == 1
 assert "refOpt.shortProgressiveRepair=false;" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
