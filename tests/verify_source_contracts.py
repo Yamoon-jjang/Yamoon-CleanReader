@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.7.0).
+"""Build-time checks for the current release (v2.8.0).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.7.6"' in main
-assert "FILEVERSION 2,7,6,0" in rc and "PRODUCTVERSION 2,7,6,0" in rc and 'VALUE "ProductVersion", "2.7.6"' in rc
-assert "야문 클린리더 v2.7.6" in manual
+assert 'kVersion = L"2.8.0"' in main
+assert "FILEVERSION 2,8,0,0" in rc and "PRODUCTVERSION 2,8,0,0" in rc and 'VALUE "ProductVersion", "2.8.0"' in rc
+assert "야문 클린리더 v2.8.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -521,3 +521,5 @@ assert "clausePredicateWord" in engine and "shortClauseHead" in engine
 assert "remapRecoveryStage(apply(accepted.text,edits,true),accepted,accepted.text,true)" in recovery
 assert (root / ".github/release-notes/v2.7.6.md").exists()
 print("v2.7.6 local grammatical and mixed-language evidence contracts: PASS")
+
+assert (root / ".github/release-notes/v2.8.0.md").exists()
