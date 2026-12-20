@@ -6933,6 +6933,210 @@ static BoundaryEdits confirmedReferenceEdges(const S& inRaw,const TidyOptions& o
 static S tidyBoundaryOnce(const S& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
     return renderBoundaryPlan(inRaw,opt,rep,outMap,confirmedReferenceEdges(inRaw,opt));
 }
+// One immutable source-boundary plan for the automatic general cleaner.
+// Physical continuity and spelling are deliberately different decisions.
+// The old renderer remains a compatibility baseline: a new decision can
+// only reconcile its own source-coordinate boundary, never its neighbours.
+namespace source_boundary {
+enum class Separator { Unknown, Joined, Spaced };
+struct Decision {
+    size_t a,b;
+    Separator separator;
+    bool strongWord=false;
+};
+struct Row {
+    size_t a,x,y;
+    int pad,columns,korean,words;
+    bool plain,closed,inner;
+};
+struct Probe {
+    size_t index;
+    int margin;
+    bool exact;
+    S left,right;
+};
+static std::vector<Decision> collect(const S& raw) {
+    std::vector<Row> rows;
+    auto series=chapseries::detect(raw);
+    auto view=[&](const Row& r){return raw.substr(r.x,r.y-r.x);};
+    for(size_t a=0;a<raw.size();){
+        size_t b=raw.find(U'\n',a);if(b==S::npos)b=raw.size();
+        size_t x=a,y=b;int pad=0;
+        while(x<y&&raw[x]==U' '){++x;++pad;}
+        while(y>x&&(raw[y-1]==U' '||raw[y-1]==U'\r'))--y;
+        if(x<y){
+            S t=raw.substr(x,y-x);int ko=0,words=0;bool invisible=false;
+            for(C c:t){ko+=isHangulSyl(c);words+=c==U' ';invisible|=isInvisible(c);}
+            // Structural or quoted rows are entrusted to the established
+            // detectors, not inferred from the physical margin alone.
+            bool plain=ko>=3&&!invisible&&t.find_first_of(U"\t\"“”‘’「」『』") == S::npos&&
+                !continuation_repair::structural(t,series)&&!mixed_break::unitRow(t,series)&&
+                !isHeading(t,widthOf(t))&&!isTableRow(t)&&!isFieldLine(t)&&!isListItemStart(t)&&!isDashFramed(t);
+            rows.push_back({a,x,y,pad,widthOf(t)+pad,ko,words,plain,endKind(t)==2,mixed_break::innerEnd(t)});
+        }
+        a=b==raw.size()?b:b+1;
+    }
+    if(rows.size()<3)return {};
+    auto single=[&](size_t i){return i+1<rows.size()&&
+        std::count(raw.begin()+rows[i].y,raw.begin()+rows[i+1].x,U'\n')==1&&
+        std::all_of(raw.begin()+rows[i].y,raw.begin()+rows[i+1].x,[](C c){return c==U' '||c==U'\r'||c==U'\n';});};
+    auto open=[&](size_t i){
+        return i+1<rows.size()&&single(i)&&rows[i].plain&&rows[i+1].plain&&
+            !rows[i].closed&&rows[i].korean>=10&&rows[i].words>=2&&
+            rows[i].columns>=rows[i].pad+20;
+    };
+    std::vector<char> eligible(rows.size(),0);
+    for(size_t i=0;i+1<rows.size();++i)if(open(i))eligible[i]=1;
+    // Learn a region's width from actual original columns. The profile
+    // uses overlapping local windows across paragraph blocks, not a
+    // document-wide count, a fixed width, or literal sample phrases.
+    std::vector<Probe> probes;
+    std::unordered_map<S,int> intact,spaced;
+    for(size_t a=0;a<rows.size();){
+        if(!rows[a].plain){++a;continue;}
+        size_t b=a+1;
+        while(b<rows.size()&&single(b-1)&&rows[b].plain)++b;
+        // Do not flatten an intentional line layout solely because it is
+        // aligned: require a local run with independent prose evidence.
+        int inner=0,grammar=0,edges=0;
+        for(size_t i=a;i+1<b;++i)if(eligible[i]){
+            ++edges;inner+=rows[i].inner;
+            grammar+=continuation_repair::grammatical(view(rows[i]),view(rows[i+1]));
+        }
+        const bool paragraphProof=b-a>=3&&edges>=2&&
+            (inner>=2||(inner>=1&&grammar>=1&&rows[b-1].closed)||
+             (grammar>=2&&rows[b-1].closed));
+        for(size_t i=a;i+1<b;++i){
+            if(!eligible[i])continue;
+            const auto& q=rows[i];const auto& next=rows[i+1];
+            S x=view(q),y=view(next);
+            if(continuation_repair::shift(y)||continuation_repair::quoteStart(y)||
+               continuation_repair::quoteEnd(x)||!isLetterDigit(lastVis(x))&&lastVis(x)!=U','||
+               !isLetterDigit(firstVis(y)))continue;
+            // Physical column evidence is local. Different fixed widths
+            // or other layouts outside this window cannot veto this run.
+            std::map<int,int> widths;
+            int nearInner=0,nearGrammar=0;
+            for(size_t j=i>12?i-12:0;j<std::min(rows.size(),i+13);++j){
+                if(!eligible[j])continue;
+                const auto& w=rows[j];
+                // A recurring base margin, with occasional small padding
+                // variation; a genuine new indentation is not a wrap cue.
+                if(std::abs(w.pad-q.pad)>1)continue;
+                ++widths[w.columns];nearInner+=w.inner;
+                nearGrammar+=continuation_repair::grammatical(view(w),view(rows[j+1]));
+            }
+            int margin=0,peak=0;
+            for(auto h:widths){
+                int tolerance=std::max(2,h.first/16),n=0;
+                for(auto p=widths.lower_bound(h.first-tolerance);p!=widths.end()&&p->first<=h.first;++p)n+=p->second;
+                // Prefer the cluster actually supporting this edge.
+                if(q.columns>h.first+1||q.columns<h.first-tolerance)continue;
+                if(n>peak||(n==peak&&h.first>margin)){peak=n;margin=h.first;}
+            }
+            const bool room=margin&&q.columns>=margin-std::max(2,margin/16);
+            const bool samePad=q.pad==next.pad;
+            const bool strongLocal=paragraphProof&&peak>=3&&room;
+            const bool regional=peak>=5&&room&&(nearInner>=2||nearGrammar>=3)&&
+                rows[b-1].closed&&edges>=1&&samePad&&
+                (inner>=1||continuation_repair::grammatical(x,y));
+            if(!strongLocal&&!regional)continue;
+            // Do not rely on a changed left margin as a word delimiter.
+            // A different indentation can be a new authored paragraph.
+            if(!samePad&&(!paragraphProof||std::abs(next.pad-q.pad)>1))continue;
+            S l=repairLast(x),r=repairFirst(y);
+            if(l.size()+r.size()>20)continue;
+            if(!l.empty()&&!r.empty()){
+                if(intact.size()>=16384)continue;
+                intact.emplace(l,0);intact.emplace(r,0);intact.emplace(l+r,0);
+                spaced.emplace(l+U" "+r,0);
+            }
+            probes.push_back({i,margin,q.columns>=margin-1,std::move(l),std::move(r)});
+        }
+        a=b;
+    }
+    if(probes.empty())return {};
+    // Only competing spellings of candidate edges are indexed. An outer
+    // fragment at a physical line edge cannot vote for itself.
+    for(const auto& row:rows){
+        S t=view(row),prev;bool gap=false;size_t prevStart=0;
+        for(size_t p=0;p<t.size();){
+            if(!isHangulSyl(t[p])){if(isWS(t[p]))gap=true;else{prev.clear();gap=false;}++p;continue;}
+            size_t e=p+1;while(e<t.size()&&isHangulSyl(t[e]))++e;
+            S w=t.substr(p,e-p);
+            if(p&&e<t.size()){
+                auto q=intact.find(w);if(q!=intact.end()&&q->second<10000)++q->second;
+            }
+            if(gap&&!prev.empty()&&prevStart&&e<t.size()){
+                auto q=spaced.find(prev+U" "+w);if(q!=spaced.end()&&q->second<10000)++q->second;
+            }
+            prev=std::move(w);prevStart=p;gap=false;p=e;
+        }
+    }
+    std::vector<Decision> result;
+    for(const auto& p:probes){
+        const auto& a=rows[p.index];const auto& b=rows[p.index+1];
+        const S x=view(a),y=view(b);const S& l=p.left;const S& r=p.right;
+        const bool trailing=a.y<raw.size()&&raw[a.y]==U' ';
+        Separator sep=Separator::Unknown;bool strongWord=false;
+        if(trailing||lastVis(x)==U',')sep=Separator::Spaced;
+        else if(l.empty()||r.empty()){
+            // Separate model for script/number boundaries. Do not guess
+            // at same-script fragments lacking a Korean token analysis.
+            const bool number=isDigit(lastVis(x))!=isDigit(firstVis(y));
+            if(number&&(!l.empty()||!r.empty()))sep=Separator::Spaced;
+        }else{
+            PhysicalWordEvidence ev{intact[l+r],intact[l],intact[r],spaced[l+U" "+r],p.exact,true,false};
+            const auto morphology=physicalWordBoundary(l,r,ev);
+            const bool leftWord=physicalFreeNominal(l)||clausePredicateWord(l);
+            const bool rightWord=physicalFreeNominal(r)||clausePredicateWord(r);
+            const bool combined=repairWordShape(l+r)||clausePredicateWord(l+r);
+            if(morphology==PhysicalWordBoundary::Join&&ev.spaced==0){
+                sep=Separator::Joined;
+                strongWord=ev.intact>0||(!rightWord&&combined)||stemEnding(l,r);
+            }else if(morphology==PhysicalWordBoundary::Space){
+                // A protected grammatical space is not a licence to replace
+                // an existing joined word. Only unresolved newlines use it.
+                sep=Separator::Spaced;
+            }else if(!ev.spaced&&combined&&!leftWord&&!rightWord&&repairStrictCross(l,r)){
+                sep=Separator::Joined;strongWord=true;
+            }else if(ev.spaced||(!combined&&leftWord&&rightWord)||
+                     (!combined&&rightWord&&continuation_repair::grammatical(x,y))){
+                sep=Separator::Spaced;
+            }
+            // Unknown is an actual outcome, never an implicit space.
+        }
+        if(sep!=Separator::Unknown)result.push_back({a.y,b.x,sep,strongWord});
+    }
+    return result;
+}
+static void reconcile(const S& raw,const std::vector<Decision>& plan,S& out,std::vector<int>& map,TidyReport& report){
+    if(plan.empty()||out.size()!=map.size())return;
+    size_t k=0,write=0;
+    for(size_t i=0;i<out.size();){
+        while(k<plan.size()&&int(plan[k].a-1)<map[i])++k;
+        if(k<plan.size()&&int(plan[k].a-1)==map[i]&&out[i]==raw[plan[k].a-1]){
+            const auto& e=plan[k];size_t end=i+1;int lines=0;
+            while(end<out.size()&&(isWS(out[end])||out[end]==U'\n'||out[end]==U'\r')){
+                lines+=out[end]==U'\n';++end;
+            }
+            const bool right=end<out.size()&&map[end]==int(e.b)&&out[end]==raw[e.b];
+            const bool word=e.separator==Separator::Joined;
+            // Never turn an accepted join into a space, consume a blank
+            // paragraph, or touch a character not in this original edge.
+            if(right&&(lines==1||(lines==0&&end>i+1&&word&&e.strongWord))){
+                out[write]=out[i];map[write++]=map[i++];
+                if(!word){out[write]=U' ';map[write++]=int(e.a);}
+                i=end;if(lines){report.joined=true;report.outParas=std::max(0,report.outParas-1);}
+                ++report.spaceFixes;continue;
+            }
+        }
+        out[write]=out[i];map[write++]=map[i++];
+    }
+    out.resize(write);map.resize(write);
+}
+} // namespace source_boundary
+
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
     // Explicit textual transformations and manual spacing are intentionally
     // not idempotent (e.g. user replacement a -> aa). Never replay them.
@@ -6941,6 +7145,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         !opt.fullToHalf&&opt.sceneMode!=1&&opt.replaces.empty()&&opt.regexReplaces.empty()&&
         opt.deleteLines.empty()&&opt.regexDeleteLines.empty();
     if(!automatic||inRaw.empty()||inRaw.size()>=size_t(INT_MAX))return tidyBoundaryOnce(inRaw,opt,rep,outMap);
+    const auto sourcePlan=source_boundary::collect(inRaw);
     struct State{S text;std::vector<int> map;TidyReport report;};
     State first;first.text=tidyBoundaryOnce(inRaw,opt,&first.report,&first.map);
     auto space=[](C c){return isWS(c)||c==U'\n'||c==U'\r';};
@@ -6961,6 +7166,7 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
         };
         first=boundary_settlement::settle(std::move(first),step);
     }
+    source_boundary::reconcile(inRaw,sourcePlan,first.text,first.map,first.report);
     if(rep)*rep=first.report;
     if(outMap)*outMap=std::move(first.map);
     return std::move(first.text);
