@@ -23,8 +23,8 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.8.0"' in main
-assert "FILEVERSION 2,8,0,0" in rc and "PRODUCTVERSION 2,8,0,0" in rc and 'VALUE "ProductVersion", "2.8.0"' in rc
+assert 'kVersion = L"2.8.0-TEST1"' in main
+assert "FILEVERSION 2,8,0,1" in rc and "PRODUCTVERSION 2,8,0,1" in rc and 'VALUE "ProductVersion", "2.8.0-TEST1"' in rc
 assert "야문 클린리더 v2.8.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
