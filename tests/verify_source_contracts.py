@@ -221,7 +221,11 @@ before, extra = raw.split(marker, 1)
 assert before.count(b"static std::u32string TidyProcessBase(") == 1
 before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32string TidyProcess(", 1)
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
-assert actual == "5fd0d10a27c9a30c24ab363eb350853ea9e4f635", actual
+# Reviewed local source-layout classification changes only paragraph separator
+# presentation; the dedicated mixed-region test verifies input preservation.
+assert actual == "347c3d63ccc2cdc740547bb850b6c6c64f1105ce", actual
+assert b"std::vector<char> localSentenceLine(n,0)" in before
+assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
 assert b"if(opt.joinMode!=0||opt.spaceMode!=0" in extra
 # TEST5: preserve mode does not bypass the narrowly scoped detached-wrapper pass.
