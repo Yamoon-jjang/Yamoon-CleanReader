@@ -462,7 +462,7 @@ assert b"if(opt.splitMode!=1&&opt.splitMode!=2)return {};" not in witness_plan
 assert b"if(needReference)ref.ensure();" in witness_plan
 assert b"ref.shortProgressiveRepair=false;" in legacy
 assert b"source_boundary::collect(inRaw)" in new_plan
-assert b"auto flow=source_boundary::paragraphFlow(inRaw,opt);" in new_plan
+assert b"auto flow=source_boundary::paragraphFlow(inRaw,opt,ref);" in new_plan
 assert b"if(opt.splitMode==1)flow.clear();" not in new_plan
 assert b"Source recovery is independent of paragraph formatting" in new_plan
 assert b"formatSentencePieces(" in before and b"formatSentencePieces(" in witness_plan
