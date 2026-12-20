@@ -23,8 +23,8 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.8.0-TEST2"' in main
-assert "FILEVERSION 2,8,0,2" in rc and "PRODUCTVERSION 2,8,0,2" in rc and 'VALUE "ProductVersion", "2.8.0-TEST2"' in rc
+assert 'kVersion = L"2.8.0-TEST3"' in main
+assert "FILEVERSION 2,8,0,3" in rc and "PRODUCTVERSION 2,8,0,3" in rc and 'VALUE "ProductVersion", "2.8.0-TEST3"' in rc
 assert "야문 클린리더 v2.8.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
@@ -450,9 +450,15 @@ legacy, new_plan = extra.split(b"namespace source_boundary {", 1)
 assert legacy.count(b"chapseries::detect(") == 6  # 기존 검사 횟수 유지
 old_plan, flow_plan = new_plan.split(b"static std::vector<Decision> paragraphFlow(", 1)
 assert old_plan.count(b"chapseries::detect(") == 1
+flow_plan, witness_plan = flow_plan.split(b"namespace source_witness {", 1)
 assert flow_plan.count(b"chapseries::detect(") == 1
+assert witness_plan.count(b"chapseries::detect(") == 1
+assert b"source_witness::collect(inRaw,opt)" in witness_plan
+assert b"source_witness::reconcile(inRaw,witnessed" in witness_plan
+assert b"if(opt.splitMode!=1&&opt.splitMode!=2)return {};" in witness_plan
+assert b"ref.shortProgressiveRepair=false;" in witness_plan
 assert b"source_boundary::collect(inRaw)" in new_plan
-assert b"if(opt.splitMode==2){\n        auto flow=source_boundary::paragraphFlow(inRaw,opt);" in flow_plan
+assert b"if(opt.splitMode==2){\n        auto flow=source_boundary::paragraphFlow(inRaw,opt);" in new_plan
 assert b"source_boundary::reconcile(inRaw,sourcePlan" in new_plan
 assert b"ref.splitMode=0;ref.blankMode=0;ref.shortProgressiveRepair=false;" in flow_plan
 progressive = extra[extra.index(b"static std::vector<mixed_break::Edit> shortProgressiveGaps("):extra.index(b"std::vector<TidyJoin> TidyClauseBreaks(")]
