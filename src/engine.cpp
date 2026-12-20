@@ -2236,6 +2236,53 @@ std::vector<TM> splitLongSpeech(const TM& x, int startQ) {
 }
 }  // namespace
 
+// Shared sentence layout; it never decides original paragraph spacing.
+struct SentencePiece {
+    TM x; int kind=0; int gap=0;
+    bool cont=false,soft=false,fromLong=false,speechCont=false,speechEnd=false;
+};
+static std::vector<SentencePiece> formatSentencePieces(std::vector<TM>& units,
+    const S& pv,int startQ,bool initialCont,bool initialSoft,std::vector<TM>& preSp,bool havePre){
+    std::vector<SentencePiece> pieces;
+            // 말줄임표로 끝난 조각("성해비치…… 수년 후……")은 다음 문장과 이어 두고,
+            // 대사 바로 뒤의 짧은 말꼬리("수진이 물었다.")는 대사에 붙임
+            TM cur; bool lastDlg = false; bool pushed = initialCont; bool firstSoft = initialSoft;
+            bool srcLong = pv.size() > 400;  // 작가가 나눈 보통 문단이 아니라 뭉친 글
+            bool westP = true;  // 한글·한자·가나가 없는 문단 (영어·유럽어)
+            for (C c : pv) if (isHangul(c) || isKanaHan(c)) { westP = false; break; }
+            auto endsEllipsis = [](const S& t) {
+                size_t k = t.size();
+                while (k > 0 && (isWS(t[k - 1]) || isInvisible(t[k - 1]))) --k;
+                return k > 0 && (t[k - 1] == 0x2026 || t[k - 1] == 0x2025 || (t[k - 1] == '.' && k >= 2 && t[k - 2] == '.'));
+            };
+            for (size_t ui = 0; ui < units.size(); ++ui) {
+                auto& u = units[ui];
+                std::vector<TM> sp = (ui == 0 && havePre) ? std::move(preSp) : splitLongSpeech(u, ui == 0 ? startQ : 0);
+                if (sp.size() > 1) {  // 긴 대사: 대사 안에서 줄만 바꿈
+                    if (!cur.t.empty()) { SentencePiece q{cur, 0, 0}; q.cont = pushed; q.soft = firstSoft; q.fromLong = srcLong; firstSoft = false; pieces.push_back(q); pushed = true; cur = TM(); }
+                    for (size_t k = 0; k < sp.size(); ++k) {
+                        SentencePiece q{sp[k], 0, 0};
+                        q.cont = k ? true : pushed; q.soft = k == 0 && firstSoft; q.fromLong = srcLong;
+                        q.speechCont = k > 0; q.speechEnd = k + 1 == sp.size();
+                        pieces.push_back(q);
+                    }
+                    firstSoft = false; pushed = true; lastDlg = false;
+                    continue;
+                }
+                bool dlg = isDialogue(u.t);
+                bool sym = isSymbolLine(u.t);
+                bool glue = !cur.t.empty() && !dlg && !sym &&
+                            (!lastDlg && endsEllipsis(cur.t)) && !(westP && isUpperWest(firstVis(u.t)));
+                if (!glue && !cur.t.empty()) { SentencePiece q{cur, 0, 0}; q.cont = pushed; q.soft = firstSoft; q.fromLong = srcLong; firstSoft = false; pieces.push_back(q); pushed = true; cur = TM(); }
+                if (sym) { pieces.push_back({u, 2, 0}); pushed = false; lastDlg = false; continue; }
+                if (!cur.t.empty()) cur.add(U' ', u.first());
+                cur.add(u);
+                lastDlg = dlg;
+            }
+            if (!cur.t.empty()) { SentencePiece q{cur, 0, 0}; q.cont = pushed; q.soft = firstSoft; q.fromLong = srcLong; pieces.push_back(q); }
+    return pieces;
+}
+
 // Source-coordinate joins travel through the existing quote/section maps.
 // The core can consume them only after measuring the original physical lines.
 struct SourceLayoutProfile {
@@ -3785,42 +3832,13 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         // 짧은 글에서 서술 속에 대사가 박힌 문단(줄바꿈이 사라진 줄거리·소개글)은 문장마다 나눔.
         // 말줄임표(…… ...)는 문장 끝으로 보지 않으므로 "성해비치…… 수년 후……" 는 이어짐
         if (sentencePath) {
-            // 말줄임표로 끝난 조각("성해비치…… 수년 후……")은 다음 문장과 이어 두고,
-            // 대사 바로 뒤의 짧은 말꼬리("수진이 물었다.")는 대사에 붙임
-            TM cur; bool lastDlg = false; bool pushed = p.cont; bool firstSoft = p.soft;
-            bool srcLong = pv.size() > 400;  // 작가가 나눈 보통 문단이 아니라 뭉친 글
-            bool westP = true;  // 한글·한자·가나가 없는 문단 (영어·유럽어)
-            for (C c : pv) if (isHangul(c) || isKanaHan(c)) { westP = false; break; }
-            auto endsEllipsis = [](const S& t) {
-                size_t k = t.size();
-                while (k > 0 && (isWS(t[k - 1]) || isInvisible(t[k - 1]))) --k;
-                return k > 0 && (t[k - 1] == 0x2026 || t[k - 1] == 0x2025 || (t[k - 1] == '.' && k >= 2 && t[k - 2] == '.'));
-            };
-            for (size_t ui = 0; ui < units.size(); ++ui) {
-                auto& u = units[ui];
-                std::vector<TM> sp = (ui == 0 && havePre) ? std::move(preSp) : splitLongSpeech(u, ui == 0 ? p.startQ : 0);
-                if (sp.size() > 1) {  // 긴 대사: 대사 안에서 줄만 바꿈
-                    if (!cur.t.empty()) { Para q{cur, 0, 0}; q.cont = pushed; q.soft = firstSoft; q.fromLong = srcLong; firstSoft = false; outP.push_back(q); pushed = true; cur = TM(); }
-                    for (size_t k = 0; k < sp.size(); ++k) {
-                        Para q{sp[k], 0, 0};
-                        q.cont = k ? true : pushed; q.soft = k == 0 && firstSoft; q.fromLong = srcLong;
-                        q.speechCont = k > 0; q.speechEnd = k + 1 == sp.size();
-                        outP.push_back(q);
-                    }
-                    firstSoft = false; pushed = true; lastDlg = false;
-                    continue;
-                }
-                bool dlg = isDialogue(u.t);
-                bool sym = isSymbolLine(u.t);
-                bool glue = !cur.t.empty() && !dlg && !sym &&
-                            (!lastDlg && endsEllipsis(cur.t)) && !(westP && isUpperWest(firstVis(u.t)));
-                if (!glue && !cur.t.empty()) { Para q{cur, 0, 0}; q.cont = pushed; q.soft = firstSoft; q.fromLong = srcLong; firstSoft = false; outP.push_back(q); pushed = true; cur = TM(); }
-                if (sym) { outP.push_back({u, 2, 0}); pushed = false; lastDlg = false; continue; }
-                if (!cur.t.empty()) cur.add(U' ', u.first());
-                cur.add(u);
-                lastDlg = dlg;
+            auto pieces=formatSentencePieces(units,pv,p.startQ,p.cont,p.soft,preSp,havePre);
+            for(auto& piece:pieces){
+                Para q{std::move(piece.x),piece.kind,0};
+                q.cont=piece.cont;q.soft=piece.soft;q.fromLong=piece.fromLong;
+                q.speechCont=piece.speechCont;q.speechEnd=piece.speechEnd;
+                outP.push_back(std::move(q));
             }
-            if (!cur.t.empty()) { Para q{cur, 0, 0}; q.cont = pushed; q.soft = firstSoft; q.fromLong = srcLong; outP.push_back(q); }
             continue;
         }
         // 나누는 기준(longLen)보다 조각은 작게(약 60%): 작가가 쓴 조금 긴 문단은 그대로 두면서,
@@ -8082,6 +8100,112 @@ static std::u32string tidyProcessImpl(const std::u32string& inRaw,const TidyOpti
     return std::move(first.text);
 }
 
+// Final presentation for the user-selected original-paragraph layout.
+// Reuse the exact same sentence units, ellipsis and dialogue formatter as
+// sentence mode. Do not let it create or normalize blank paragraph gaps.
+static void formatPreservedParagraphs(S& text,std::vector<int>& map,const TidyOptions& opt,const TidyReport& report){
+    if(text.empty()||text.size()!=map.size()||report.listLike)return;
+    auto series=chapseries::detect(text);
+    TM result;result.t.reserve(text.size());result.m.reserve(map.size());
+    int carry=0;
+    for(size_t a=0;a<text.size();){
+        size_t b=text.find(U'\n',a);if(b==S::npos)b=text.size();
+        TM row;row.t=text.substr(a,b-a);row.m.assign(map.begin()+a,map.begin()+b);
+        S v=visText(row.t);size_t lead=0;
+        while(lead<row.t.size()&&isWS(row.t[lead]))++lead;
+        S visible=visText(row.t.substr(lead));
+        const bool blank=visible.empty();
+        const bool structure=blank||isSymbolLine(visible)||isHeading(visible,widthOf(visible))||
+            series.match(visible)||chapseries::endMarker(visible)||isTableRow(visible)||isListItemStart(visible)||
+            isDashFramed(visible);
+        if(structure){result.add(row);if(blank)carry=0;}
+        else{
+            TM body=row.sub(lead,row.t.size()-lead);
+            auto units=splitUnits(body,carry);
+            std::vector<TM> preSp;bool havePre=false;
+            if(units.size()==1&&visible.size()>=kLongSpeechKo&&visible.size()<kLongSpeech){
+                preSp=splitLongSpeech(units[0],carry);havePre=true;
+            }
+            if(units.size()<=1&&!(visible.size()>=kLongSpeech||(havePre&&preSp.size()>1)))result.add(row);
+            else{
+                auto pieces=formatSentencePieces(units,visible,carry,false,false,preSp,havePre);
+                if(pieces.size()<=1)result.add(row);
+                else{
+                    for(size_t i=0;i<pieces.size();++i){
+                        auto& piece=pieces[i];
+                        if(i)result.add(U'\n',piece.x.first());
+                        if(lead&&(i==0||opt.indent!=0))result.add(row.sub(0,lead));
+                        result.add(piece.x);
+                    }
+                }
+            }
+            std::vector<char> roles;int endQ=0;encloseRoles(v,carry,roles,endQ);carry=endQ;
+        }
+        if(b<text.size())result.add(U'\n',map[b]);
+        a=b==text.size()?b:b+1;
+    }
+    auto ws=[](C c){return isWS(c)||c==U'\r'||c==U'\n';};
+    if(result.t.size()==result.m.size()&&boundary_settlement::sameContent(text,result.t,ws)){
+        text.swap(result.t);map.swap(result.m);
+    }
+}
+
+// A final sentence layout may expose additional genuine cuts in a heavily
+// fragmented file. Converge only automatic cleanup and keep established
+// paragraph separators: do not normalize the author's paragraph distance.
+static bool preserveParagraphGaps(const S& prev,const S& next){
+    auto ws=[](C c){return isWS(c)||c==U'\r'||c==U'\n';};
+    size_t a=0,b=0;C l=0;
+    while(a<prev.size()||b<next.size()){
+        size_t ga=0,gb=0;
+        while(a<prev.size()&&ws(prev[a]))ga+=prev[a++]==U'\n';
+        while(b<next.size()&&ws(next[b]))gb+=next[b++]==U'\n';
+        C r=a<prev.size()?prev[a]:0;
+        // Leading/trailing blank lines and substantial scene gaps are
+        // original layout. A complete sentence followed by another word
+        // also protects a paragraph; abbreviated numbers can be inline.
+        if(ga!=gb&&((ga>=2&&(!l||!r||ga>8||
+           (isTermChar(l)&&isLetterDigit(r)&&!isDigit(r))))||gb>=2))return false;
+        if(a==prev.size()||b==next.size())return a==prev.size()&&b==next.size();
+        if(prev[a]!=next[b])return false;
+        l=prev[a];++a;++b;
+    }
+    return true;
+}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
-    return tidyProcessImpl(inRaw,opt,rep,outMap,true);
+    if(opt.splitMode!=2||!opt.shortProgressiveRepair||!opt.preserveSentenceLayout||opt.joinMode!=0)
+        return tidyProcessImpl(inRaw,opt,rep,outMap,true);
+    struct State{S text;std::vector<int> map;TidyReport report;};
+    State first;first.text=tidyProcessImpl(inRaw,opt,&first.report,&first.map,true);
+    const size_t linesBefore=std::count(first.text.begin(),first.text.end(),U'\n');
+    formatPreservedParagraphs(first.text,first.map,opt,first.report);
+    const size_t linesAfter=std::count(first.text.begin(),first.text.end(),U'\n');
+    auto space=[](C c){return isWS(c)||c==U'\n'||c==U'\r';};
+    // Never replay explicit textual transformations. A clean layout or
+    // short excerpt is finished by the formatter alone.
+    const bool automatic=opt.spaceMode==0&&opt.collapseSp&&!opt.removeJunk&&!opt.chapNorm&&!opt.titleMark&&
+        !opt.quoteMode&&!opt.ellipsisMode&&!opt.stripHanja&&!opt.fullToHalf&&opt.sceneMode!=1&&
+        opt.replaces.empty()&&opt.regexReplaces.empty()&&opt.deleteLines.empty()&&opt.regexDeleteLines.empty();
+    if(automatic&&first.report.joined&&linesAfter>linesBefore&&
+       boundary_settlement::hasDocumentContext(first.text,space)){
+        auto step=[&](const State& prev,State& next){
+            next.text=tidyProcessImpl(prev.text,opt,&next.report,&next.map,true);
+            formatPreservedParagraphs(next.text,next.map,opt,next.report);
+            if(!preserveParagraphGaps(prev.text,next.text)||next.map.size()!=next.text.size()||
+               prev.map.size()!=prev.text.size())return false;
+            for(size_t i=0;i<next.map.size();++i){
+                int& p=next.map[i];if(p<0||size_t(p)>prev.text.size())return false;
+                if(!space(next.text[i])&&(size_t(p)>=prev.text.size()||prev.text[p]!=next.text[i]))return false;
+                p=size_t(p)==prev.text.size()?int(inRaw.size()):prev.map[p];
+            }
+            auto stage=next.report;next.report=prev.report;
+            next.report.outParas=stage.outParas;next.report.spaceFixes+=stage.spaceFixes;
+            next.report.joined|=stage.joined;next.report.sceneBreaks=stage.sceneBreaks;
+            return true;
+        };
+        first=boundary_settlement::settle(std::move(first),step);
+    }
+    if(rep)*rep=first.report;
+    if(outMap)*outMap=std::move(first.map);
+    return std::move(first.text);
 }
