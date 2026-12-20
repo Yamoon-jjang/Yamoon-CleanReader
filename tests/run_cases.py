@@ -318,6 +318,20 @@ def main():
                 matrix_fails+=1
                 print("[실패] 다국어 혼합 문서:",opts)
         print("중·일·영 일반 정리 및 원문 유지 절단 검사 완료")
+        # General source-atom and local repeated-context regressions.
+        labels = ("⟨雪⟩", "⟦雨⟧", "⦅山⦆", "⦃川⦄", "‹雲›", "《》", "⌊⌋")
+        raw = "\n \n".join("\n".join(label) for label in labels) + "\n\n彼は窓の外を見た。\n"
+        clean = "The old lantern cast a pale light over the narrow hallway."
+        fragments = "\n\n".join([clean] * 3) + "\n\n" + clean.replace(" ", "") + "\n\nOne\n small\n object\n\n lay\n nearby.\n"
+        for opts in (["--mapcheck"], ["--preserve", "--mapcheck"]):
+            got = tidy(exe, raw.encode(), opts).decode()
+            if any(label not in got for label in labels) or solid(got.encode()) != solid(raw.encode()):
+                matrix_fails += 1
+                print("[실패] 원문 대응 괄호 복원", opts)
+            got = tidy(exe, fragments.encode(), opts).decode()
+            if "Theoldlanterncast a pale light over the narrow hallway." not in got or got.count(clean) != 3 or solid(got.encode()) != solid(fragments.encode()):
+                matrix_fails += 1
+                print("[실패] 지역 문맥 공백 복원", opts)
         return 1 if fails or matrix_fails else 0
 
 
