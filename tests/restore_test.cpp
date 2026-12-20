@@ -310,6 +310,14 @@ int main(){
    raw+=left(l);cuts.push_back(raw.size());raw+=U"\n\n "+r+U" 장소를 찾아갔다.\n\n";
    row(U" 그들은 "+l+r+U" 장소에 표시를 남겼다.");
    if(i%5==0){
+    for(const auto& pair:std::vector<std::pair<U,U>>{{U"군인",U"들로"},{U"학생",U"에게서"},{U"나무",U"로만"}}){
+     raw+=left(pair.first);cuts.push_back(raw.size());raw+=U"\n\n "+pair.second+U" 보이는 모양을 살펴보았다.\n\n";
+     row(U" 문서에는 "+pair.first+pair.second+U" 기록된 흔적이 남아 있었다.");
+    }
+    for(const auto& pair:std::vector<std::pair<U,U>>{{U"한",U"명"},{U"두",U"마리"}}){
+     raw+=left(pair.first);protectedEdges.push_back(raw.size());raw+=U"\n\n "+pair.second+U" 있었다.\n\n";
+     row(U" 기록에는 "+pair.first+U" "+pair.second+U" 남아 있었다.");
+    }
     raw+=left(U"갈");protectedEdges.push_back(raw.size());raw+=U"\n\n 수 있는 곳을 확인했다.\n\n";
     row(U" 그곳은 갈 수 있는 장소였다.");
     for(const auto& pair:std::vector<std::pair<U,U>>{{U"큰",U"손이었다."},{U"지난",U"지 오래였다."},{U"좋아진",U"게 분명했다."}}){
@@ -375,6 +383,24 @@ int main(){
    assert(invariant(raw,result)&&m.size()==result.size());
    for(size_t p:cuts){auto at=std::find(m.begin(),m.end(),int(p-1));assert(at!=m.end()&&at+1!=m.end()&&*(at+1)==int(p+3));}
   }
+ }
+ // An incomplete tense-marked syllable survives arbitrary physical
+ // indentation. This evidence is shared by both engines and all paragraph
+ // layout policies, but cannot cross a deliberately wider scene break.
+ {
+  U raw=U"그날 사람들은 오랫동안 소식이 오기를 기다리고 있었   \n      고, 마침내 편지가 도착했다.\n\n";
+  size_t cut=raw.find(U"   \n");
+  auto evidence=TidyCollectBoundaryEvidence(raw);
+  assert(std::any_of(evidence.additional.begin(),evidence.additional.end(),[&](auto g){return g.a==cut&&!g.space&&!g.breakOnly;}));
+  auto check=[&](const U& out){assert(invariant(raw,out)&&out.find(U"있었고,")!=U::npos);};
+  for(int split=0;split<3;++split)for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.splitMode=split;opt.blankMode=blank;
+   check(TidyProcess(raw,opt,nullptr));
+  }
+  for(auto mode:{Mode::Full,Mode::Smart})check(RestoreDocument(raw,{},mode,nullptr,nullptr));
+  U scene=U"그날 사람들은 오랫동안 소식이 오기를 기다리고 있었\n\n\n고, 마침내 편지가 도착했다.";
+  auto safe=TidyCollectBoundaryEvidence(scene);
+  assert(std::none_of(safe.additional.begin(),safe.additional.end(),[](auto g){return !g.space&&!g.breakOnly;}));
  }
  // Existing mixed-layout prose is not evidence of lost paragraph breaks.
  // The same-mode second pass must preserve the complete layout.
