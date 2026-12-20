@@ -5287,7 +5287,7 @@ static bool physicalFreeNominal(const S& w){
 static bool protectedModifierNominal(const S& l,const S& r){
     const int j=int(l.back()-0xac00)%28;
     return (j==4||j==8||l.back()==U'는'||l.back()==U'던')&&
-        (physicalFreeNominal(r)||repairOneOf(r,{U"지",U"게",U"걸",U"거",U"건"}));
+        (physicalFreeNominal(r)||repairOneOf(r,{U"지",U"게",U"걸",U"거",U"건",U"채"}));
 }
 // The existing stem/inflection parser is shared with short-clause analysis.
 static bool stemEnding(const S&,const S&);
@@ -5304,9 +5304,14 @@ struct PhysicalWordEvidence {
 // learned from text already altered by either engine.
 static PhysicalWordBoundary physicalWordBoundary(const S& l,const S& r,const PhysicalWordEvidence& e){
     if(l.empty()||r.empty())return PhysicalWordBoundary::Unknown;
-    if(e.trailing||e.spaced||protectedKoreanSpace(l,r)||protectedModifierNominal(l,r))
-        return PhysicalWordBoundary::Space;
+    if(e.trailing||e.spaced||protectedKoreanSpace(l,r))return PhysicalWordBoundary::Space;
     const S w=l+r;
+    // A final consonant alone cannot distinguish a noun from an adnominal.
+    // Override the protective ambiguity only for an independently observed
+    // nominal compound with a confirmed lexical noun on the left.
+    const bool nounCompound=e.exactMargin&&e.intact>=2&&(repairWordShape(w)&1)&&
+        repairIndependent(l)&&(l.size()==1||(repairWordShape(l)&1));
+    if(protectedModifierNominal(l,r)&&!nounCompound)return PhysicalWordBoundary::Space;
     const bool leftFree=physicalFreeNominal(l),rightFree=physicalFreeNominal(r);
     if(e.intact>=3&&e.intact>=3*std::min(e.left,e.right)+3)
         return PhysicalWordBoundary::Join;
@@ -5314,6 +5319,14 @@ static PhysicalWordBoundary physicalWordBoundary(const S& l,const S& r,const Phy
     // frequent the two fragments are as words on their own.
     if(e.intact>=2&&(repairWordShape(w)||repairIndependent(w)||clausePredicateWord(w))&&
        (e.exactMargin||!leftFree||!rightFree))
+        return PhysicalWordBoundary::Join;
+    // Learn unknown names and inflections from intact tokens, not from
+    // a title-specific lexicon. A competing observed spacing is a veto;
+    // a rare/non-independent fragment must corroborate the joint witness.
+    if(e.exactMargin&&e.intact>=1&&
+       ((!e.left&&!e.right&&!leftFree&&!rightFree)||
+        (e.intact>=2&&!leftFree&&!rightFree)||
+        (e.intact>=3&&((!leftFree&&e.left<=1)||(!rightFree&&e.right<=1)))))
         return PhysicalWordBoundary::Join;
     if(repairStrictCross(l,r)&&(e.intact>=1||(!repairIndependent(l)&&!repairIndependent(r)))&&
        (!e.left||!e.right))return PhysicalWordBoundary::Join;
@@ -5327,9 +5340,12 @@ static PhysicalWordBoundary physicalWordBoundary(const S& l,const S& r,const Phy
     if(!rightFree&&stemEnding(l,r))return PhysicalWordBoundary::Join;
     // Finite predicates can take a continuation ending; the preceding
     // apparent sentence end is not itself a hard boundary.
-    if(!rightFree&&l.back()==U'다'&&clausePredicateWord(l)&&
+    const bool finite=l.back()==U'다'&&(clausePredicateWord(l)||
+        (l.size()>=2&&(l[l.size()-2]==U'겠'||l[l.size()-2]==U'였'||l[l.size()-2]==U'었'||l[l.size()-2]==U'았'||(l[l.size()-2]-0xac00)%28==20)));
+    if(!rightFree&&finite&&
        (repairVerbTail(U"다"+r)||r==U"고"||r==U"면"||r==U"던"||r==U"니"||
-        (repairStarts(r,U"는")&&repairStandaloneShape(r.substr(1)))))
+        (repairStarts(r,U"는")&&(repairStandaloneShape(r.substr(1))||
+          repairOneOf(r.substr(1),{U"걸",U"게",U"거",U"건"})))))
         return PhysicalWordBoundary::Join;
     if(repairNominalTail(r)&&repairBoundEnding(l,r,false,true)){
         if(r==U"이"||r==U"가"){
@@ -5461,16 +5477,24 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
     for(size_t i=0;i+1<rows.size();++i)if(candidates[i]||measured[i]){
         const auto&a=rows[i];const auto&b=rows[i+1];const auto& l=edges[i].l;const auto& r=edges[i].r;
         bool trailing=false;for(size_t p=a.y;p<b.a&&s[p]!=U'\n';++p)trailing|=isWS(s[p]);
-        bool witnessed=false;
-        if(measured[i]&&!trailing&&!l.empty()&&!r.empty()&&!protectedKoreanSpace(l,r)&&
-           std::all_of(s.begin()+a.y,s.begin()+b.x,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';})){
-            const PhysicalWordEvidence evidence{intact[l+r],intact[l],intact[r],spaced[l+U" "+r],
-                a.w>=width-1,a.w>=width-3,trailing};
-            witnessed=!continuation_repair::structural(view(i),series)&&
-                !continuation_repair::structural(view(i+1),series)&&
-                physicalWordBoundary(l,r,evidence)==PhysicalWordBoundary::Join;
+        const bool cleanGap=std::all_of(s.begin()+a.y,s.begin()+b.x,[](C c){
+            return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';});
+        const S x=view(i),y=view(i+1);
+        const bool structured=continuation_repair::structural(x,series)||
+            continuation_repair::structural(y,series)||continuation_repair::shift(y);
+        const PhysicalWordEvidence evidence{intact[l+r],intact[l],intact[r],spaced[l+U" "+r],
+            a.w>=width-1,a.w>=width-3,trailing};
+        const auto word=measured[i]&&cleanGap&&!structured
+            ?physicalWordBoundary(l,r,evidence):PhysicalWordBoundary::Unknown;
+        if(word==PhysicalWordBoundary::Join){out.push_back({a.y,b.x,U"",true,false});continue;}
+        // A weak sentence-ending shape is not a hard boundary. Grammar
+        // independently proves a continuation; the word classifier still
+        // decides that the space must be retained.
+        if(measured[i]&&!candidates[i]&&cleanGap&&!structured&&!l.empty()&&!r.empty()&&
+           !repairStrictCross(l,r)&&continuation_repair::grammatical(x,y)&&
+           (word==PhysicalWordBoundary::Space||physicalFreeNominal(r))){
+            out.push_back({a.y,b.x,U" ",true,true});continue;
         }
-        if(witnessed){out.push_back({a.y,b.x,U"",true,false});continue;}
         if(!candidates[i])continue;
         bool attach=punctuation[i];
         if(!l.empty()&&!r.empty()&&!protectedKoreanSpace(l,r)){
@@ -5502,7 +5526,9 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
             const bool structural=continuation_repair::structural(x,series)||
                 continuation_repair::structural(y,series)||continuation_repair::shift(y);
             const bool tail=endKind(y)==2||b.w>=width-4;
-            const bool physical=a.open&&a.w>=width-3&&tail&&!structural;
+            const bool wordFit=a.w>=width-5&&a.w+1+widthOf(r)>width&&
+                physicalFreeNominal(l)&&physicalFreeNominal(r);
+            const bool physical=a.open&&(a.w>=width-3||wordFit)&&tail&&!structural;
             const bool syntax=!structural&&continuation_repair::grammatical(x,y)&&
                 (trailing||spaced[l+U" "+r]>0||
                  (repairStandaloneShape(l)&&repairStandaloneShape(r)));
