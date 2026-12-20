@@ -32,7 +32,9 @@ def build(td):
     return exe
 
 
-def tidy(exe, data, opts=()):
+def tidy(exe, data, opts=(), legacy_preserve=True):
+    # Historical fixtures check original recovery without the NEW sentence presentation.
+    opts = ["--legacy-preserve" if legacy_preserve and o == "--preserve" else o for o in opts]
     return subprocess.run([str(exe), *opts], input=data, capture_output=True, check=True, timeout=120).stdout
 
 
@@ -350,6 +352,25 @@ def main():
             if got != expected or (opts and tidy(exe, got.encode(), opts+["--mapcheck"]).decode() != got):
                 matrix_fails += 1
                 print("[실패] 공통 줄끊김 복원 및 문단 형식 분리", opts)
+        # NEW user contract: blank paragraph gaps are unchanged and every
+        # repaired paragraph uses the same sentence layout as sentence mode.
+        # 101 LF characters means exactly 100 empty lines between paragraphs.
+        raw = ("연구원들은 오래된 장비의 배\n터리를 교체했다. 기록을 작성했다." + "\n"*101
+               + "두 번째 연구원은 관측표를 살폈다. 숫자를 기록했다.\n\n\n")
+        want = ("연구원들은 오래된 장비의 배터리를 교체했다.\n기록을 작성했다." + "\n"*101
+                + "두 번째 연구원은 관측표를 살폈다.\n숫자를 기록했다.\n\n\n")
+        for blank, para, scene in itertools.product(range(3), range(2), range(3)):
+            opts = ["--preserve", "--mapcheck"] + ["--"+k+str(v) for k,v in
+                    zip(("blank","parasep","scene"),(blank,para,scene)) if v]
+            got = tidy(exe, raw.encode(), opts, legacy_preserve=False)
+            if got.decode() != want or tidy(exe, got, opts, legacy_preserve=False) != got:
+                matrix_fails += 1
+                print("[실패] 원문 문단 간격 100줄과 내부 문장 개행",opts)
+        got = tidy(exe, raw.encode(), ["--preserve","--mapcheck"], legacy_preserve=False)
+        if solid(got) != solid(raw.encode()):
+            matrix_fails += 1
+            print("[실패] 원문 문자 보존")
+        print("100 empty lines and sentence formatting: 18 new option combinations")
         return 1 if fails or matrix_fails else 0
 
 
