@@ -23,8 +23,8 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.8.1"' in main
-assert "FILEVERSION 2,8,1,0" in rc and "PRODUCTVERSION 2,8,1,0" in rc and 'VALUE "ProductVersion", "2.8.1"' in rc
+assert 'kVersion = L"2.8.1-TEST7"' in main
+assert "FILEVERSION 2,8,1,0" in rc and "PRODUCTVERSION 2,8,1,0" in rc and 'VALUE "ProductVersion", "2.8.1-TEST7"' in rc
 assert "야문 클린리더 v2.8.1" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
@@ -223,7 +223,7 @@ before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32str
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 # Reviewed core also protects distinct vertical box-drawing rows.
 # The local source-layout and symbol-row tests verify these changes.
-assert actual == "90f0d6057b3f8c73457766167ddb079877823bda", actual
+assert actual == "d24f3b647b010b061eaf9af4b63e2e6fb97f4d3e", actual
 assert b"std::vector<char> localSentenceLine(n,0)" in before
 assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
@@ -237,8 +237,11 @@ assert b"fixDetachedWrappers(inRaw,perm)" in wrapper
 assert b"context->match(lines[i-1],lines[i])" in before
 assert b"return newline?(opt.splitMode==2||g->exact):(!g->breakOnly&&!wantSpace&&space);" in extra
 assert b"(*m)[end]!=int(g->b)||out[end]!=inRaw[g->b]" in extra
-assert b"renderBoundaryPlan(inRaw,refOpt,nullptr,&refMap,{})" in extra
-assert b"reference=renderBoundaryPlan" in extra
+assert b"renderBoundaryPlan(raw,ref,nullptr,&map,{},&evidence)" in extra
+assert b"text=renderBoundaryPlan" in extra
+assert b"if(ready)return;" in extra
+assert b"regularParagraphLayout(inRaw)" in extra
+assert b"if(repeat&&finish" in extra
 assert extra.count(b"renderBoundaryPlan(")==3  # definition, reference, public entry; never recursive
 assert extra.count(b"physicalFinal.begin(),physicalFinal.end()") == 1
 assert b"size_t primary=0,fallback=0,write=0;" in extra
