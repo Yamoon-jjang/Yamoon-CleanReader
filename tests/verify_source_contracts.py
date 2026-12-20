@@ -456,10 +456,11 @@ assert old_plan.count(b"chapseries::detect(") == 1
 flow_plan, witness_plan = flow_plan.split(b"namespace source_witness {", 1)
 assert flow_plan.count(b"chapseries::detect(") == 1
 assert witness_plan.count(b"chapseries::detect(") == 2  # final layout also protects chapter rows
-assert b"source_witness::collect(inRaw,opt)" in witness_plan
+assert b"source_witness::collect(inRaw,opt,ref)" in witness_plan
 assert b"source_witness::reconcile(inRaw,witnessed" in witness_plan
 assert b"if(opt.splitMode!=1&&opt.splitMode!=2)return {};" not in witness_plan
-assert b"ref.shortProgressiveRepair=false;" in witness_plan
+assert b"if(needReference)ref.ensure();" in witness_plan
+assert b"ref.shortProgressiveRepair=false;" in legacy
 assert b"source_boundary::collect(inRaw)" in new_plan
 assert b"auto flow=source_boundary::paragraphFlow(inRaw,opt);" in new_plan
 assert b"if(opt.splitMode==1)flow.clear();" not in new_plan
@@ -467,11 +468,12 @@ assert b"Source recovery is independent of paragraph formatting" in new_plan
 assert b"formatSentencePieces(" in before and b"formatSentencePieces(" in witness_plan
 assert b"formatPreservedParagraphs(first.text,first.map,opt,first.report)" in witness_plan
 assert b"preserveParagraphGaps(prev.text,next.text)" in witness_plan
-assert b"source_witness::atomicContinuations(inRaw,opt)" in witness_plan
+assert b"source_witness::atomicContinuations(inRaw,opt,ref)" in witness_plan
 assert b"source_witness::reconcile(inRaw,atoms" in witness_plan
 assert b"o.splitMode=1;o.blankMode=0;o.shortProgressiveRepair=false;" in witness_plan
 assert b"source_boundary::reconcile(inRaw,sourcePlan" in new_plan
-assert b"ref.splitMode=0;ref.blankMode=0;ref.shortProgressiveRepair=false;" in flow_plan
+assert b"ref.ensure();" in flow_plan
+assert b"ref.blankMode=0;ref.splitMode=0;ref.shortProgressiveRepair=false;" in legacy
 progressive = extra[extra.index(b"static std::vector<mixed_break::Edit> shortProgressiveGaps("):extra.index(b"std::vector<TidyJoin> TidyClauseBreaks(")]
 assert progressive.count(b"chapseries::detect(") == 1
 assert progressive.index(b"if(!out.empty()){") < progressive.index(b"chapseries::detect(")
@@ -515,11 +517,11 @@ assert 'L"YamoonCleanReader.ini"' in main and 'L"restoreMode"' in main
 print("v2.7.0 production release and recovery layout contracts: PASS")
 
 # v2.7.5: retain the explicit option and recovery reference isolation.
-assert "opt.shortProgressiveRepair?shortProgressiveGaps(inRaw)" in engine
+assert "opt.shortProgressiveRepair?evidenceValue(ev.progressive,[&]{return shortProgressiveGaps(inRaw);})" in engine
 assert "const bool weakAllowed=opt.blankMode==0&&opt.splitMode!=2;" in engine
 assert "return !e.breakOnly||!weakAllowed;" in engine
 assert "if(!progressive.empty()&&!baseReport->listLike)" in engine
-assert engine.count("refOpt.shortProgressiveRepair=false;") == 1
+assert engine.count("ref.shortProgressiveRepair=false;") == 1
 assert "refOpt.shortProgressiveRepair=false;" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
 assert (root / ".github/release-notes/v2.7.5.md").exists()
 print("v2.7.5 progressive auxiliary correction isolation contracts: PASS")
