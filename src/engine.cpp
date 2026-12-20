@@ -7291,6 +7291,7 @@ static std::vector<Decision> paragraphFlow(const S& raw,const TidyOptions& opt){
             nl|=text[q]==U'\n';sp|=isWS(text[q]);++q;
         }
         if(!nl&&q<text.size()&&map[q]==int(b)&&text[q]==raw[b]){
+            bool newWordProof=false;
             // Reference layout alone is not a spelling oracle. For a
             // proved source cut, independently validate productive grammar
             // and lexical shape before accepting a fallback space.
@@ -7326,10 +7327,28 @@ static std::vector<Decision> paragraphFlow(const S& raw,const TidyOptions& opt){
                     // crossing the cut, not simply end in a common suffix.
                     bool predicate=clausePredicateWord(l+r)&&!clausePredicateWord(l)&&
                         !physicalFreeNominal(r)&&!physicalFreeNominal(l+r);
-                    if(!e.spaced&&(attached||adnominal||particle||rootWitness||predicate))sp=false;
+                    // Productive nominal derivation (-적, -하-) and an
+                    // intact case-inflected nominal crossing a one-syllable
+                    // fragment. The source cut is already validated by the
+                    // local paragraph model and competing intact spaces veto.
+                    bool suffix=false;
+                    if((repairLex(l)&1)&&l.size()>=2&&!clausePredicateWord(l)){
+                        bool adverb=r.size()>1&&r.front()==U'하'&&clausePredicateTail(r.substr(1))&&
+                            (repairWordShape(l+r)&2);
+                        bool attributive=r==U"적"&&n<rr.size()&&(isDigit(rr[n])||(repairLex(next)&1));
+                        suffix=adverb||attributive;
+                    }
+                    bool splitNominal=false;
+                    if(l.size()==1&&e.intact>=2&&(repairWordShape(l+r)&1)&&!next.empty()&&(repairLex(next)&1)){
+                        size_t end=a-l.size();while(end&&raw[end-1]==U' ')--end;
+                        S prev=repairLast(raw.substr(end>20?end-20:0,std::min<size_t>(end,20)));
+                        splitNominal=(repairLex(prev)&1)&&!clausePredicateWord(prev)&&physicalNominalCross(l,r,e);
+                    }
+                    newWordProof=!e.spaced&&(suffix||splitNominal);
+                    if(!e.spaced&&(attached||adnominal||particle||rootWitness||predicate||suffix||splitNominal))sp=false;
                 }
             }
-            result.push_back({a,b,sp?Separator::Spaced:Separator::Joined,false});
+            result.push_back({a,b,sp?Separator::Spaced:Separator::Joined,newWordProof});
         }
         ++k;
     }
@@ -7474,9 +7493,15 @@ static std::vector<Decision> collect(const S& raw,const TidyOptions& opt){
             size_t j=i-1;while(j&&isAsciiAlpha(solid[j-1])&&edges[j].empty)--j;
             abbreviation=i-1-j<=3&&i+1<solid.size()&&solid[i+1]==U'.'&&edges[i+1].empty;
         }
-        const bool inlinePunct=decimal||latinPunct||abbreviation;
+        bool abbreviatedNumber=false;
+        if(l==U'.'&&i>=2&&isAsciiAlpha(solid[i-2])&&isDigit(r)){
+            size_t j=i-1;while(j&&isAsciiAlpha(solid[j-1])&&edges[j].empty)--j;
+            abbreviatedNumber=i-1-j<=5&&i-1-j>=1;
+        }
+        const bool punctuationTail=l==U'.'&&i>=2&&isAsciiAlpha(solid[i-2])&&S(U",;:").find(r)!=S::npos;
+        const bool inlinePunct=decimal||latinPunct||abbreviation||(damage&&punctuationTail);
         if(!letter(l)&&!letter(r)&&!inlinePunct)continue;
-        if(sentenceEnd(l)&&!inlinePunct&&!closing(r))continue;
+        if(sentenceEnd(l)&&!inlinePunct&&!closing(r)&&!(damage&&abbreviatedNumber))continue;
         if(!letter(l)&&!opening(l)&&!closing(l)&&!tokenPunct(l))continue;
         if(!letter(r)&&!closing(r)&&!opening(r)&&!tokenPunct(r))continue;
         // Do not merge independent quoted lines, headings, or decorated
@@ -7520,10 +7545,11 @@ static std::vector<Decision> collect(const S& raw,const TidyOptions& opt){
                 if(join){
                     if(!protectedKoreanSpace(a,b)&&(compatible(l,r)||inlinePunct||
                        (damage&&(closing(r)||opening(l)))))sep=Separator::Joined;
-                }else if(damage&&!sentenceEnd(l)&&!closing(r))sep=Separator::Spaced;
+                }else if(damage&&(!sentenceEnd(l)||abbreviatedNumber)&&!closing(r))sep=Separator::Spaced;
             }
         }
         if(sep!=Separator::Unknown){proposals.push_back({i,sep,false});continue;}
+        if(punctuationTail&&damage){proposals.push_back({i,Separator::Joined,false});continue;}
         // For a genuinely unique broken text, accept the independently
         // rendered continuation only inside a dense local damage zone.
         // Do not infer it from a paragraph-wide mode or from a sample.
@@ -7637,6 +7663,199 @@ static std::vector<Decision> collect(const S& raw,const TidyOptions& opt){
     result.erase(std::unique(result.begin(),result.end(),[](const auto& a,const auto& b){return a.a==b.a;}),result.end());
     return result;
 }
+// Shared structural evidence, restricted to original source gaps. Balanced
+// labels and the interior of a broken quotation are not paragraph units.
+// For the remaining dense fragments, require the independent sentence
+// renderer to confirm the very same two source anchors. Its line layout is
+// never copied; standalone headings, record rows and sentence ends survive.
+static std::vector<Decision> atomicContinuations(const S& raw,const TidyOptions& opt){
+    if(opt.splitMode!=1&&opt.splitMode!=2)return {};
+    struct G{size_t a,b;int nl;};
+    S compact;std::vector<G> edges;std::vector<size_t> cuts;
+    compact.reserve(raw.size());edges.reserve(raw.size());
+    size_t prev=0;int nl=0;
+    for(size_t p=0;p<raw.size();++p){
+        if(ws(raw[p])){nl+=raw[p]==U'\n';continue;}
+        if(nl&&!compact.empty())cuts.push_back(compact.size());
+        compact+=raw[p];edges.push_back({prev,p,nl});prev=p+1;nl=0;
+    }
+    if(cuts.size()<4)return {};
+    std::vector<unsigned char> region(compact.size(),0);
+    size_t lo=0,hi=0;int shortCuts=0,blankCuts=0;bool any=false;
+    for(size_t i=0;i<compact.size();++i){
+        while(hi<cuts.size()&&cuts[hi]<=i+48){
+            blankCuts+=edges[cuts[hi]].nl>1;
+            if(hi>lo&&cuts[hi]-cuts[hi-1]<=12)++shortCuts;
+            ++hi;
+        }
+        while(lo<hi&&cuts[lo]+48<i){
+            blankCuts-=edges[cuts[lo]].nl>1;
+            if(lo+1<hi&&cuts[lo+1]-cuts[lo]<=12)--shortCuts;
+            ++lo;
+        }
+        region[i]=hi-lo>=5&&shortCuts>=3&&(blankCuts>=1||shortCuts>=5);any|=region[i]!=0;
+    }
+    if(!any)return {};
+    auto dense=[&](size_t i){return i<region.size()&&region[i]!=0;};
+    auto pair=[](C c){
+        const S o=U"([{（［｛【〔〖〘〚〈《＜«‹「『⟦⟨⦅⦃〝⌈⌊“‘";
+        // Keep the pairs explicit and positionally aligned.
+        static const S closer=U")]}）］｝】〕〗〙〛〉》＞»›」』⟧⟩⦆⦄〟⌉⌋”’";
+        auto p=o.find(c);return p==S::npos?C(0):closer[p];
+    };
+    std::vector<unsigned char> scope(compact.size(),0);
+    for(size_t i=0;i<compact.size();++i){
+        C close=pair(compact[i]);if(!close||!dense(i))continue;
+        bool quote=S(U"“‘「『").find(compact[i])!=S::npos;
+        S stack(1,close);bool safe=true,onlyLabel=true;size_t count=0;int breaks=0,blanks=0;
+        size_t max=std::min(compact.size(),i+(quote?220:64));
+        for(size_t j=i+1;j<max;++j){
+            C c=compact[j];breaks+=edges[j].nl>0;blanks+=edges[j].nl>1;
+            if(isInvisible(c)||c==U'|'||c==U'='||c==U'\\'){safe=false;break;}
+            if(c==stack.back()){
+                stack.pop_back();if(!stack.empty())continue;
+                bool label=onlyLabel&&count<=24&&breaks>=1&&
+                    (edges[i+1].nl||edges[j].nl);
+                bool utterance=quote&&breaks>=3&&(blanks||breaks>=5);
+                if(safe&&(label||utterance))for(size_t k=i+1;k<=j;++k){
+                    if(label&&(pair(compact[k-1])||compact[k]==c||
+                       pair(compact[k])||detachedCloser(compact[k-1])||detachedCloser(compact[k])))
+                        scope[k]=2;
+                    else if(label&&isKanaHan(compact[k-1])&&isKanaHan(compact[k]))scope[k]=2;
+                    else if(utterance)scope[k]=std::max<unsigned char>(scope[k],1);
+                }
+                break;
+            }
+            if(C e=pair(c)){if(stack.size()>=8){safe=false;break;}stack+=e;continue;}
+            if(c!=U'\''&&c!=U'’'&&(detachedCloser(c)||S(U"⟧⟩⦆⦄〟⌉⌋”").find(c)!=S::npos)){safe=false;break;}
+            ++count;
+            if(!isKanaHan(c)&&!isHangulSyl(c)&&!isDigit(c))onlyLabel=false;
+            if(!quote&&!onlyLabel)break;
+        }
+    }
+    struct Want{size_t i;bool exact,quote;};std::vector<Want> wanted;
+    for(size_t k=0;k<cuts.size();++k){
+        size_t i=cuts[k];auto e=edges[i];C l=compact[i-1],r=compact[i];
+        if(e.nl>1&&opt.blankMode!=0)continue;
+        if(isInvisible(l)||isInvisible(r))continue;
+        if(scope[i]==2){wanted.push_back({i,true,false});continue;}
+        if(scope[i]==1&&isHangulSyl(l)&&isHangulSyl(r)){
+            S a=repairLast(raw.substr(e.a>24?e.a-24:0,std::min<size_t>(e.a,24)));
+            S b=repairFirst(raw.substr(e.b,std::min<size_t>(raw.size()-e.b,24)));
+            if(!a.empty()&&!b.empty()&&!protectedKoreanSpace(a,b)&&!physicalFreeNominal(b)&&
+               !repairVerbStem(a)&&repairVerbStem(a+b)){
+                wanted.push_back({i,true,false});continue;
+            }
+        }
+        if(opt.splitMode!=2||!dense(i))continue;
+        size_t a=k?cuts[k-1]:0,b=k+1<cuts.size()?cuts[k+1]:compact.size();
+        if(i-a>64||b-i>64||std::min(i-a,b-i)>20)continue;
+        bool inlineToken=(isDigit(l)&&r==U'.'&&i+1<compact.size()&&isDigit(compact[i+1]))||
+            (l==U'.'&&i>=2&&isDigit(compact[i-2])&&isDigit(r))||
+            (l==U'.'&&i>=2&&isAsciiAlpha(compact[i-2])&&isAsciiAlpha(r)&&i+1<compact.size()&&compact[i+1]==U'.');
+        bool punctuation=S(U",，、;；:：”’」』）)]】〕〉》").find(r)!=S::npos;
+        bool body=(compatible(l,r)||(letter(l)&&punctuation)||(opening(l)&&letter(r))||inlineToken||
+            (scope[i]==1&&sentenceEnd(l)&&letter(r)));
+        if(!body||(!scope[i]&&sentenceEnd(l)&&!inlineToken&&!punctuation))continue;
+        S left=compact.substr(a,i-a),right=compact.substr(i,b-i);
+        if(left.empty()||right.empty()||left.find_first_of(U"|=<>\\")!=S::npos||right.find_first_of(U"|=<>\\")!=S::npos)continue;
+        // Use actual rows for structural/list/quote detection, rather than
+        // the stripped string (which no longer carries ordinary spaces).
+        auto row=[&](size_t x,size_t y){while(x<y&&ws(raw[x]))++x;while(y>x&&ws(raw[y-1]))--y;return raw.substr(x,y-x);};
+        S t=row(edges[a].b,e.a),u=row(e.b,b==compact.size()?raw.size():edges[b].a);
+        if(t.empty()||u.empty()||isTableRow(t)||isTableRow(u)||isFieldLine(t)||isFieldLine(u)||
+           isDashFramed(t)||isDashFramed(u)||isListItemStart(u)||continuation_repair::shift(u)||
+           (!scope[i]&&(continuation_repair::quoteEnd(t)||continuation_repair::quoteStart(u))))continue;
+        if(!scope[i]&&((i-a==1&&b-i==1&&!inlineToken)||isHeading(t,widthOf(t))||isHeading(u,widthOf(u))||
+           (e.nl>1&&(continuation_repair::quoteStart(t)||continuation_repair::quoteEnd(u)))))continue;
+        wanted.push_back({i,false,scope[i]==1});
+    }
+    // An exact balanced short label has no space around its paired marks;
+    // otherwise retain an independent reference as a necessary condition.
+    std::vector<int> refMap;S ref;
+    if(std::any_of(wanted.begin(),wanted.end(),[](const Want& w){return !w.exact;})){
+        TidyOptions o=opt;o.splitMode=1;o.blankMode=0;o.shortProgressiveRepair=false;
+        ref=tidyBoundaryOnce(raw,o,nullptr,&refMap);
+    }
+    std::vector<Decision> result;size_t p=0;
+    for(auto w:wanted){auto e=edges[w.i];
+        if(w.exact){result.push_back({e.a,e.b,Separator::Joined,true});continue;}
+        if(ref.size()!=refMap.size())continue;
+        while(p<ref.size()&&refMap[p]<int(e.a-1))++p;
+        if(p==ref.size()||refMap[p]!=int(e.a-1)||ref[p]!=raw[e.a-1])continue;
+        size_t q=p+1;bool line=false,gap=false;
+        while(q<ref.size()&&ws(ref[q])){line|=ref[q]==U'\n';gap=true;++q;}
+        if(q==ref.size()||line||refMap[q]!=int(e.b)||ref[q]!=raw[e.b])continue;
+        // The reference does not authorize a spelling change of an already
+        // joined boundary. Only the exact internal label may do that.
+        if(w.quote&&gap&&isHangulSyl(raw[e.a-1])&&isHangulSyl(raw[e.b])){
+            S l=repairLast(raw.substr(e.a>24?e.a-24:0,std::min<size_t>(e.a,24)));
+            S r=repairFirst(raw.substr(e.b,std::min<size_t>(raw.size()-e.b,24)));
+            if(!l.empty()&&!r.empty()&&!protectedKoreanSpace(l,r)&&!physicalFreeNominal(r)&&
+               !repairVerbStem(l)&&repairVerbStem(l+r)){
+                result.push_back({e.a,e.b,Separator::Joined,true});continue;
+            }
+        }
+        if(gap&&S(U",，、;；:：").find(raw[e.b])!=S::npos)gap=false;
+        result.push_back({e.a,e.b,gap?Separator::Spaced:Separator::Joined,false});
+    }
+    // Inline whitespace corruption is a different problem from paragraph
+    // inference. Only exact repeated context, with a competing clean
+    // spelling veto, may change normal-looking separators here. This learns
+    // from the original file, not a fixed vocabulary or formatted output.
+    constexpr size_t span=7;
+    struct Counts{int joint=0,space=0;};
+    std::unordered_map<S,Counts> forms;
+    std::vector<size_t> candidates;
+    for(size_t i=span;i+span<=compact.size();++i){
+        auto e=edges[i];if(scope[i]==2||e.nl>1&&opt.blankMode!=0)continue;
+        C l=compact[i-1],r=compact[i];
+        bool word=(isHangulSyl(l)&&isHangulSyl(r))||(isAsciiAlpha(l)&&isAsciiAlpha(r));
+        bool decimal=(l==U'.'&&i>=2&&isDigit(compact[i-2])&&isDigit(r))||
+            (r==U'.'&&i+1<compact.size()&&isDigit(l)&&isDigit(compact[i+1]));
+        bool abbreviation=l==U'.'&&i>=2&&isAsciiAlpha(compact[i-2])&&isDigit(r);
+        if(!word&&!decimal&&!abbreviation)continue;
+        if(!dense(i))continue;
+        // For a potential missing word separator, require a locally
+        // space-starved run; ordinary intact words are not candidates.
+        if(e.a==e.b&&word){
+            int missing=0;for(size_t j=i-span+1;j<i+span;++j)missing+=edges[j].a==edges[j].b;
+            if(missing<2*int(span)-2)continue;
+        }
+        // A word-internal physical cut already has a dedicated witness.
+        if(e.nl&&word)continue;
+        if(forms.size()>=65536)break;
+        forms.emplace(compact.substr(i-span,span*2),Counts{});candidates.push_back(i);
+    }
+    if(!forms.empty())for(size_t i=span;i+span<=compact.size();++i){
+        auto it=forms.find(compact.substr(i-span,span*2));if(it==forms.end())continue;
+        bool safe=true,space=false;
+        for(size_t j=i-span+1;j<i+span;++j){
+            if(j==i)continue;auto e=edges[j];
+            if(e.nl||(e.a!=e.b&&(e.b-e.a!=1||raw[e.a]!=U' '))||isInvisible(compact[j])){safe=false;break;}
+            space|=e.a!=e.b;
+        }
+        if(!safe||!space)continue;
+        auto e=edges[i];if(e.a==e.b)++it->second.joint;
+        else if(!e.nl&&e.b-e.a==1&&raw[e.a]==U' ')++it->second.space;
+    }
+    for(size_t i:candidates){
+        auto e=edges[i];auto v=forms[compact.substr(i-span,span*2)];
+        bool join=v.joint>v.space;int yes=join?v.joint:v.space,no=join?v.space:v.joint;
+        if(yes<3||yes<3*no+2)continue;
+        if(join&&e.a==e.b||!join&&e.a!=e.b&&!e.nl&&e.b-e.a==1&&raw[e.a]==U' ')continue;
+        C l=compact[i-1],r=compact[i];
+        if(isHangulSyl(l)&&isHangulSyl(r)&&join){
+            S a=repairLast(raw.substr(e.a>24?e.a-24:0,std::min<size_t>(e.a,24)));
+            S b=repairFirst(raw.substr(e.b,std::min<size_t>(raw.size()-e.b,24)));
+            if(protectedKoreanSpace(a,b)||physicalFreeNominal(a)&&physicalFreeNominal(b))continue;
+        }
+        result.push_back({e.a,e.b,join?Separator::Joined:Separator::Spaced,true});
+    }
+    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+    result.erase(std::unique(result.begin(),result.end(),[](const auto& a,const auto& b){return a.a==b.a;}),result.end());
+    return result;
+}
 static void reconcile(const S& raw,const std::vector<Decision>& plan,S& out,std::vector<int>& map,TidyReport& report){
     if(plan.empty()||out.size()!=map.size())return;
     S text;std::vector<int> newMap;text.reserve(out.size());newMap.reserve(map.size());
@@ -7672,9 +7891,23 @@ static std::u32string tidyProcessImpl(const std::u32string& inRaw,const TidyOpti
         opt.deleteLines.empty()&&opt.regexDeleteLines.empty();
     if(!automatic||inRaw.empty()||inRaw.size()>=size_t(INT_MAX))return tidyBoundaryOnce(inRaw,opt,rep,outMap);
     auto sourcePlan=source_boundary::collect(inRaw);
-    const auto witnessed=source_witness::collect(inRaw,opt);
-    if(opt.splitMode==2){
+    auto witnessed=source_witness::collect(inRaw,opt);
+    auto atoms=source_witness::atomicContinuations(inRaw,opt);
+    if(opt.splitMode==1||opt.splitMode==2){
         auto flow=source_boundary::paragraphFlow(inRaw,opt);
+        // Spelling decisions are shared, unlike paragraph placement.
+        for(auto e:flow)if(e.separator==source_boundary::Separator::Joined&&(opt.splitMode==1||e.strongWord)){
+            // A complete object-marked nominal is already a word. A
+            // reference's join cannot override that grammatical boundary.
+            S l=repairLast(inRaw.substr(e.a>24?e.a-24:0,std::min<size_t>(e.a,24)));
+            S r=repairFirst(inRaw.substr(e.b,std::min<size_t>(inRaw.size()-e.b,24)));
+            bool object=l.size()>2&&(l.back()==U'을'||l.back()==U'를')&&
+                (repairLex(l.substr(0,l.size()-1))&1)&&!r.empty()&&
+                !repairWordShape(l+r)&&!clausePredicateWord(l+r);
+            if(object)continue;
+            e.strongWord=true;atoms.push_back(e);
+        }
+        if(opt.splitMode==1)flow.clear();
         sourcePlan.insert(sourcePlan.end(),flow.begin(),flow.end());
         std::stable_sort(sourcePlan.begin(),sourcePlan.end(),[](const auto& a,const auto& b){return a.a<b.a;});
         sourcePlan.erase(std::unique(sourcePlan.begin(),sourcePlan.end(),[](const auto& a,const auto& b){return a.a==b.a;}),sourcePlan.end());
@@ -7702,6 +7935,9 @@ static std::u32string tidyProcessImpl(const std::u32string& inRaw,const TidyOpti
     source_boundary::reconcile(inRaw,sourcePlan,first.text,first.map,first.report);
     const int beforeWitness=first.report.spaceFixes;
     source_witness::reconcile(inRaw,witnessed,first.text,first.map,first.report);
+    std::stable_sort(atoms.begin(),atoms.end(),[](const auto& a,const auto& b){return a.a<b.a;});
+    atoms.erase(std::unique(atoms.begin(),atoms.end(),[](const auto& a,const auto& b){return a.a==b.a;}),atoms.end());
+    source_witness::reconcile(inRaw,atoms,first.text,first.map,first.report);
     // A severely fragmented document may expose additional genuine
     // continuations only after the first set of proved cuts is repaired.
     // Reuse the existing bounded, content- and map-checked settlement
