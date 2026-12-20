@@ -23,8 +23,8 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.8.0-TEST5"' in main
-assert "FILEVERSION 2,8,0,5" in rc and "PRODUCTVERSION 2,8,0,5" in rc and 'VALUE "ProductVersion", "2.8.0-TEST5"' in rc
+assert 'kVersion = L"2.8.0-TEST6"' in main
+assert "FILEVERSION 2,8,0,6" in rc and "PRODUCTVERSION 2,8,0,6" in rc and 'VALUE "ProductVersion", "2.8.0-TEST6"' in rc
 assert "야문 클린리더 v2.8.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
@@ -223,7 +223,7 @@ before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32str
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 # Reviewed core also protects distinct vertical box-drawing rows.
 # The local source-layout and symbol-row tests verify these changes.
-assert actual == "e6e068134c1437531055f6568c2a05cd055b4b4b", actual
+assert actual == "90f0d6057b3f8c73457766167ddb079877823bda", actual
 assert b"std::vector<char> localSentenceLine(n,0)" in before
 assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
@@ -452,7 +452,7 @@ old_plan, flow_plan = new_plan.split(b"static std::vector<Decision> paragraphFlo
 assert old_plan.count(b"chapseries::detect(") == 1
 flow_plan, witness_plan = flow_plan.split(b"namespace source_witness {", 1)
 assert flow_plan.count(b"chapseries::detect(") == 1
-assert witness_plan.count(b"chapseries::detect(") == 1
+assert witness_plan.count(b"chapseries::detect(") == 2  # final layout also protects chapter rows
 assert b"source_witness::collect(inRaw,opt)" in witness_plan
 assert b"source_witness::reconcile(inRaw,witnessed" in witness_plan
 assert b"if(opt.splitMode!=1&&opt.splitMode!=2)return {};" not in witness_plan
@@ -461,6 +461,9 @@ assert b"source_boundary::collect(inRaw)" in new_plan
 assert b"auto flow=source_boundary::paragraphFlow(inRaw,opt);" in new_plan
 assert b"if(opt.splitMode==1)flow.clear();" not in new_plan
 assert b"Source recovery is independent of paragraph formatting" in new_plan
+assert b"formatSentencePieces(" in before and b"formatSentencePieces(" in witness_plan
+assert b"formatPreservedParagraphs(first.text,first.map,opt,first.report)" in witness_plan
+assert b"preserveParagraphGaps(prev.text,next.text)" in witness_plan
 assert b"source_witness::atomicContinuations(inRaw,opt)" in witness_plan
 assert b"source_witness::reconcile(inRaw,atoms" in witness_plan
 assert b"o.splitMode=1;o.blankMode=0;o.shortProgressiveRepair=false;" in witness_plan
