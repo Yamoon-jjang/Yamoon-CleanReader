@@ -41,6 +41,7 @@ int main(int argc, char** argv) {
         std::string a = argv[i];
         if (a == "--split0") opt.splitMode = 0;
         else if (a == "--preserve") opt.splitMode = 2;
+        else if (a == "--legacy-preserve") { opt.splitMode = 2; opt.preserveSentenceLayout = false; }
         else if (a == "--join1") opt.joinMode = 1;
         else if (a == "--space1") opt.spaceMode = 1;
         else if (a == "--space2") opt.spaceMode = 2;
