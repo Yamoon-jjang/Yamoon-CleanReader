@@ -370,6 +370,30 @@ int main(){
    assert(map.size()==first.size()&&std::is_sorted(map.begin(),map.end()));
   }
  }
+ // Canonical sentence-line output can have sustained single-line groups
+ // and bracketed dialogue. Its source profile must not reinterpret those
+ // groups as missing paragraph gaps on a second pass.
+ {
+  std::mt19937 rng(19);
+  const std::vector<U> words={U"천천히",U"조용히",U"작은",U"길을",U"따라",U"오래된",U"나무를",U"바라보며",U"잠시",U"생각을",U"정리하고",U"주변을",U"살피며"};
+  U clean;
+  for(int i=0;i<520;++i){
+   U line=U"그는";
+   int n=3+rng()%22;
+   for(int k=0;k<n;++k)line+=U" "+words[rng()%words.size()];
+   line+=U" 걸었다.";
+   if(i%3==0)line=U"["+line+U"]";
+   clean+=line+U"\n";
+   if(i>=250&&i<519)clean+=U"\n";
+  }
+  for(int blank=0;blank<3;++blank){
+   TidyOptions opt;opt.blankMode=blank;
+   std::vector<int> map;
+   auto first=TidyProcess(clean,opt,nullptr,&map);
+   assert(first==clean&&TidyProcess(first,opt,nullptr)==first);
+   assert(map.size()==first.size()&&std::is_sorted(map.begin(),map.end()));
+  }
+ }
  std::cout<<"24 basic + 2000 randomized Unicode/punctuation integrity/map/no-map/OFF checks, multilingual recovery and merged-file isolation PASS\n";
 }
 
