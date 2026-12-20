@@ -5725,7 +5725,7 @@ static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
     constexpr uint64_t base=1000003;
     struct Row{size_t a,b;};
     struct Evidence{S pattern;size_t pivot;int joined=0,spaced=0,fullJoined=0,fullSpaced=0,lastJoined=-1,lastSpaced=-1,lastFullJoined=-1,lastFullSpaced=-1;};
-    struct Candidate{size_t a,b,index;int min;bool protect;};
+    struct Candidate{size_t a,b,index;int min;bool protect,padded;};
     std::vector<Row> rows;
     chapseries::Series none;
     for(size_t a=0;a<s.size();){
@@ -5784,8 +5784,17 @@ static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
             evidence.push_back({std::move(signature),ls});
         }
         bool protect=script==1&&protectedKoreanSpace(repairLast(left),repairFirst(right));
-        for(size_t p=a.b;p<b.a&&s[p]!=U'\n';++p)if(isWS(s[p]))protect=true;
-        candidates.push_back({a.b,b.a,idx,strict?3:2,protect});
+        int trailing=0,leading=0;bool tab=false,after=false;
+        for(size_t p=a.b;p<b.a;++p){
+            if(s[p]==U'\n'){after=true;leading=0;continue;}
+            if(s[p]==U'\r'||isInvisible(s[p]))continue;
+            if(isWS(s[p])){if(after)++leading;else ++trailing;tab|=s[p]==U'\t';}
+        }
+        // Single ordinary trailing space remains authorial evidence. Multiple
+        // padding columns or a tab are ambiguous if the intact witnesses
+        // prove the same word-internal boundary three times.
+        bool padded=trailing>0&&(trailing>1||leading>1||tab);
+        candidates.push_back({a.b,b.a,idx,strict?3:2,protect||(trailing>0&&!padded),padded});
     }
     if(candidates.size()<3)return {};
     // A witness's *pivot* must be intact. Surrounding context may contain
@@ -5830,7 +5839,7 @@ static std::vector<mixed_break::Edit> documentWitnessBreaks(const S& s){
     std::vector<mixed_break::Edit> out;
     for(const auto& c:candidates){
         const auto& e=evidence[c.index];
-        bool join=!c.protect&&(e.fullJoined>=c.min||e.joined>=3)&&e.spaced==0;
+        bool join=!c.protect&&(c.padded?e.fullJoined>=3:(e.fullJoined>=c.min||e.joined>=3))&&e.spaced==0;
         bool space=(e.fullSpaced>=c.min||e.spaced>=3)&&e.joined==0;
         if(join||space)out.push_back({c.a,c.b,space?U" ":U"",true});
     }
