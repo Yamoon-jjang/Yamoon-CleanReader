@@ -2238,6 +2238,57 @@ std::vector<TM> splitLongSpeech(const TM& x, int startQ) {
 
 // Source-coordinate joins travel through the existing quote/section maps.
 // The core can consume them only after measuring the original physical lines.
+struct SourceLayoutProfile {
+    int rows=0,completed=0,padded=0,single=0,blank=0,inner=0;
+    std::map<int,int> widths;
+    bool established() const {
+        if(rows<100||completed*100LL<rows*90LL||padded*100LL>rows*5LL||
+           single*100LL<rows*10LL||blank*100LL<rows*10LL||inner*100LL>rows*20LL)return false;
+        for(auto q:widths){
+            int count=0;
+            for(auto it=widths.lower_bound(q.first-2);it!=widths.end()&&it->first<=q.first+2;++it)count+=it->second;
+            if(count*100LL>=rows*30LL)return false;
+        }
+        return true;
+    }
+};
+static SourceLayoutProfile sourceLayoutProfile(const S& s){
+    SourceLayoutProfile p;
+    size_t previous=0;
+    for(size_t a=0;a<s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();
+        size_t x=a,y=b;
+        while(x<y&&(isWS(s[x])||isInvisible(s[x])))++x;
+        while(y>x&&(isWS(s[y-1])||isInvisible(s[y-1])||s[y-1]==U'\r'))--y;
+        if(x<y){
+            S t=visText(s.substr(x,y-x));
+            if(!t.empty()&&!isSymbolLine(t)){
+                if(p.rows){int n=std::count(s.begin()+previous,s.begin()+x,U'\n');
+                    p.single+=n==1;p.blank+=n>=2;}
+                ++p.rows;p.padded+=x!=a||y!=b;
+                const S opens=U"([【〈《（",closes=U")]】〉》）";
+                const auto q=opens.find(t.front());
+                const bool bracketRow=isCloseBracket(t.back())&&
+                    ((q!=S::npos&&closes[q]==t.back())||(t.size()>1&&isTermChar(t[t.size()-2])));
+                p.completed+=endKind(t)==2||bracketRow;
+                // Existing mixed source styles may contain unsplit sentences.
+                // Only a layout compatible with sentence-line output can be
+                // treated as established for that option.
+                if(!bracketRow){
+                    for(size_t k=0;k+2<t.size();++k){
+                        if(!isTermChar(t[k]))continue;
+                        size_t z=k+1;
+                        if(isCloseQuote(t[z]))++z;
+                        if(z+1<t.size()&&isWS(t[z])&&isLetterDigit(t[z+1])){++p.inner;break;}
+                    }
+                }
+                ++p.widths[widthOf(t)];previous=y;
+            }
+        }
+        a=b==s.size()?b:b+1;
+    }
+    return p;
+}
 struct CoreBoundaryHint : TidyJoin {bool exact=false;};
 struct BoundaryContext {
     const BoundaryContext* parent=nullptr;
@@ -2245,6 +2296,8 @@ struct BoundaryContext {
     size_t offset=0;
     const S* source=nullptr;
     const std::vector<CoreBoundaryHint>* hints=nullptr;
+    bool establishedSource=false;
+    bool established() const {return parent?parent->established():establishedSource;}
     int original(int pos) const {
         if(pos<0)return -1;
         size_t i=size_t(pos);
@@ -2567,22 +2620,23 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         int count=0;for(auto it=rowWidths.lower_bound(q.first-2);it!=rowWidths.end()&&it->first<=q.first+2;++it)count+=it->second;
         concentrated=std::max(concentrated,count);
     }
-    const bool establishedLayout=opt.joinMode==0&&opt.spaceMode==0&&opt.collapseSp&&plainRows>=40&&completedRows*100>=plainRows*90&&
-        paddedRows*100<=plainRows*5&&concentrated*100<plainRows*30;
+    const bool establishedSource=context&&context->established();
+    const bool establishedLayout=establishedSource||(opt.joinMode==0&&opt.spaceMode==0&&opt.collapseSp&&plainRows>=40&&completedRows*100>=plainRows*90&&
+        paddedRows*100<=plainRows*5&&concentrated*100<plainRows*30);
     // 2) 빈 줄 구조
     int c0 = 0, c1 = 0;
     for (int i = 1; i < n; ++i) { if (lines[i].gap == 0) c0++; else if (lines[i].gap == 1) c1++; }
     int tot = n - 1;
     bool dbl = false;
     if (!preserve && opt.blankMode == 2) dbl = !establishedLayout;
-    else if (!preserve && opt.blankMode == 0) dbl = tot >= 6 && c1 >= tot * 0.6 && c0 * 10 <= tot;  // 거의 모든 줄 사이가 빈 줄 (빈 줄 없는 줄바꿈이 섞여 있으면 아님)
+    else if (!preserve && opt.blankMode == 0 && !establishedSource) dbl = tot >= 6 && c1 >= tot * 0.6 && c0 * 10 <= tot;  // 거의 모든 줄 사이가 빈 줄 (빈 줄 없는 줄바꿈이 섞여 있으면 아님)
     std::vector<char> brk(n, 1);  // i번 줄 앞이 문단 경계인가
     for (int i = 1; i < n; ++i) brk[i] = dbl ? (lines[i].gap >= 2) : (lines[i].gap >= 1);
     // 글 일부만 "줄마다 빈 줄"로 끊긴 경우: 글 전체로는 판정되지 않으므로 구간별로 찾음.
     // 빈 줄을 사이에 둔 줄들이 이어지는 구간에서, 둘레(앞뒤 12줄)의 줄 끝이 문장 중간에서 끊긴 것이 많으면
     // 그 구간의 빈 줄 1개는 문단 구분이 아니라 끊긴 줄 사이로 봄 (끝난 문장 뒤의 빈 줄은 그대로 문단 구분)
     int zoneGaps = 0;
-    if (!preserve && !dbl && opt.blankMode == 0 && opt.joinMode == 0 && !listLike) {
+    if (!preserve && !dbl && opt.blankMode == 0 && opt.joinMode == 0 && !listLike && !establishedSource) {
         const int K = 12;
         int s = 0;
         while (s < n) {
@@ -2646,7 +2700,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     // (끊긴 줄 사이로 본 빈 줄은 문단 구분으로 세지 않음)
     int blankSeps = 0;
     for (int i = 1; i < n; ++i) if (lines[i].gap >= 1 && brk[i]) blankSeps++;
-    bool blockStyle = !dbl && blankSeps >= 2 && blankSeps >= (tot - zoneGaps) * 0.15 && c0 >= 2;
+    bool blockStyle = establishedSource||(!dbl && blankSeps >= 2 && blankSeps >= (tot - zoneGaps) * 0.15 && c0 >= 2);
 
     // 3) 고정폭 줄바꿈 감지
     std::vector<int> ws;
@@ -5013,7 +5067,7 @@ static std::u32string TidyProcessBase(const std::u32string& inRaw, const TidyOpt
 }
 static std::u32string TidySplit(const std::u32string& in, const TidyOptions& opt, TidyReport* rep, std::vector<int>* outMap, const BoundaryContext* context) {
     std::vector<size_t> cuts;
-    if (opt.blankMode == 0) cuts = styleCuts(in);
+    if (opt.blankMode == 0 && !(context&&context->established())) cuts = styleCuts(in);
     if (cuts.empty()) return TidyWhole(in, opt, rep, outMap,context);
     std::u32string out;
     TidyReport sum;
@@ -5235,28 +5289,66 @@ static bool protectedModifierNominal(const S& l,const S& r){
     return (j==4||j==8||l.back()==U'는'||l.back()==U'던')&&
         (physicalFreeNominal(r)||repairOneOf(r,{U"지",U"게",U"걸",U"거",U"건"}));
 }
-static bool physicalDependentEnding(const S& l,const S& r){
-    if(l.empty()||r.empty()||protectedKoreanSpace(l,r)||protectedModifierNominal(l,r))return false;
+// The existing stem/inflection parser is shared with short-clause analysis.
+static bool stemEnding(const S&,const S&);
+static bool clauseVerbStem(const S&);
+static bool clausePredicateTail(const S&);
+static bool clausePredicateWord(const S&);
+enum class PhysicalWordBoundary { Unknown, Join, Space };
+struct PhysicalWordEvidence {
+    int intact=0,left=0,right=0,spaced=0;
+    bool exactMargin=false,nearMargin=false,trailing=false;
+};
+// Compare the two competing interpretations of an original boundary.
+// Word evidence is independent of the paragraph output style and is never
+// learned from text already altered by either engine.
+static PhysicalWordBoundary physicalWordBoundary(const S& l,const S& r,const PhysicalWordEvidence& e){
+    if(l.empty()||r.empty())return PhysicalWordBoundary::Unknown;
+    if(e.trailing||e.spaced||protectedKoreanSpace(l,r)||protectedModifierNominal(l,r))
+        return PhysicalWordBoundary::Space;
+    const S w=l+r;
+    const bool leftFree=physicalFreeNominal(l),rightFree=physicalFreeNominal(r);
+    if(e.intact>=3&&e.intact>=3*std::min(e.left,e.right)+3)
+        return PhysicalWordBoundary::Join;
+    // Exact intact spelling + morphological root is independent of how
+    // frequent the two fragments are as words on their own.
+    if(e.intact>=2&&(repairWordShape(w)||repairIndependent(w)||clausePredicateWord(w))&&
+       (e.exactMargin||!leftFree||!rightFree))
+        return PhysicalWordBoundary::Join;
+    if(repairStrictCross(l,r)&&(e.intact>=1||(!repairIndependent(l)&&!repairIndependent(r)))&&
+       (!e.left||!e.right))return PhysicalWordBoundary::Join;
+    if(!e.nearMargin)return PhysicalWordBoundary::Unknown;
+    // Productive morphology: evaluate the complete surface word, including
+    // inflection after a stem, rather than maintain a second list of words.
+    const bool predicate=clausePredicateWord(w);
+    const bool suffix=clausePredicateTail(r);
+    if(!rightFree&&predicate&&(suffix||!leftFree||stemEnding(l,r)))
+        return PhysicalWordBoundary::Join;
+    if(!rightFree&&stemEnding(l,r))return PhysicalWordBoundary::Join;
+    // Finite predicates can take a continuation ending; the preceding
+    // apparent sentence end is not itself a hard boundary.
+    if(!rightFree&&l.back()==U'다'&&clausePredicateWord(l)&&
+       (repairVerbTail(U"다"+r)||r==U"고"||r==U"면"||r==U"던"||r==U"니"||
+        (repairStarts(r,U"는")&&repairStandaloneShape(r.substr(1)))))
+        return PhysicalWordBoundary::Join;
     if(repairNominalTail(r)&&repairBoundEnding(l,r,false,true)){
-        // A bare subject particle can also be a demonstrative or a
-        // one-syllable verb. Require a morphologically plausible nominal.
-        if(r==U"이"||r==U"가")
-            return (repairWordShape(l)&1)||l.back()==U'기'||
-                   (int(l.back()-0xac00)%28==16&&(repairWordShape(l)&2));
-        return !repairStandaloneShape(r)||repairWordShape(l)!=0||
-            (r.size()==1&&S(U"을를은는의").find(r.front())!=S::npos);
+        if(r==U"이"||r==U"가"){
+            if((repairWordShape(l)&1)||l.back()==U'기'||
+               (int(l.back()-0xac00)%28==16&&(repairWordShape(l)&2)))
+                return PhysicalWordBoundary::Join;
+        }else if(!rightFree||repairWordShape(l)!=0||
+                 (r.size()==1&&S(U"을를은는의").find(r.front())!=S::npos))
+            return PhysicalWordBoundary::Join;
     }
-    if(repairBoundEnding(l,r,false,true)&&!repairStandaloneShape(r))return true;
-    // A nominal root followed by productive copula inflection is still
-    // identifiable even if that complete inflected spelling is rare.
-    S w=l+r;
+    if(repairBoundEnding(l,r,false,true)&&!rightFree)return PhysicalWordBoundary::Join;
     for(size_t k=l.size()+1;k<=w.size()&&k<=10;++k){
         S root=w.substr(0,k),tail=w.substr(k);
         if(!(repairLex(root)&1))continue;
-        const bool copula=physicalCopulaTail(tail);
-        if((copula||repairNominalTail(tail))&&(!repairStandaloneShape(l)||!repairStandaloneShape(r)))return true;
+        if((physicalCopulaTail(tail)||repairNominalTail(tail))&&(!repairStandaloneShape(l)||!repairStandaloneShape(r)))
+            return PhysicalWordBoundary::Join;
     }
-    return repairStrictCross(l,r)&&(!repairStandaloneShape(l)||!repairStandaloneShape(r));
+    return repairStrictCross(l,r)&&(!repairStandaloneShape(l)||!repairStandaloneShape(r))
+        ?PhysicalWordBoundary::Join:PhysicalWordBoundary::Unknown;
 }
 // Detect the physical wrapping pattern independently of the requested output paragraph
 // style. A uniformly padded continuation is not evidence of a word space.
@@ -5274,7 +5366,10 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
         if(x<y){
             S t=visText(s.substr(x,y-x)); int ko=0,words=0,w=widthOf(t);
             for(C c:t){ko+=isHangulSyl(c);words+=isWS(c);}
-            bool unit=mixed_break::unitRow(t,series)||isTableRow(t)||isListItemStart(t)||isDashFramed(t)||isFieldLine(t);
+            S classify=t;
+            if(t.front()==U'`'&&ko>=12&&words>=3&&t.find(U'\'')!=S::npos&&
+               t.find_first_of(U"|=<>\\#") == S::npos)classify.front()=U'‘';
+            bool unit=mixed_break::unitRow(classify,series)||isTableRow(t)||isListItemStart(t)||isDashFramed(t)||isFieldLine(t);
             bool open=!unit&&endKind(t)==0&&!sentenceTail(t);
             if(!rows.empty()&&std::count(s.begin()+rows.back().y,s.begin()+x,U'\n')==2)++blanks;
             rows.push_back({a,x,y,pad,w,ko,words,open,unit});
@@ -5369,20 +5464,11 @@ static std::vector<mixed_break::Edit> paddedProseBreaks(const S& s,bool preserve
         bool witnessed=false;
         if(measured[i]&&!trailing&&!l.empty()&&!r.empty()&&!protectedKoreanSpace(l,r)&&
            std::all_of(s.begin()+a.y,s.begin()+b.x,[](C c){return c==U' '||c==U'\t'||c==U'\r'||c==U'\n';})){
-            const int joint=intact[l+r],lc=intact[l],rc=intact[r];
-            // The competing spaced spelling is a veto. A rare fragment
-            // and repeated intact spelling are stronger than a dictionary
-            // entry alone, and work for unfamiliar names and inflections.
-            const bool repeated=joint>=3&&joint>=3*std::min(lc,rc)+3;
-            // Independent morphological proof can also cross the margin;
-            // require an intact witness or two non-independent fragments.
-            const bool morphological=repairStrictCross(l,r)&&
-                (joint>=1||(!repairIndependent(l)&&!repairIndependent(r)))&&
-                (lc==0||rc==0);
-            const bool dependent=physicalDependentEnding(l,r)&&
-                !continuation_repair::structural(view(i),series)&&
-                !continuation_repair::structural(view(i+1),series);
-            witnessed=!spaced[l+U" "+r]&&!protectedModifierNominal(l,r)&&(repeated||morphological||dependent);
+            const PhysicalWordEvidence evidence{intact[l+r],intact[l],intact[r],spaced[l+U" "+r],
+                a.w>=width-1,a.w>=width-3,trailing};
+            witnessed=!continuation_repair::structural(view(i),series)&&
+                !continuation_repair::structural(view(i+1),series)&&
+                physicalWordBoundary(l,r,evidence)==PhysicalWordBoundary::Join;
         }
         if(witnessed){out.push_back({a.y,b.x,U"",true,false});continue;}
         if(!candidates[i])continue;
@@ -6258,6 +6344,7 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
        !opt.deleteLines.empty()||!opt.regexDeleteLines.empty())
         return TidyProcessBase(inRaw,opt,rep,outMap);
+    const bool establishedSource=opt.splitMode==1&&sourceLayoutProfile(inRaw).established();
     MappedBoundaryText input{inRaw};
     auto& perm=input.map;auto& fixed=input.text;fixed=fixDetachedWrappers(inRaw,perm);
     // Explicit blank-line preservation and manual spacing modes keep their existing meaning.
@@ -6391,7 +6478,7 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
         ?shortProgressiveGaps(inRaw):std::vector<mixed_break::Edit>{};
     auto foreign=opt.shortProgressiveRepair&&(opt.blankMode==0||opt.splitMode==2)
         ?documentForeignLineGaps(inRaw):std::vector<mixed_break::Edit>{};
-    if(perm.empty()&&layout.empty()&&progressive.empty()&&foreign.empty()&&physicalFinal.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
+    if(!establishedSource&&perm.empty()&&layout.empty()&&progressive.empty()&&foreign.empty()&&physicalFinal.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
     std::vector<int> localMap;
     auto* m=outMap?outMap:(layout.empty()&&progressive.empty()&&foreign.empty()&&physicalFinal.empty())?nullptr:&localMap;
     TidyReport localReport;
@@ -6404,8 +6491,8 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
     std::vector<CoreBoundaryHint> coreEdges;
     for(const auto& e:exact)if(e.a&&e.b<inRaw.size())
         coreEdges.push_back({{e.a,e.b,!e.sep.empty()&&e.sep.front()==U' ',e.breakOnly},e.exact});
-    BoundaryContext rootContext{nullptr,&perm,0,&inRaw,&coreEdges};
-    S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,baseReport,m,coreEdges.empty()?nullptr:&rootContext);
+    BoundaryContext rootContext{nullptr,&perm,0,&inRaw,&coreEdges,establishedSource};
+    S out=TidyProcessBase(perm.empty()?inRaw:fixed,opt,baseReport,m,(coreEdges.empty()&&!establishedSource)?nullptr:&rootContext);
     // Use the existing document-wide list/record classification. Only apply
     // the new mapped edit on prose; preserve previously computed edits first.
     if(!progressive.empty()&&!baseReport->listLike){
