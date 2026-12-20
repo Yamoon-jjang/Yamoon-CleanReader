@@ -2701,6 +2701,29 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     int blankSeps = 0;
     for (int i = 1; i < n; ++i) if (lines[i].gap >= 1 && brk[i]) blankSeps++;
     bool blockStyle = establishedSource||(!dbl && blankSeps >= 2 && blankSeps >= (tot - zoneGaps) * 0.15 && c0 >= 2);
+    // A document can contain corrupted and already sentence-formatted
+    // regions together. Measure the local original layout once, instead of
+    // letting the document-wide wrap policy turn existing sentence lines
+    // into paragraph separators on the next invocation.
+    std::vector<char> localSentenceLine(n,0);
+    if(!preserve&&opt.splitMode==1&&opt.joinMode==0&&opt.spaceMode==0&&opt.collapseSp&&n>=40&&!establishedLayout){
+        struct LayoutCount{int plain=0,complete=0,pad=0,single=0,blank=0;};
+        std::vector<LayoutCount> prefix(n+1);
+        for(int k=0;k<n;++k){
+            prefix[k+1]=prefix[k];auto& p=prefix[k+1];const auto& l=lines[k];
+            if(l.head||l.sym)continue;
+            ++p.plain;p.complete+=endKind(l.t)==2;p.pad+=l.lead>0||l.trail;
+            p.single+=l.gap==0;p.blank+=l.gap>=1;
+        }
+        for(int k=1;k<n;++k){
+            if(lines[k].gap||lines[k-1].head||lines[k].head||lines[k-1].sym||lines[k].sym||
+               endKind(lines[k-1].t)!=2||endKind(lines[k].t)!=2)continue;
+            auto a=prefix[std::max(0,k-12)],b=prefix[std::min(n,k+13)];
+            int count=b.plain-a.plain;
+            if(count>=12&&(b.complete-a.complete)*100>=count*80&&b.pad==a.pad&&
+               b.single-a.single>=3&&b.blank-a.blank>=3)localSentenceLine[k]=1;
+        }
+    }
 
     // 3) 고정폭 줄바꿈 감지
     std::vector<int> ws;
@@ -3457,7 +3480,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
                 if (parts > 1) cur.kind = 0;
                 paras.push_back(std::move(cur));
                 cur = Para{lineTM(lines[i]), lines[i].sym ? 2 : lines[i].head ? 1 : 0, lines[i].gap};
-                cur.soft = (listLike || (blockStyle && !longBlock[i])) && lines[i].gap == 0;
+                cur.soft = (listLike || (blockStyle && !longBlock[i]) || localSentenceLine[i]) && lines[i].gap == 0;
                 cur.fromBlock = blockStyle && longBlock[i] && lines[i].gap == 0;
                 cur.noScene = lines[i].afterJunk;
                 cur.subT = lines[i].subT;
