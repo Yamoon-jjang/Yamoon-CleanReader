@@ -332,6 +332,20 @@ def main():
             if "Theoldlanterncast a pale light over the narrow hallway." not in got or got.count(clean) != 3 or solid(got.encode()) != solid(fragments.encode()):
                 matrix_fails += 1
                 print("[실패] 지역 문맥 공백 복원", opts)
+        # Reconstruct the same interrupted words and clauses in every
+        # paragraph format, but keep the original two paragraph groups.
+        raw = ("원격 관측 장비를 조사하는 연구원은 배\n"
+               "터리를 확인했다. 이어서 기록을 읽었다.\n\n"
+               "두 번째 연구원은 오랫동안 기다림 끝에 관측\n"
+               "기록을 정리했다. 자료를 보냈다.\n")
+        joined = ("원격 관측 장비를 조사하는 연구원은 배터리를 확인했다. 이어서 기록을 읽었다.\n\n"
+                  "두 번째 연구원은 오랫동안 기다림 끝에 관측 기록을 정리했다. 자료를 보냈다.\n")
+        sentence = joined.replace("확인했다. 이어서", "확인했다.\n이어서").replace("정리했다. 자료를", "정리했다.\n자료를")
+        for opts, expected in ((["--preserve"],joined),([],sentence),(["--split0"],joined)):
+            got = tidy(exe, raw.encode(), opts+["--mapcheck"]).decode()
+            if got != expected or tidy(exe, got.encode(), opts+["--mapcheck"]).decode() != got:
+                matrix_fails += 1
+                print("[실패] 공통 줄끊김 복원 및 문단 형식 분리", opts)
         return 1 if fails or matrix_fails else 0
 
 
