@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.8.2).
+"""Build-time checks for the current release (v2.9.0).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.8.2"' in main
-assert "FILEVERSION 2,8,2,0" in rc and "PRODUCTVERSION 2,8,2,0" in rc and 'VALUE "ProductVersion", "2.8.2"' in rc
-assert "야문 클린리더 v2.8.2" in manual
+assert 'kVersion = L"2.9.0"' in main
+assert "FILEVERSION 2,9,0,0" in rc and "PRODUCTVERSION 2,9,0,0" in rc and 'VALUE "ProductVersion", "2.9.0"' in rc
+assert "야문 클린리더 v2.9.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -556,7 +556,7 @@ assert (root / ".github/release-notes/v2.8.1.md").exists()
 # v2.8.2 production mode: one checkbox, no selectable Smart path. The old
 # key in an existing INI is ignored; normal options and engine are untouched.
 assert (root / ".github/release-notes/v2.8.2.md").exists()
-assert 'VALUE "FileVersion", "2.8.2"' in rc
+assert 'VALUE "FileVersion", "2.9.0"' in rc
 assert '[2.8.2 — 파괴된 문단 복구' in manual
 routing=main[main.index("static paragraph_restore::Mode ReadRestoreMode()"):main.index("static void UpdateRestoreControls()")]
 assert "Mode::Off" in routing and "return paragraph_restore::Mode::Full;" in routing
@@ -570,3 +570,12 @@ for path,expected in (("src/engine.cpp","4a9a9ab4d541d37a3f7a14d2f398bdf8d891da2
                       ("src/engine.h","ede16196150f9f95b0675c98366d81922ea2edf8")):
     assert subprocess.check_output(["git","hash-object",path],cwd=root,text=True).strip()==expected, path
 print("v2.8.2 unified recovery routing, ordinary-engine identity and final paragraph authority: PASS")
+
+# v2.9.0: 빈 줄·공백 줄 사이 끊긴 조각, 글자 종류 경계 문장 나눔, [합치지 않음] 줄 유지, 복구 결과를 기본 설정 모양에 맞춤
+assert (root / ".github/release-notes/v2.9.0.md").exists()
+assert "namespace fragment_bridge {" in engine and "fragment_bridge::find(inRaw)" in engine
+assert "static int scriptFamily(C c)" in engine
+assert "if(keepLinesOnly(opt))return tidyKeepLines(inRaw,opt,rep,outMap);" in engine
+assert adapter.count("RestoreAlignToGeneral(part,")==2
+assert "[2.9.0 — 끊긴 줄 정리와 복구 모드 결과 크게 개선]" in manual and "3-2. 어떤 설정을 고를까 (사용 팁)" in manual
+print("v2.9.0 bridged fragments, script-change split, keep-lines option and general-form recovery: PASS")
