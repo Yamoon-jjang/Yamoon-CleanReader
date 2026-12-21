@@ -3047,6 +3047,19 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         for (int i = 1; i < n; ++i) if (lines[i].lead >= indentMin && !brk[i]) { cnt++; if (!isFull(lines[i - 1], &lines[i])) shortBefore++; }
         if (cnt > 0 && shortBefore < cnt * 0.4) indentMarks = false;
     }
+    // 들여쓰기가 문단 시작인지는 그 줄 둘레(앞뒤 30줄)로 판단 (v2.9.1): 같은 글을 일부만 붙여넣어도 파일 속과 같은 판단.
+    // (글 전체 비율로 정하면 망가진 글의 일부분과 전체에서 판정이 뒤집혀 줄 잇기 결과가 달라졌음)
+    std::vector<char> indentAt(n, 0);
+    if (!cut) {
+        std::vector<int> pi(n + 1, 0);
+        for (int i = 0; i < n; ++i) pi[i + 1] = pi[i] + (i > 0 && lines[i].lead >= indentMin ? 1 : 0);
+        const int W = 30;
+        for (int i = 1; i < n; ++i) {
+            int a = std::max(1, i - W), b = std::min(n, i + W + 1);
+            int c = pi[b] - pi[a], t = b - a;
+            indentAt[i] = c >= 3 && c >= t * 0.03 && c <= t * 0.7;
+        }
+    } else for (int i = 1; i < n; ++i) indentAt[i] = indentMarks;
 
     // 5) 끊긴 줄이 많은가
     int cand = 0, unterm = 0;
@@ -3133,7 +3146,7 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
                 (centered ? vis >= 8 : (vis >= 12 && words >= 3)))
                 return true;
         }
-        if (indentMarks && b.lead >= indentMin) return false;
+        if (indentAt[&b - &lines[0]] && b.lead >= indentMin) return false;
         C x = lastVis(a.t), y = firstVis(b.t);
         if (x == ',' || x == 0xFF0C || x == 0x3001) return true;
         // 줄 첫머리가 문장부호: "했다\n." / "그래\n?" / "안녕\n”"
@@ -6379,6 +6392,177 @@ static std::vector<mixed_break::Edit> lonelyClauseBreaks(const S& s,bool single=
     return out;
 }
 
+// 위치와 상관없는 줄 끊김 판단 (v2.9.1)
+// 끊긴 줄을 이을지 그 자리의 두 줄(과 바로 다음 줄)만 보고 정함: 같은 글이면 혼자 붙여넣든 큰 파일 속이든 같은 답.
+// 문서 전체·구간의 끊긴 줄 비율은 보지 않음. 근거가 확실한 곳만 잇고, 애매하면 기존 판단에 맡김.
+//   ① 낱말 중간 ("때 / 문에", "살아간다 / 고"): 줄 끝 공백·보이지 않는 글자가 있어도, 빈 줄 2개까지
+//   ② 긴 서술 줄이 문장 중간에서 끝나고 다음 줄이 그 문장을 마무리 ("…들었다. 난 / 한쪽에…", "…사람들은 모두 / 광장에…")
+//   ③ 조사·꾸밈 꼴로 끝난 첫 낱말만 떨어진 줄 ("그는 / 오래된 서랍…", "종이의 / 귀퉁이는…", "난 / 어제…")
+// 제목·목록·표·구분선·대사 첫 줄·새 문장 첫머리는 건드리지 않음. 보이지 않는 글자는 지우지 않음(공백만 바꿈).
+static std::vector<mixed_break::Edit> localBreakEdges(const S& s,bool acrossBlank){
+    std::vector<mixed_break::Edit> out;
+    struct Row{size_t a,b,x,y;};   // a,b: 줄 범위(보이지 않는 글자 포함), x,y: 보이는 글자 범위
+    std::vector<Row> rows;
+    auto vis=[&](size_t i){return !isWS(s[i])&&!isInvisible(s[i])&&s[i]!=U'\r';};
+    for(size_t a=0;a<s.size();){
+        size_t n=s.find(U'\n',a);if(n==S::npos)n=s.size();
+        size_t x=a,y=n;while(x<y&&!vis(x))++x;while(y>x&&!vis(y-1))--y;
+        if(x<y){
+            size_t ra=a,rb=n;while(ra<x&&(isWS(s[ra])||s[ra]==U'\r'))++ra;while(rb>y&&(isWS(s[rb-1])||s[rb-1]==U'\r'))--rb;
+            rows.push_back({ra,rb,x,y});
+        }
+        a=n==s.size()?n:n+1;
+    }
+    if(rows.size()<2)return out;
+    const auto series=chapseries::detect(s);
+    auto text=[&](const Row& r){return S(s.begin()+r.x,s.begin()+r.y);};
+    auto plain=[&](const Row& r){return visText(std::u32string_view(s).substr(r.x,r.y-r.x));};
+    auto inner=[](const S& v){for(size_t k=0;k+1<v.size();++k)if(isTermChar(v[k])&&isWS(v[k+1]))return true;return false;};
+    auto count=[](const S& v,int& ko,int& words){ko=0;words=v.empty()?0:1;
+        for(size_t k=0;k<v.size();++k){ko+=isHangulSyl(v[k]);if(isWS(v[k])&&k+1<v.size()&&!isWS(v[k+1]))++words;}};
+    auto firstWord=[](const S& v){size_t e=0;while(e<v.size()&&!isWS(v[e]))++e;return v.substr(0,e);};
+    auto lastWord=[](const S& v){size_t e=v.size();while(e&&!isWS(v[e-1]))--e;return v.substr(e);};
+    auto special=[&](const S& v){
+        return v.empty()||isHeading(v,widthOf(v))||isListItemStart(v)||isTableRow(v)||isFieldLine(v)||isDashFramed(v)||
+               isSymbolLine(v)||continuation_repair::structural(v,series)||mixed_break::unitRow(v,series);
+    };
+    // 새 문장의 첫머리: 지시어·접속어, 주제·주어로 시작 ("그 편지는", "아이들이", "그러나")
+    static const S adverbsI[]={U"깊숙이",U"같이",U"많이",U"높이",U"깨끗이",U"가까이",U"일일이",U"곰곰이",U"틈틈이",U"낱낱이",U"굳이",
+        U"헛되이",U"반듯이",U"뚜렷이",U"따뜻이",U"꼼꼼이",U"길이",U"멀찍이",U"넉넉이",U"느긋이",U"나직이",U"지긋이",U"고이",U"번번이",
+        U"샅샅이",U"겹겹이",U"줄줄이",U"똑같이",U"고스란히",U"수없이",U"끊임없이",U"하염없이",U"어김없이",U"여전히"};
+    auto fresh=[&](const S& v){
+        S w=firstWord(v);while(!w.empty()&&!isHangulSyl(w.back()))w.pop_back();
+        if(w.empty())return false;
+        if(repairOneOf(w,{U"그",U"이",U"저",U"그때",U"그러나",U"하지만",U"그리고",U"그런데",U"그래서",U"그러자",U"그러면",U"한편",U"그날",U"다음",U"이윽고"}))return true;
+        // 주제어·주어(-은/-는/-이/-가)는 이름씨 뒤에만 붙음: 앞부분이 이름씨·대명사일 때만 새 문장의 첫머리
+        // ("그 편지는", "아이들이"는 새 문장 / "젖은", "망설이다가", "깊숙이"는 이어지는 말)
+        if(w.size()>=2&&S(U"은는이가").find(w.back())!=S::npos){
+            for(const auto& a:adverbsI)if(w==a)return false;
+            S base=w.substr(0,w.size()-1);
+            if(base.size()>=2&&base.back()==U'들')base.pop_back();
+            if(base.empty()||base.back()==U'다'||adnominalVerb(w))return false;
+            return true;   // 사전에 없는 이름("미나는", "서윤은")도 새 문장의 첫머리로 봄
+        }
+        return false;
+    };
+    // 조사·꾸밈 꼴로 끝나 혼자 끝날 수 없는 낱말 ("편지를", "사람들은", "낡은", "가던", "갈")
+    static const S cont=U"게서로를을이가은는의와과고며면도만께에한인된던할및든나랑";
+    auto openWord=[&](const S& w){
+        if(w.empty()||!isHangulSyl(w.back()))return false;
+        if(repairOneOf(w,{U"난",U"넌",U"전",U"걘",U"얜",U"쟨",U"우린",U"너흰",U"저흰"}))return true;
+        C c=w.back();
+        if(cont.find(c)!=S::npos&&w.size()>=2)return true;
+        return false;
+    };
+    // 문장 끝일 수 없는 줄 끝: 문장부호 없이 끝나도 "…했다" "…어요" 꼴이 아님
+    auto unfinished=[&](const S& v){return endKind(v)==0&&!mixed_break::finished(v);};
+    for(size_t i=0;i+1<rows.size();++i){
+        const Row &X=rows[i],&Y=rows[i+1];
+        int nl=0;for(size_t k=X.b;k<Y.a;++k)nl+=s[k]==U'\n';
+        if(nl<1||nl>3)continue;
+        if(!acrossBlank&&nl>1)continue;
+        bool onlyWs=true;for(size_t k=X.b;k<Y.a;++k)if(!(isWS(s[k])||s[k]==U'\r'||s[k]==U'\n'))onlyWs=false;
+        if(!onlyWs)continue;
+        S xv=plain(X),yv=plain(Y);
+        if(xv.empty()||yv.empty()||special(xv)||special(yv))continue;
+        C xe=xv.back(),yf=yv.front();
+        if(!isHangulSyl(xe)||!isHangulSyl(yf))continue;
+        if(xv.find_first_of(U"\"“”「」『』")!=S::npos&&(std::count(xv.begin(),xv.end(),U'"')%2==1||xv.find_first_of(U"“「『")!=S::npos)&&
+           xv.find_first_of(U"”」』")==S::npos)continue;   // 열린 대사 줄은 기존 대사 규칙에 맡김
+        int xko,xw,yko,yw;count(xv,xko,xw);count(yv,yko,yw);
+        S l=lastWord(xv),r=firstWord(yv);
+        S lh=l;{size_t k=lh.size();while(k&&isHangulSyl(lh[k-1]))--k;lh=lh.substr(k);}
+        S rh;{size_t k=0;while(k<r.size()&&isHangulSyl(r[k]))++k;rh=r.substr(0,k);}
+        int sep=-1;
+        // ① 낱말 중간 (붙여 이음)
+        static const S conj[]={U"그러나",U"그리고",U"그리곤",U"그런데",U"그래서",U"그러자",U"그러면",U"그러니까",U"그렇지만",U"그래도",
+            U"그러므로",U"그런데도",U"그러고는",U"그러다가",U"하지만",U"게다가",U"그러니",U"그렇게",U"그러더니",U"그랬더니"};
+        bool conjCut=false;
+        if(!lh.empty()&&!rh.empty()&&lh.size()==l.size())for(const auto& w:conj)if(lh+rh==w&&!repairIndependent(rh)&&!repairStandaloneShape(rh))conjCut=true;
+        // 한두 글자만 남은 줄: 그 글자도, 다음 줄 첫 부분도 혼자 쓰는 낱말이 아니면 낱말 중간 ("가까 / 운", "움 / 직였거든요", "남 / 겨진")
+        bool fragCut=xw==1&&lh.size()==l.size()&&lh.size()<=2&&!rh.empty()&&xv.size()==lh.size()&&
+            !repairIndependent(lh)&&!repairStandaloneShape(lh)&&!repairIndependent(rh)&&!repairStandaloneShape(rh)&&!repairParticle(rh)&&
+            !repairOneOf(lh,{U"난",U"넌",U"전",U"걘",U"얜",U"쟨",U"아",U"오",U"어",U"음",U"흠",U"응",U"네",U"예",U"자"})&&
+            // 그 자체로 끝난 말("옮겨", "젖어", "가고", "보며", "사람은"): 어미·조사로 끝나면 조각이 아님
+            S(U"어아여워와고게지서며면는은을를이가의도만에해져려러써겨쳐혀다요죠까네").find(lh.back())==S::npos;
+        // 명사 + 하다·되다·시키다가 줄에서 갈림 ("다시 점검 / 한다", "정리 / 되었다")
+        bool lightVerb=false;
+        {
+            static const S verbHeads[]={U"하다",U"하고",U"하게",U"하며",U"하면",U"하는",U"하여",U"하였",U"하던",U"하기",U"하니",U"하자",
+                U"한다",U"했다",U"했고",U"했던",U"했으",U"했지",U"했을",U"했는",U"해서",U"해야",U"해도",U"해졌",U"해진",
+                U"되다",U"되고",U"되어",U"되었",U"되는",U"되던",U"된다",U"됐다",U"됐고",U"됐던",U"시키",U"시켰",U"시킨"};
+            bool head=false;for(const auto& h:verbHeads)if(repairStarts(rh,h))head=true;
+            int jong=lh.empty()?0:int(lh.back()-0xAC00)%28;
+            if(head&&lh.size()>=2&&lh.size()==l.size()&&jong!=4&&jong!=8&&
+               S(U"어아여고게지서며면는은을를이가의도만에다요죠까네로와과랑께기음던").find(lh.back())==S::npos)lightVerb=true;
+        }
+        // 붙이면 사전에 있는 낱말 꼴이 되고 뒷조각은 혼자 쓰지 않는 말 ("가 / 운데"), 정해진 의존 낱말 "때 / 문에"
+        bool shapeCut=!lh.empty()&&lh.size()==l.size()&&rh.size()>=2&&xko+yko>=8&&
+            (repairWordShape(lh+rh)||repairLex(lh+rh))&&!repairWordShape(rh)&&!repairLex(rh)&&!adnominalVerb(rh)&&!clausePredicateWord(rh)&&
+            !(lh.size()==1&&(repairIndependent(lh)||repairStandaloneShape(lh)))&&
+            !repairIndependent(rh)&&!repairStandaloneShape(rh)&&!repairParticle(rh)&&
+            !repairOneOf(lh,{U"수",U"것",U"줄",U"데",U"바",U"뿐",U"만",U"듯",U"척",U"체",U"채",U"적",U"지",U"리",U"터",U"양",U"법"})&&
+            !(lh.size()>=2&&(repairIndependent(lh)||repairStandaloneShape(lh)));
+        bool boundCut=lh.size()>=1&&lh.size()==l.size()&&lh.back()==U'때'&&
+            (repairStarts(rh,U"문에")||repairStarts(rh,U"문이")||repairStarts(rh,U"문인")||repairStarts(rh,U"문일")||rh==U"문");
+        // '-다' 뒤에 한 글자 어미가 떨어진 꼴: "살아간다 / 고", "있었다 / 는" (-다고, -다는, -다며, -다면, -다니, -다가)
+        bool daCut=lh.size()>=2&&lh.size()==l.size()&&lh.back()==U'다'&&rh.size()==1&&r.size()==rh.size()&&
+            repairOneOf(rh,{U"고",U"는",U"며",U"면",U"니",U"가"});
+        if(conjCut||fragCut||lightVerb||shapeCut||boundCut||daCut||(!lh.empty()&&!rh.empty()&&lh.size()==l.size()&&xko+yko>=8&&cutWord(lh,rh)))sep=0;
+        // 줄 끝에 한 글자만 남은 낱말("…오른편 선 / 반에"): 띄어 쓸지 붙일지 애매하므로 기존 판단에 맡김
+        else if(lh.size()==1&&lh.size()==l.size()&&!openWord(l)){}
+        // 앞 줄 끝말이 뒷말을 꾸미는 꼴(…의, …던, …한/된/할)이면 다음 줄이 '-는'으로 시작해도 새 문장이 아님 ("종이의 / 귀퉁이는")
+        // 줄 안에서 새 문장이 시작됐다가 끊긴 줄("…내려놓았다. 우리는 시장 한가운데서 한참 동안"): 다음 줄이 그 문장을 이어받음
+        else if(unfinished(xv)&&(!fresh(yv)||[&]{
+                    size_t k=xv.size();while(k>1&&!(isTermChar(xv[k-2])&&isWS(xv[k-1])))--k;
+                    if(k<=1)return false;
+                    int tko,tw;count(xv.substr(k),tko,tw);
+                    S w0=firstWord(yv);
+                    return tw>=2&&!repairOneOf(w0,{U"그러나",U"하지만",U"그리고",U"그런데",U"그래서",U"그러자",U"그러면",U"한편",U"이윽고"});
+                }()||(lh.size()>=2&&S(U"의던").find(lh.back())!=S::npos)||
+                 (lh.size()>=2&&repairOneOf(lh.substr(lh.size()-1),{U"한",U"된",U"할",U"인"})&&!repairIndependent(lh)))){
+            // 다음 줄이 문장을 마무리해야 함. 짧고 끝나지 않은 다음 줄(시 구절 "홀로 선 나무 한 그루")은 그 다음 줄로 넘겨 보지 않음
+            bool done=endKind(yv)!=0||inner(yv)||(yko>=12&&i+2<rows.size()&&endKind(plain(rows[i+2]))!=0);
+            // 앞 줄도 끝나지 않은 짧은 조각이면 끊긴 조각의 사슬 중간: 사슬 전체는 기존 판단에 맡김 ("소년은 / 언덕 / 위 정자에서 / 서둘러…")
+            bool chainInside=false;
+            if(i>0&&std::count(s.begin()+rows[i-1].b,s.begin()+X.a,U'\n')<=3){
+                S wv=plain(rows[i-1]);int wko,ww;count(wv,wko,ww);
+                if(!wv.empty()&&unfinished(wv)&&wko<12)chainInside=true;
+            }
+            if(chainInside){}
+            else
+            // ② 긴 서술 줄
+            if(xko>=12&&xw>=3&&done){
+                bool subject=false;
+                for(size_t k=0;k+1<xv.size();++k){
+                    if(!isHangulSyl(xv[k])||!(isWS(xv[k+1])))continue;
+                    if(k==0||!isHangulSyl(xv[k-1]))continue;
+                    C c=xv[k],p=xv[k-1];
+                    if(c==U'는'&&S(U"하되있없않지오가보주받내").find(p)!=S::npos)continue;
+                    if(c==U'은'||c==U'는'||c==U'이'||c==U'가'){subject=true;break;}
+                }
+                // 빈 줄 너머는 다음 줄도 서술(낱말 2개 이상)이어야 함 ("…교통 사고 / (빈 줄) / 있었다."는 따로 둠)
+                // 문장부호 없이 문장이 끝났을 수 있는 말끝(…못했어, …거야, …했지)은 주어만으로는 잇지 않음
+                static const S finals=U"다요죠까네어아야지래대걸데니나군라자오소냐마세해여음함임됨셈듯뿐것중랴";
+                bool maybeEnd=!lh.empty()&&finals.find(lh.back())!=S::npos&&!(lh.back()==U'대'&&lh.size()>=2&&
+                    !(int(lh[lh.size()-2]-0xAC00)%28==4||S(U"했었았겠는였").find(lh[lh.size()-2])!=S::npos));
+                // "-어/-아"로 이어지는 꼴 뒤에 서술어가 옴 ("문밖으로 걸어 / 나갔다", "꺼내 / 들었다")
+                bool serial=!lh.empty()&&S(U"어아여워와져겨쳐").find(lh.back())!=S::npos&&!rh.empty()&&(clausePredicateWord(rh)||(repairWordShape(rh)&2));
+                if(nl>=2&&yw<2){}
+                else if(inner(xv)||(nl<=2&&(openWord(l)||(subject&&!maybeEnd)||(serial&&nl==1))))sep=1;
+            }
+            // ③ 첫 낱말만 떨어진 줄
+            else if(xw<=2&&xko<=6&&openWord(l)&&yko>=8&&yw>=3&&done){
+                bool before=i==0||endKind(plain(rows[i-1]))!=0;
+                if(before)sep=1;
+            }
+        }
+        if(sep<0)continue;
+        out.push_back({X.b,Y.a,sep?U" ":U"",true});
+    }
+    return out;
+}
+
 // Separate evidence pass for pure foreign documents. The established engine
 // (including its Korean and mixed-script paths) is never modified by this.
 static std::vector<mixed_break::Edit> foreignLineGaps(const S& s){
@@ -7068,6 +7252,22 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
         progressive.erase(std::remove_if(progressive.begin(),progressive.end(),
             [weakAllowed](const auto& e){return !e.breakOnly||!weakAllowed;}),progressive.end());
         orderEdges(layout,true);
+    }
+    {   // 위치와 상관없는 줄 끊김 판단 (v2.9.1): 다른 판단이 없는 자리에만 씀 (기존 판단이 늘 우선).
+        // 빈 줄을 직접 정한 옵션·원문 문단 유지에서는 빈 줄 너머로 잇지 않음 (기존 보호 규칙)
+        auto localEdges=localBreakEdges(inRaw,opt.blankMode==0&&opt.splitMode!=2);
+        if(!localEdges.empty()){
+            std::vector<std::pair<size_t,size_t>> taken;
+            for(const auto& e:layout)taken.push_back({e.a,e.b});
+            for(const auto& e:progressive)taken.push_back({e.a,e.b});
+            std::sort(taken.begin(),taken.end());
+            for(auto& e:localEdges){
+                auto it=std::lower_bound(taken.begin(),taken.end(),std::make_pair(e.a,size_t(0)));
+                bool overlap=(it!=taken.end()&&it->first<e.b)||(it!=taken.begin()&&std::prev(it)->second>e.a);
+                if(!overlap)layout.push_back(std::move(e));
+            }
+            orderEdges(layout,true);
+        }
     }
     auto foreign=opt.shortProgressiveRepair&&(opt.blankMode==0||opt.splitMode==2)
         ?evidenceValue(ev.foreign,[&]{return documentForeignLineGaps(inRaw);}):std::vector<mixed_break::Edit>{};
