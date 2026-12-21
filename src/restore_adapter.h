@@ -160,6 +160,80 @@ inline paragraph_restore::Result RestoreSectionOnce(const std::u32string& part,
     }
     return r;
 }
+// 복구 결과를 일반 정리 기본 설정의 모양에 맞춤 (v2.8.3)
+// 줄 잇기·띄어쓰기·문장 나누기·대사와 제목 앞뒤 빈 줄은 일반 정리 기본 설정 결과를 그대로 쓰고,
+// 복구가 다시 묶은 "문단"만 받아들임: 일반 정리의 두 줄 사이를 복구가 문단으로 나눴으면 빈 줄 하나,
+// 같은 문단으로 묶었으면 줄바꿈만. 장면 전환(넓은 간격)·대사·제목·기호 줄 앞뒤는 일반 정리 그대로.
+inline bool RestoreKeepGeneralGap(std::u32string_view a,std::u32string_view b){
+    auto first=[](std::u32string_view t)->char32_t{for(auto c:t)if(!paragraph_restore::ws(c)&&!(c>=0x200b&&c<=0x200f)&&c!=0x2060&&c!=0xfeff)return c;return 0;};
+    auto last=[](std::u32string_view t)->char32_t{for(size_t i=t.size();i;--i){auto c=t[i-1];if(!paragraph_restore::ws(c)&&!(c>=0x200b&&c<=0x200f)&&c!=0x2060&&c!=0xfeff)return c;}return 0;};
+    auto quote=[](char32_t c){return std::u32string_view(U"\"'“”‘’「」『』«»‹›").find(c)!=std::u32string_view::npos;};
+    char32_t fa=first(a),la=last(a),fb=first(b),lb=last(b);
+    if(!fa||!fb)return true;
+    if(quote(fa)||quote(la)||quote(fb)||quote(lb))return true;      // 대사 줄
+    auto letter=[](char32_t c){return paragraph_restore::hg(c)||(c>=U'a'&&c<=U'z')||(c>=U'A'&&c<=U'Z')||(c>=U'0'&&c<=U'9')||
+                                       (c>=0x3040&&c<=0x30ff)||(c>=0x3400&&c<=0x9fff)||(c>=0xc0&&c<=0x24f);};
+    if(!letter(fa)||!letter(fb))return true;                         // 기호·목록·괄호로 시작하는 줄
+    auto plain=[&](std::u32string_view t){return paragraph_restore::term(last(t))||t.size()>=24;};
+    return !plain(a)||!plain(b);                                     // 제목처럼 짧고 끝나지 않은 줄
+}
+inline paragraph_restore::Result RestoreAlignToGeneral(const std::u32string& part,paragraph_restore::Result r){
+    using namespace paragraph_restore;
+    if(r.stats.rejected||part.empty()||r.map.size()!=r.text.size())return r;
+    std::vector<int> dm;TidyReport rep;TidyOptions o{};
+    U d=TidyProcess(part,o,&rep,&dm);
+    if(dm.size()!=d.size()||!restore_fixed::sameText(part,d))return r;
+    // 복구 결과의 문단 경계(빈 줄)를 원문 위치로: 빈 줄 뒤 첫 글자의 원문 위치
+    std::vector<int> breaks,lines;   // 복구 결과의 문단 경계 / 모든 줄바꿈 (다음 글자의 원문 위치)
+    for(size_t i=0;i<r.text.size();){
+        if(r.text[i]!=U'\n'){++i;continue;}
+        size_t j=i;int nl=0;while(j<r.text.size()&&ws(r.text[j])){nl+=r.text[j]==U'\n';++j;}
+        if(j<r.text.size()&&i>0){lines.push_back(r.map[j]);if(nl>=2)breaks.push_back(r.map[j]);}
+        i=j;
+    }
+    std::sort(breaks.begin(),breaks.end());std::sort(lines.begin(),lines.end());
+    auto between=[](const std::vector<int>& v,int a,int b){auto it=std::upper_bound(v.begin(),v.end(),a);return it!=v.end()&&*it<=b;};
+    // 복구 결과에서 원문 위치 a 글자 바로 뒤가 띄어쓰기인가
+    auto spacedAfter=[&](int a){
+        auto it=std::lower_bound(r.map.begin(),r.map.end(),a);
+        while(it!=r.map.end()&&*it==a&&(r.text[size_t(it-r.map.begin())]==U' '))++it;
+        if(it==r.map.end()||*it!=a)return false;
+        size_t k=size_t(it-r.map.begin())+1;
+        return k<r.text.size()&&(r.text[k]==U' '||r.text[k]==0x3000);
+    };
+    U out;std::vector<int> map;out.reserve(d.size()+64);map.reserve(d.size()+64);
+    size_t i=0;
+    auto lineAt=[&](size_t a){size_t b=d.find(U'\n',a);return std::u32string_view(d).substr(a,(b==U::npos?d.size():b)-a);};
+    size_t lineStart=0;
+    while(i<d.size()){
+        if(d[i]!=U'\n'){out+=d[i];map.push_back(dm[i]);++i;continue;}
+        size_t j=i;int nl=0;while(j<d.size()&&(d[j]==U'\n'||d[j]==U'\r'||d[j]==U' '||d[j]==U'\t')){nl+=d[j]==U'\n';++j;}
+        if(j>=d.size()||lineStart>=i||(nl!=1&&nl!=2)){
+            for(size_t k=i;k<j;++k){out+=d[k];map.push_back(dm[k]);}
+            i=j;lineStart=j;continue;
+        }
+        auto a=lineAt(lineStart);auto b=lineAt(j);
+        size_t pa=i;while(pa>0&&(d[pa-1]==U' '||d[pa-1]==U'\t'))--pa;
+        int s1=pa?dm[pa-1]:0,s2=dm[j];
+        // 일반 정리가 문장 중간에서 나눈 곳을 복구가 한 줄로 이었으면 이음 (복구의 띄어쓰기를 따름)
+        char32_t la=0;for(size_t k=a.size();k;--k){auto c=a[k-1];if(!ws(c)&&!(c>=0x200b&&c<=0x200f)&&c!=0x2060&&c!=0xfeff){la=c;break;}}
+        if(la&&!term(la)&&!between(lines,s1,s2)){
+            if(spacedAfter(s1)){out+=U' ';map.push_back(dm[i]);}
+            i=j;continue;   // 같은 줄로 이어짐: lineStart는 그대로
+        }
+        if(RestoreKeepGeneralGap(a,b)){for(size_t k=i;k<j;++k){out+=d[k];map.push_back(dm[k]);}i=j;lineStart=j;continue;}
+        bool para=between(breaks,s1,s2);
+        out+=U'\n';map.push_back(dm[i]);
+        if(para){out+=U'\n';map.push_back(dm[i]);}
+        i=j;lineStart=j;
+    }
+    // 글 끝 줄바꿈은 복구 결과(원문)대로
+    if(!r.text.empty()&&r.text.back()!=U'\n')while(!out.empty()&&out.back()==U'\n'){out.pop_back();map.pop_back();}
+    if(!restore_fixed::sameText(part,out))return r;
+    int lastv=0;for(auto& v:map){if(v<lastv)v=lastv;lastv=v;}
+    Result n;n.text=std::move(out);n.map=std::move(map);n.stats=r.stats;
+    return n;
+}
 inline paragraph_restore::Result RestoreSection(const std::u32string& part,
                                                 paragraph_restore::Mode mode,bool wantMap){
     using namespace paragraph_restore;
@@ -184,6 +258,7 @@ inline paragraph_restore::Result RestoreSection(const std::u32string& part,
     if(reuseOriginalPreserve(part,first,preserved)){
         preserved=formatRecoverySentencePolicy(part,std::move(preserved),true);
         preserved=finalizeParagraphAuthority(part,std::move(preserved),mode);
+        preserved=RestoreAlignToGeneral(part,std::move(preserved));
         if(!wantMap)preserved.map.clear();
         return preserved;
     }
@@ -196,6 +271,7 @@ inline paragraph_restore::Result RestoreSection(const std::u32string& part,
         first=formatWithNormalPreserve(std::move(first),true);
         first=formatRecoverySentencePolicy(part,std::move(first),false);
         first=finalizeParagraphAuthority(part,std::move(first),mode);
+        first=RestoreAlignToGeneral(part,std::move(first));
     }
     if(!wantMap)first.map.clear();
     return first;

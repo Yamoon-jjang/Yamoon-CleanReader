@@ -21,13 +21,15 @@ inline bool terminal(V t){
  return !t.empty()&&anyEnd(t,{U".",U"!",U"?",U"…",U"。",U"！",U"？",U"⋯"});
 }
 inline bool structural(V t,const chapseries::Series& series){
- if(t.empty()||series.match(U(t))||chapseries::endMarker(U(t)))return true;
+ if(t.empty())return true;
+ // 값싼 검사를 먼저 하고 글 전체 회차 모양 확인은 마지막에 (결과 같음)
  if(anyStart(t,{U"제목",U"목차",U"프롤로그",U"에필로그",U"작가의 말",U"후기",U"외전",U"Chapter",U"제 ",U"※",U"◆",U"■",U"●",U"★",U"- ",U"* ",U"• ",U"[",U"【",U"{",U"<",U"#",U"http",U"www."}))return true;
  if(t.find_first_of(U"\t|=<>\\\u200b\u200c\u200d\ufeff")!=V::npos)return true;
  auto col=t.find_first_of(U":：");if(col!=V::npos&&col<16)return true;
  size_t k=t.front()==U'제'?1:0;while(k<t.size()&&t[k]==U' ')++k;size_t a=k;
  while(k<t.size()&&t[k]>=U'0'&&t[k]<=U'9')++k;
- return k>a&&k<t.size()&&V(U"화장편권회.:)").find(t[k])!=V::npos;
+ if(k>a&&k<t.size()&&V(U"화장편권회.:)").find(t[k])!=V::npos)return true;
+ U line(t);return series.match(line)||chapseries::endMarker(line);
 }
 inline bool shift(V t){return anyStart(t,{U"한편 ",U"그 시각 ",U"다음 날 ",U"이튿날 ",U"며칠 후 ",U"며칠 뒤 ",U"그로부터 ",U"그날 밤 ",U"반면 "});}
 inline bool quoteStart(V t){return !t.empty()&&V(U"\"'“‘「『").find(t.front())!=V::npos;}

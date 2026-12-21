@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.8.2).
+"""Build-time checks for the current release (v2.9.0).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.8.2"' in main
-assert "FILEVERSION 2,8,2,0" in rc and "PRODUCTVERSION 2,8,2,0" in rc and 'VALUE "ProductVersion", "2.8.2"' in rc
-assert "야문 클린리더 v2.8.2" in manual
+assert 'kVersion = L"2.9.0"' in main
+assert "FILEVERSION 2,9,0,0" in rc and "PRODUCTVERSION 2,9,0,0" in rc and 'VALUE "ProductVersion", "2.9.0"' in rc
+assert "야문 클린리더 v2.9.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -223,7 +223,7 @@ before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32str
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 # Reviewed core also protects distinct vertical box-drawing rows.
 # The local source-layout and symbol-row tests verify these changes.
-assert actual == "d24f3b647b010b061eaf9af4b63e2e6fb97f4d3e", actual
+assert actual == "e3cb035a06b8743e58b4790d78c3d7b69a32fa33", actual  # v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔
 assert b"std::vector<char> localSentenceLine(n,0)" in before
 assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
@@ -450,7 +450,7 @@ assert "inline Series detect(const U& text)" in series and "inline bool endMarke
 assert "chapseries::Series series = chapseries::detect(inRaw);" in engine          # 큰 글을 나누기 전에 글 전체로
 assert before.count(b"chapseries::detect(") == 1                                     # 기존 엔진 그대로
 legacy, new_plan = extra.split(b"namespace source_boundary {", 1)
-assert legacy.count(b"chapseries::detect(") == 6  # 기존 검사 횟수 유지
+assert legacy.count(b"chapseries::detect(") == 7  # 기존 6곳 + v2.8.3 빈 줄 사이 끊긴 조각 판별
 old_plan, flow_plan = new_plan.split(b"static std::vector<Decision> paragraphFlow(", 1)
 assert old_plan.count(b"chapseries::detect(") == 1
 flow_plan, witness_plan = flow_plan.split(b"namespace source_witness {", 1)
@@ -462,13 +462,13 @@ assert b"if(opt.splitMode!=1&&opt.splitMode!=2)return {};" not in witness_plan
 assert b"if(needReference)ref.ensure();" in witness_plan
 assert b"ref.shortProgressiveRepair=false;" in legacy
 assert b"source_boundary::collect(inRaw)" in new_plan
-assert b"auto flow=source_boundary::paragraphFlow(inRaw,opt,ref);" in new_plan
+assert b"flow=source_boundary::paragraphFlow(inRaw,opt,ref);" in new_plan  # v2.8.3: 독립 분석 동시 계산
 assert b"if(opt.splitMode==1)flow.clear();" not in new_plan
 assert b"Source recovery is independent of paragraph formatting" in new_plan
 assert b"formatSentencePieces(" in before and b"formatSentencePieces(" in witness_plan
 assert b"formatPreservedParagraphs(first.text,first.map,opt,first.report)" in witness_plan
 assert b"preserveParagraphGaps(prev.text,next.text)" in witness_plan
-assert b"source_witness::atomicContinuations(inRaw,opt,ref)" in witness_plan
+assert b"source_witness::atomicContinuations(inRaw,opt,refAtoms)" in witness_plan  # v2.8.3: 자기 참고본으로 동시 계산
 assert b"source_witness::reconcile(inRaw,atoms" in witness_plan
 assert b"o.splitMode=1;o.blankMode=0;o.shortProgressiveRepair=false;" in witness_plan
 assert b"source_boundary::reconcile(inRaw,sourcePlan" in new_plan
@@ -556,7 +556,7 @@ assert (root / ".github/release-notes/v2.8.1.md").exists()
 # v2.8.2 production mode: one checkbox, no selectable Smart path. The old
 # key in an existing INI is ignored; normal options and engine are untouched.
 assert (root / ".github/release-notes/v2.8.2.md").exists()
-assert 'VALUE "FileVersion", "2.8.2"' in rc
+assert 'VALUE "FileVersion", "2.9.0"' in rc
 assert '[2.8.2 — 파괴된 문단 복구' in manual
 routing=main[main.index("static paragraph_restore::Mode ReadRestoreMode()"):main.index("static void UpdateRestoreControls()")]
 assert "Mode::Off" in routing and "return paragraph_restore::Mode::Full;" in routing
@@ -566,7 +566,16 @@ assert 'MkCheck(ID_RESTORE, L"파괴된 문단 복구", false)' in main
 assert "put(g_chkRestore,cx," in main
 assert adapter.count("finalizeParagraphAuthority(part,")==2
 assert "preserveIndependentParagraphWitnesses(part,r," in adapter
-for path,expected in (("src/engine.cpp","16c4f71c4a13244422863c469ea0fb81b3f70804"),
+for path,expected in (("src/engine.cpp","4a9a9ab4d541d37a3f7a14d2f398bdf8d891da2e"),
                       ("src/engine.h","ede16196150f9f95b0675c98366d81922ea2edf8")):
     assert subprocess.check_output(["git","hash-object",path],cwd=root,text=True).strip()==expected, path
 print("v2.8.2 unified recovery routing, ordinary-engine identity and final paragraph authority: PASS")
+
+# v2.9.0: 빈 줄·공백 줄 사이 끊긴 조각, 글자 종류 경계 문장 나눔, [합치지 않음] 줄 유지, 복구 결과를 기본 설정 모양에 맞춤
+assert (root / ".github/release-notes/v2.9.0.md").exists()
+assert "namespace fragment_bridge {" in engine and "fragment_bridge::find(inRaw)" in engine
+assert "static int scriptFamily(C c)" in engine
+assert "if(keepLinesOnly(opt))return tidyKeepLines(inRaw,opt,rep,outMap);" in engine
+assert adapter.count("RestoreAlignToGeneral(part,")==2
+assert "[2.9.0 — 끊긴 줄 정리와 복구 모드 결과 크게 개선]" in manual and "3-2. 어떤 설정을 고를까 (사용 팁)" in manual
+print("v2.9.0 bridged fragments, script-change split, keep-lines option and general-form recovery: PASS")

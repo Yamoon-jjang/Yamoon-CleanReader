@@ -1,5 +1,7 @@
 // TextTidy - 문단 정리 엔진
 #include "engine.h"
+#include <thread>
+#include <exception>
 #include "chapter_series.h"
 #include "repair_lexicon.h"
 #include <vector>
@@ -22,6 +24,7 @@ typedef std::u32string S;
 // 공백으로 보이는 글자: 일반 공백, 탭, 전각 공백, NBSP 등 유니코드 공백과
 // 한글 채움 문자(ㅤ U+3164, ﾠ U+FFA0, 초성·중성 채움)와 점자 공백(⠀)처럼 "빈칸"으로 쓰이는 글자
 bool isWS(C c) {
+    if (c > ' ' && c < 0xA0) return false;  // 흔한 글자 빠른 길 (결과 같음)
     return c == ' ' || c == '\t' || c == 0x3000 || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) ||
            c == 0x202F || c == 0x205F || c == 0x1680 || c == 0x3164 || c == 0xFFA0 || c == 0x115F ||
            c == 0x1160 || c == 0x2800;
@@ -29,6 +32,7 @@ bool isWS(C c) {
 // 보이지 않는 서식 문자(결합자·방향 표시·소프트 하이픈·이체 선택자 등). 원문 그대로 두되,
 // 문장 끝·줄 첫머리 판단 같은 곳에서는 없는 것처럼 건너뛰고 봄
 bool isInvisible(C c) {
+    if (c < 0xAD || (c >= 0xAC00 && c <= 0xD7A3)) return false;  // 빠른 길 (결과 같음)
     return c == 0x200B || c == 0x200C || c == 0x200D || c == 0xFEFF || c == 0x2060 || c == 0xAD || c == 0x180E ||
            c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2061 && c <= 0x2064) ||
            (c >= 0x2066 && c <= 0x2069) || (c >= 0xFE00 && c <= 0xFE0F);
@@ -407,6 +411,8 @@ void encloseRoles(const S& p0, int startQ, std::vector<char>& role, int& endQ) {
     }
 }
 
+// 글자 종류: 1 한글, 2 한자·가나, 3 로마자, 0 그 밖
+static int scriptFamily(C c) { return isHangulSyl(c) ? 1 : isKanaHan(c) ? 2 : isAsciiAlpha(c) ? 3 : 0; }
 std::vector<Range> splitSentences(const S& p, int startQ = 0, bool inSpeech = false) {
     std::vector<Range> out;
     size_t n = p.size();
@@ -459,6 +465,12 @@ std::vector<Range> splitSentences(const S& p, int startQ = 0, bool inSpeech = fa
         // 영어·유럽어: 대사가 끝나고 대문자로 새 문장 시작 ("Yes." It cost...)
         C u = p[q];
         if (westPara && encQuote && ended && q > i + 1 && (isUpperWest(u) || u == 0xBF || u == 0xA1)) cutAt(q);
+        // 문장이 끝난 대사 바로 뒤에 다른 글자 종류의 문장이 붙음 (v2.8.3): "…거든요.”雨が止んだ。"
+        if (ended && q == i + 1) {
+            size_t k = i; while (k > 0 && (isTermChar(p[k - 1]) || isCloseQuote(p[k - 1]))) --k;
+            C b0 = k > 0 ? p[k - 1] : 0;
+            if (scriptFamily(b0) && scriptFamily(u) && scriptFamily(b0) != scriptFamily(u)) cutAt(q);
+        }
     };
 
     auto isSepSym = [](C c) {
@@ -569,6 +581,10 @@ std::vector<Range> splitSentences(const S& p, int startQ = 0, bool inSpeech = fa
             cutAt(after);
         } else if (isHangulSyl(nx) && isHangulSyl(before) && (strong && (!onlyOneDot || isEndingSyl(before)))) {
             // 줄바꿈이 공백 없이 지워진 글: "했다.그는"
+            cutAt(after);
+        } else if (strong && p[i] != 0x2026 && p[i] != 0x2025 && scriptFamily(before) && scriptFamily(nx) &&
+                   scriptFamily(before) != scriptFamily(nx)) {
+            // 글자 종류가 바뀌는 곳 (v2.8.3): "지나갔다.真帆は", "いなかった。서윤은", "observatory.雨が"
             cutAt(after);
         } else if (cjkPara && !isCloseQuote(nx) && !isCloseBracket(nx) && nx != 0xFF09 && nx != 0x3015 && nx != 0x3017) {
             // 중국어·일본어: 。！？ 뒤에 띄어쓰기 없이 다음 문장이 이어짐 ("。。。" 같은 말줄임은 제외)
@@ -6162,6 +6178,132 @@ static bool cutWord(const S& l,const S& r){
     if((repairStandaloneShape(r)||repairIndependent(r))&&!(l.size()==1&&r.size()>=2&&(shape&2)))return false;
     return shape||(repairVerbStem(w)&&!(repairLex(w)&2));   // 뒤쪽은 사라져(사라지+어)처럼 줄어든 꼴
 }
+// 빈 줄·공백만 있는 줄·큰 정렬 공백을 사이에 두고 끊긴 조각 (v2.8.3)
+// "나 / (빈 줄) / 는 그날", "真帆 / (공백 줄) / は夕暮れ", "Evan check      /       ed", "showed 2 / (빈 줄) / :3"
+// 앞 줄이 문장 중간에서 끝나고 뒷 줄이 혼자 시작할 수 없는 말로 시작할 때만 이음. 모든 정리 방식에 같은 근거로 씀
+// (끊긴 줄: 합치지 않음 은 이 근거를 쓰지 않음). 깨끗한 빈 줄 사이의 띄어 쓰는 이음은 하지 않음(시·짧은 문단 보호).
+namespace fragment_bridge {
+static bool hira(C c){return c>=0x3041&&c<=0x309F;}
+static bool kata(C c){return c>=0x30A0&&c<=0x30FF;}
+static bool han(C c){return (c>=0x3400&&c<=0x4DBF)||(c>=0x4E00&&c<=0x9FFF);}
+static bool latin(C c){return isAsciiAlpha(c);}
+static bool lowerLatin(C c){return c>='a'&&c<='z';}
+static bool gapSpace(C c){return isWS(c)||c==U'\r'||c==U'\n'||isInvisible(c);}
+static bool commonShort(const S& w){
+    static const char32_t* xs[]={U"a",U"A",U"I",U"an",U"An",U"of",U"to",U"in",U"on",U"at",U"is",U"it",U"be",U"by",U"or",U"as",
+        U"do",U"go",U"he",U"me",U"my",U"no",U"so",U"up",U"us",U"we",U"if",U"am",U"In",U"On",U"At",U"It",U"He",U"We",U"So",U"No",U"My",nullptr};
+    for(int i=0;xs[i];++i)if(w==xs[i])return true;
+    return false;
+}
+// 혼자서는 문장 첫머리에 올 수 없는 일본어 글자 (조사·작은 글자·촉음·장음)
+static bool jaNoStart(const S& y,size_t k){
+    C c=y[k];C n=k+1<y.size()?y[k+1]:0;
+    if(S(U"をんっゃゅょぁぃぅぇぉゎッャュョァィゥェォーゝゞヽヾ").find(c)!=S::npos)return true;
+    if(c==U'は')return n!=U'い'&&n!=U'っ'&&n!=U'じ';
+    if(c==U'が'||c==U'へ')return true;
+    if(c==U'に')return n!=U'も'&&n!=U'ゃ';
+    if(c==U'の')return n!=U'だ'&&n!=U'で';
+    return false;
+}
+static bool openMark(C c){return S(U"([{（［｛【〔〖〈《「『“‘").find(c)!=S::npos;}
+static bool closeLead(C c){return S(U"」』”’）)]】〕〗〉》、。，,!?！？").find(c)!=S::npos;}
+static bool jaComma(C c){return c==U'、'||c==U'，';}
+std::vector<mixed_break::Edit> find(const S& s){
+    struct R{size_t ls,le,x,y;};std::vector<R> rows;
+    for(size_t a=0;a<=s.size();){
+        size_t b=s.find(U'\n',a);if(b==S::npos)b=s.size();
+        size_t x=a,y=b;
+        while(x<y&&gapSpace(s[x]))++x;
+        while(y>x&&gapSpace(s[y-1]))--y;
+        if(x<y)rows.push_back({a,b,x,y});
+        if(b==s.size())break;
+        a=b+1;
+    }
+    std::vector<mixed_break::Edit> out;
+    auto series=chapseries::detect(s);
+    size_t joinedInto=size_t(-1);   // 바로 앞 조각과 이어진 줄 (끊긴 조각이 사슬처럼 이어지는 곳)
+    for(size_t i=0;i+1<rows.size();++i){
+        const R& X=rows[i];const R& Y=rows[i+1];
+        int nl=0;bool wsLine=false;
+        for(size_t k=X.le;k<Y.ls;){size_t e=s.find(U'\n',k);if(e==S::npos||e>=Y.ls)e=Y.ls;
+            for(size_t q=k;q<e;++q)if(s[q]!=U'\r'){wsLine=true;break;}
+            k=e+1;}
+        for(size_t k=X.y;k<Y.x;++k)nl+=s[k]==U'\n';
+        if(nl<1||nl>7)continue;
+        size_t trail=0;for(size_t k=X.y;k<X.le;++k)trail+=isWS(s[k]);
+        size_t lead=0;for(size_t k=Y.ls;k<Y.x;++k)lead+=isWS(s[k]);
+        const bool padded=nl==1&&(trail>=3||lead>=3);
+        // 줄바꿈 하나뿐인 깨끗한 자리도 혼자 시작할 수 없는 말이면 이음 (다른 근거는 기존 판단에 맡김)
+        // 확실히 망가진 자리: 공백만 있는 줄, 큰 정렬 공백, 바로 앞에서 이어진 끊긴 조각의 사슬.
+        // 깨끗한 빈 줄 사이에서는 혼자 시작할 수 없는 말(조사·어미·닫는 부호 등)만 이음 (시·제목 보호)
+        const bool strongGap=wsLine||padded||joinedInto==i;
+        S xv=visText(std::u32string_view(s).substr(X.x,X.y-X.x)),yv=visText(std::u32string_view(s).substr(Y.x,Y.y-Y.x));
+        if(xv.empty()||yv.empty())continue;
+        C xe=xv.back(),yf=yv.front();
+        int sep=-1;   // -1 잇지 않음, 0 붙여 이음, 1 띄워 이음
+        auto structuralRow=[&](const S& v){
+            return isTableRow(v)||isSymbolLine(v)||series.match(v)||chapseries::endMarker(v)||
+                   v.find_first_of(U"|=<>\\┃━│─┏┓┗┛")!=S::npos;
+        };
+        // 1) 여는 괄호·따옴표로 끝난 줄: 짝은 다음 줄에 있음
+        if(openMark(xe)&&!structuralRow(xv))sep=0;
+        // 2) 닫는 부호·쉼표·마침표로 시작하는 줄 (말줄임표·부호만 늘어선 줄은 제외)
+        else if(closeLead(yf)&&(isLetterDigit(xe)||(isCloseQuote(yf)||isCloseBracket(yf)||yf==U'」'||yf==U'』'||yf==U'）')&&
+                (isTermChar(xe)||isLetterDigit(xe)))&&!(yv.size()>1&&(yv[1]==U'.'||yv[1]==U'…'))&&
+                !(yf==U'.'&&yv.size()>1&&yv[1]==U'.'))sep=0;
+        // 3) 일본어 인용 꼬리: 「…」 / と言った
+        else if((xe==U'」'||xe==U'』')&&(yf==U'と'||(yf==U'っ'&&yv.size()>1&&yv[1]==U'て')))sep=0;
+        else if(structuralRow(xv)||structuralRow(yv)||isListItemStart(yv)||
+                continuation_repair::terminal(xv)||openMark(yf))sep=-1;
+        // 4) 숫자가 끊긴 곳: "1,2 / 04.75", "showed 2 / :3"
+        else if(isDigit(xe)&&(isDigit(yf)||(yf==U':'&&yv.size()>1&&isDigit(yv[1])))){
+            bool xnum=true,ynum=true;for(C c:xv)if(!isDigit(c)&&!isWS(c))xnum=false;for(C c:yv)if(!isDigit(c)&&!isWS(c))ynum=false;
+            if(!(xnum&&ynum))sep=0;
+        }
+        // 5) 쉼표로 끝난 줄
+        else if(xe==U','&&(isHangulSyl(yf)||latin(yf))){if(strongGap)sep=1;}
+        else if(jaComma(xe)&&(han(yf)||hira(yf)||kata(yf))){if(strongGap)sep=0;}
+        // 6) 한국어
+        else if(isHangulSyl(xe)&&isHangulSyl(yf)){
+            // 낱말은 원문에서 잘라 봄 (보이지 않는 글자도 낱말 경계로 봄: "의\u200c일을")
+            size_t a=X.y;while(a>X.x&&isHangulSyl(s[a-1]))--a;S l=s.substr(a,X.y-a);
+            size_t b=Y.x;while(b<Y.y&&isHangulSyl(s[b]))++b;S r=s.substr(Y.x,b-Y.x);
+            bool rWhole=b==Y.y||!isLetterDigit(s[b]);
+            if(rWhole&&repairParticle(r))sep=0;
+            else if(cutWord(l,r)||(strongGap&&(repairStrictCross(l,r)||repairLexicalCross(l,r))))sep=0;
+            else if((wsLine||padded)&&!mixed_break::finished(xv)&&xv.size()>=2)sep=1;
+            else if(joinedInto==i&&xv.size()<=5&&!mixed_break::finished(xv)&&
+                    std::none_of(xv.begin(),xv.end(),[](C c){return isDigit(c);}))sep=2;   // 끊긴 조각의 사슬: "나 / 는 / 그날 / 밤"
+        }
+        // 7) 영어: 뒷 줄이 소문자로 시작 (문장은 소문자로 시작하지 않음)
+        else if(latin(xe)&&lowerLatin(yf)){
+            size_t a=xv.size();while(a&&latin(xv[a-1]))--a;S l=xv.substr(a);
+            size_t b=0;while(b<yv.size()&&latin(yv[b]))++b;S r=yv.substr(0,b);
+            sep=((r.size()<=2&&!commonShort(r))||(l.size()<=2&&!commonShort(l)))?0:1;   // 짧은 조각은 낱말 중간
+            if(sep==1&&!strongGap)sep=-1;
+        }
+        // 8) 일본어·중국어
+        else if((han(xe)||hira(xe)||kata(xe))&&(han(yf)||hira(yf)||kata(yf))){
+            bool kanaX=false;for(C c:xv)kanaX|=hira(c)||kata(c);
+            bool commaX=false;for(C c:xv)commaX|=jaComma(c);
+            if(hira(yf)||kata(yf)){
+                if(jaNoStart(yv,0))sep=0;
+                else if(strongGap&&kanaX&&xv.size()>=3&&hira(yf))sep=0;
+            }else if(han(yf)){
+                // 한자로 시작: 앞 줄이 문장 중간(쉼표 뒤)이고 뒷 줄이 짧게 문장을 끝낼 때만
+                size_t t=yv.find_first_of(U"。！？");
+                if(strongGap&&commaX&&t!=S::npos&&t<=12)sep=0;
+                else if(strongGap&&kanaX&&hira(xe)&&xv.size()>=4)sep=0;
+            }
+        }
+        if(sep<0)continue;
+        // 띄워 잇는 약한 근거는 제목처럼 보이는 앞 줄에는 쓰지 않음
+        if(sep==1&&isHeading(xv,widthOf(xv)))continue;
+        out.push_back({X.y,Y.x,sep?U" ":U"",true});joinedInto=i+1;
+    }
+    return out;
+}
+} // namespace fragment_bridge
 // 글 전체에서 한 곳만 끊겨 있어도 이을 수 있는 확실한 문법 근거:
 // 줄이 용언의 꾸미는 꼴("…키스를 나눈", "…떠나던")로 끝나면 문장이 거기서 끝날 수 없음.
 // 빈 줄 하나(줄바꿈 둘)만 대상. 장면 구분일 수 있는 더 넓은 간격과 제목·목록·대사 경계는 그대로 둠.
@@ -6743,7 +6885,7 @@ static BoundaryEdits deletionEdges(const std::vector<continuation_repair::Gap>& 
 struct RenderEvidence {
     std::optional<CharacterWrapPlan> character;
     std::array<std::optional<BoundaryEdits>,2> physical;
-    std::optional<BoundaryEdits> witnesses,structures,eastChains,lonely,progressive,foreign,local,irregular;
+    std::optional<BoundaryEdits> witnesses,structures,eastChains,lonely,progressive,foreign,local,irregular,bridges;
     std::optional<std::vector<continuation_repair::Gap>> grammatical;
     std::optional<std::vector<continuation_repair::CharEdge>> charSentence;
 };
@@ -6880,6 +7022,13 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
         layout.insert(layout.end(),referenceEdges.begin(),referenceEdges.end());
         orderEdges(layout);
     }
+    {   // 빈 줄·공백 줄을 사이에 두고 끊긴 조각 (v2.8.3): 모든 정리 방식에 같은 근거. 기존 판단이 있는 자리는 기존 판단이 우선
+        const auto& bridges=evidenceValue(ev.bridges,[&]{return fragment_bridge::find(inRaw);});
+        if(!bridges.empty()){
+            layout.insert(layout.end(),bridges.begin(),bridges.end());
+            orderEdges(layout,true);
+        }
+    }
     {
         const auto& lonely=evidenceValue(ev.lonely,[&]{return lonelyClauseBreaks(inRaw);});
         if(!lonely.empty()){
@@ -6984,7 +7133,7 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
                     out[write]=out[i];(*m)[write++]=(*m)[i++];
                     if(wantSpace){
                         while(i<end&&isInvisible(out[i])){out[write]=out[i];(*m)[write++]=(*m)[i++];}
-                        out[write]=U' ';(*m)[write++]=int(g->a);++i;
+                        out[write]=U' ';(*m)[write]=write?std::max(int(g->a),(*m)[write-1]):int(g->a);++write;++i;   // 위치 표는 늘 차례대로 (보이지 않는 글자 뒤에 띄어쓰기를 넣을 때)
                     }
                     while(i<end){if(isWS(out[i])||out[i]==U'\n'||out[i]==U'\r')++i;
                         else {out[write]=out[i];(*m)[write++]=(*m)[i++];}}
@@ -8106,6 +8255,8 @@ static bool regularParagraphLayout(const S& text){
     }
     return true;
 }
+// 이 크기(글자 수) 이상이면 서로 독립인 분석을 동시에 계산 (결과는 같고 시간만 줄어듦)
+static constexpr size_t kParallelChars=60000;
 static std::u32string tidyProcessImpl(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap,bool finish,bool repeat=true){
     // Explicit textual transformations and manual spacing are intentionally
     // not idempotent (e.g. user replacement a -> aa). Never replay them.
@@ -8114,13 +8265,36 @@ static std::u32string tidyProcessImpl(const std::u32string& inRaw,const TidyOpti
         !opt.fullToHalf&&opt.sceneMode!=1&&opt.replaces.empty()&&opt.regexReplaces.empty()&&
         opt.deleteLines.empty()&&opt.regexDeleteLines.empty();
     if(!automatic||inRaw.empty()||inRaw.size()>=size_t(INT_MAX))return tidyBoundaryOnce(inRaw,opt,rep,outMap);
-    BoundaryReference ref{inRaw,opt};
-    auto sourcePlan=source_boundary::collect(inRaw);
-    auto witnessed=source_witness::collect(inRaw,opt,ref);
-    auto atoms=source_witness::atomicContinuations(inRaw,opt,ref);
-    // Source recovery is independent of paragraph formatting. Collect
-    // once from the immutable input, not from a selected output layout.
-    auto flow=source_boundary::paragraphFlow(inRaw,opt,ref);
+    struct State{S text;std::vector<int> map;TidyReport report;};
+    std::vector<source_boundary::Decision> sourcePlan,witnessed,atoms,flow;
+    State first;
+    {
+        // 서로 독립인 분석 넷(원문 경계·참고 경계·짧은 이음·첫 정리)을 동시에 계산함.
+        // 모두 같은 원문과 옵션만 보는 계산이고, 참고 정리본·기억 캐시도 저마다 따로 두므로
+        // 차례로 계산할 때와 결과가 글자 하나까지 같음. 작은 글은 그대로 차례로 계산.
+        BoundaryReference ref{inRaw,opt},refAtoms{inRaw,opt},refFirst{inRaw,opt};
+        auto runAtoms=[&]{atoms=source_witness::atomicContinuations(inRaw,opt,refAtoms);};
+        auto runFirst=[&]{first.text=tidyBoundaryOnce(inRaw,opt,&first.report,&first.map,&refFirst);};
+        auto runMain=[&]{
+            sourcePlan=source_boundary::collect(inRaw);
+            witnessed=source_witness::collect(inRaw,opt,ref);
+            // Source recovery is independent of paragraph formatting. Collect
+            // once from the immutable input, not from a selected output layout.
+            flow=source_boundary::paragraphFlow(inRaw,opt,ref);
+        };
+        if(inRaw.size()<kParallelChars){runMain();runAtoms();runFirst();}
+        else{
+            std::exception_ptr errAtoms,errFirst;
+            std::thread ta([&]{TidyMemoScope memo;try{runAtoms();}catch(...){errAtoms=std::current_exception();}});
+            std::thread tf([&]{TidyMemoScope memo;try{runFirst();}catch(...){errFirst=std::current_exception();}});
+            std::exception_ptr errMain;
+            try{runMain();}catch(...){errMain=std::current_exception();}
+            ta.join();tf.join();
+            if(errMain)std::rethrow_exception(errMain);
+            if(errAtoms)std::rethrow_exception(errAtoms);
+            if(errFirst)std::rethrow_exception(errFirst);
+        }
+    }
     for(auto e:flow){
         // A real sentence ending belongs to the layout stage. Only
         // unfinished physical lines qualify as mode-independent repairs.
@@ -8150,11 +8324,23 @@ static std::u32string tidyProcessImpl(const std::u32string& inRaw,const TidyOpti
             atoms.push_back(e);
         sourcePlan.push_back(e);
     }
+    // 낱말 사이 띄어쓰기가 하나도 없는 줄에는 띄어쓰기를 새로 넣지 않음 (v2.8.3: 일부만 띄면 더 어색함, 원문 그대로)
+    {
+        auto spacelessAt=[&](size_t p){
+            // 그 자리가 든 문장(줄 안에서 문장 끝 부호 사이)만 봄
+            auto stop=[](C c){return c==U'\n'||isTermChar(c);};
+            size_t a=p,b=p;while(a>0&&!stop(inRaw[a-1]))--a;while(b<inRaw.size()&&!stop(inRaw[b]))++b;
+            while(a<b&&isWS(inRaw[a]))++a;while(b>a&&isWS(inRaw[b-1]))--b;
+            int ko=0;for(size_t k=a;k<b;++k){if(isWS(inRaw[k]))return false;ko+=isHangulSyl(inRaw[k]);}
+            return ko>=10;
+        };
+        auto insertsSpace=[&](const source_boundary::Decision& e){
+            return e.a==e.b&&e.separator==source_boundary::Separator::Spaced&&e.a<inRaw.size()&&spacelessAt(e.a);
+        };
+        for(auto* v:{&sourcePlan,&witnessed,&atoms})v->erase(std::remove_if(v->begin(),v->end(),insertsSpace),v->end());
+    }
     std::stable_sort(sourcePlan.begin(),sourcePlan.end(),[](const auto& a,const auto& b){return a.a<b.a;});
     sourcePlan.erase(std::unique(sourcePlan.begin(),sourcePlan.end(),[](const auto& a,const auto& b){return a.a==b.a;}),sourcePlan.end());
-    struct State{S text;std::vector<int> map;TidyReport report;};
-    State first;first.text=tidyBoundaryOnce(inRaw,opt,&first.report,&first.map,&ref);
-    S().swap(ref.text);std::vector<int>().swap(ref.map);ref.evidence=RenderEvidence{};
     auto space=[](C c){return isWS(c)||c==U'\n'||c==U'\r';};
     if(repeat&&first.text!=inRaw&&boundary_settlement::hasDocumentContext(first.text,space)){
         auto step=[&](const State& prev,State& next){
@@ -8283,7 +8469,47 @@ static bool preserveParagraphGaps(const S& prev,const S& next){
     }
     return true;
 }
+// [끊긴 줄: 합치지 않음] (v2.8.3): 원문의 줄바꿈·빈 줄은 그대로 두고 공백만 정리함
+// - 줄 앞뒤 공백(전각 포함)·탭을 지우고, 줄 안의 연속 공백·탭은 한 칸으로 ([공백·문장부호 다듬기]가 켜졌을 때)
+// - 공백만 있는 줄은 빈 줄로. 줄을 합치거나 문장마다 새로 나누지 않음. 보이지 않는 글자는 그대로 둠
+// 글자를 바꾸는 옵션(따옴표·말줄임표·한자·쪽 번호 제거·찾아 바꾸기·제목 꾸밈·들여쓰기)을 함께 고르면 기존 처리를 씀
+static bool keepLinesOnly(const TidyOptions& o){
+    return o.joinMode==1&&!o.removeJunk&&!o.chapNorm&&!o.titleMark&&!o.quoteMode&&!o.ellipsisMode&&!o.stripHanja&&
+           !o.fullToHalf&&o.indent==0&&o.replaces.empty()&&o.regexReplaces.empty()&&o.deleteLines.empty()&&o.regexDeleteLines.empty();
+}
+static std::u32string tidyKeepLines(const std::u32string& in,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
+    std::u32string out;std::vector<int> map;out.reserve(in.size());if(outMap)map.reserve(in.size());
+    TidyReport r;int paras=0;bool prevBlank=true;
+    for(size_t a=0;a<=in.size();){
+        size_t b=in.find(U'\n',a);bool last=b==std::u32string::npos;if(last)b=in.size();
+        size_t e=b;if(e>a&&in[e-1]==U'\r')--e;
+        size_t x=a,y=e;
+        while(x<y&&isWS(in[x]))++x;
+        while(y>x&&isWS(in[y-1]))--y;
+        ++r.inLines;
+        bool content=false;for(size_t k=x;k<y;++k)if(!isInvisible(in[k])){content=true;break;}
+        if(content){++r.textLines;if(prevBlank)++paras;prevBlank=false;}else prevBlank=true;
+        for(size_t k=x;k<y;){
+            if(isWS(in[k])&&opt.collapseSp){
+                size_t q=k;while(q<y&&isWS(in[q]))++q;
+                out+=U' ';if(outMap)map.push_back(int(k));
+                if(q-k>1||in[k]!=U' ')++r.spaceFixes;
+                k=q;continue;
+            }
+            out+=in[k];if(outMap)map.push_back(int(k));++k;
+        }
+        if(x>a||y<e)++r.spaceFixes;
+        if(last)break;
+        out+=U'\n';if(outMap)map.push_back(int(b));
+        a=b+1;
+    }
+    r.outParas=paras;
+    if(rep)*rep=r;
+    if(outMap)*outMap=std::move(map);
+    return out;
+}
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
+    if(keepLinesOnly(opt))return tidyKeepLines(inRaw,opt,rep,outMap);
     TidyMemoScope scope;
     // Do not cut iterative reconstruction for highly damaged documents or
     // explicit user transformations. Established source layout only needs

@@ -43,7 +43,6 @@ inline bool unitRow(V t,const chapseries::Series& series){
     char32_t f=t.front();
     if(!letter(f)&&!dig(f)&&!in(f,U"\"'“‘「『（(《〈〔[£$€±.,。，、？！?!」』”’）)》〉〕】]}｝:;"))return true;
     if(t.find_first_of(U"|=<>\\┃━│─~#")!=V::npos||t.find(U"http")!=V::npos)return true;
-    if(series.match(U(t))||chapseries::endMarker(U(t)))return true;
     if(continuation_repair::anyStart(t,{U"제목",U"목차",U"프롤로그",U"에필로그",U"작가의 말",U"후기",U"외전",U"Chapter",U"CHAPTER",U"[목록",U"[로그"}))return true;
     auto c=t.find_first_of(U":：");if(c!=V::npos&&c<=4&&!dig(t[c?c-1:0]))return true;
     size_t k=f==U'제'||f==U'第'?1:0;while(k<t.size()&&t[k]==U' ')++k;size_t a=k;
@@ -52,7 +51,7 @@ inline bool unitRow(V t,const chapseries::Series& series){
         if(a&&in(t[k],U"화장편권회부章話话回節节卷部"))return true;
         if(!a&&(in(t[k],U"화장권회")||(in(t[k],U".)")&&k+1<t.size()&&ws(t[k+1]))))return true;
     }
-    return false;
+    U line(t);return series.match(line)||chapseries::endMarker(line);  // 비싼 확인은 마지막에 (결과 같음)
 }
 // 마침표 없이 끝난 문장("…했다", "…어요")일 수 있는 줄 끝: 잇지 않음
 inline bool finished(V t){

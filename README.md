@@ -59,7 +59,9 @@
 
 끊긴 줄은 일본어의 홀로 떨어진 어미 · 장음기호(`ー`), 다음 줄로 밀린 중국어 · 일본어 문장부호까지 앞줄에 이어 붙이고, 문장 중간에 빈 줄이 끼어 끊긴 글도 잇습니다.
 
-**원래 문단의 간격을 보존하면서 문단 내부를 정리하려면** 옵션에서 [원문 문단 유지] + [자동으로 합치기] + 띄어쓰기 [자동]을 고르세요. v2.8.1은 원래 문단의 경계와 정상 빈 줄 개수를 유지하면서, 끊긴 줄·낱말 속 공백을 복원한 후 문단 안에서 [문장마다 줄바꿈]과 같은 문장 판별 규칙으로 줄을 바꿉니다. 새 문장 사이에 빈 줄을 추가하지 않습니다. 실제 문단 경계와 심하게 훼손된 줄 경계를 완벽히 구별할 수는 없습니다. [v2.8.1 변경 사항](.github/release-notes/v2.8.1.pending.md)
+빈 줄이나 공백만 있는 줄, 큰 정렬 공백을 사이에 두고 낱말 중간에서 끊긴 조각(`나 / 는`, `真帆 / は`, `check / ed`)도 알아보고 잇습니다. 문장 끝 부호 뒤에 띄어쓰기 없이 다른 글자 종류의 문장이 붙어 있으면(`지나갔다.真帆は…`) 거기서 문장을 나눕니다.
+
+**원래 문단의 간격을 보존하면서 문단 내부를 정리하려면** 옵션에서 [원문 문단 유지]를 고르세요. 원래 문단의 경계와 빈 줄 개수는 그대로 두고, 문단 안의 끊긴 줄을 이은 뒤 문장마다 줄을 바꿉니다. **줄 모양을 원문 그대로 두려면** [끊긴 줄: 합치지 않음]을 고르세요. 줄은 그대로 두고 공백만 정리합니다.
 
 ## 파괴된 문단 복구
 
@@ -67,17 +69,16 @@
 
 <img src="docs/screenshots/06-paragraph-recovery.png" alt="파괴된 문단 복구 — 문장마다 빈 줄이 낀 소설을 문단으로 다시 묶기" width="100%">
 
-<sub>문장마다 빈 줄이 낀 글을 문단으로 다시 묶는 예시(이전 화면). 현재 복구 방식 선택 목록은 없으며 체크박스 하나로 작동합니다.</sub>
+<sub>문장마다 빈 줄이 낀 글을 문단으로 다시 묶는 예시</sub>
 
-- 복구 기능은 하나로 통합되어 문서 전체에서 잘못된 줄·문단을 검사하고 정상적인 문단 경계는 가능한 한 보호합니다.
-- 문단을 재구성한 뒤 끊긴 줄을 연결하고 완결된 문장마다 줄바꿈하며, 서로 다른 문단은 빈 줄로 구분합니다.
+- 복구는 문단을 어디서 나누고 묶을지만 판단합니다. 문장 사이의 연결과 주제 전환을 보고 같은 문단의 문장끼리 다시 묶고, 정상적인 문단 경계는 보호합니다.
+- 끊긴 줄 잇기, 띄어쓰기, 문장마다 줄바꿈, 대사·제목 앞뒤 빈 줄은 기본 설정과 똑같이 정리합니다. 그래서 복구 결과는 기본 설정 결과와 모양이 같고, 문단 묶음만 다릅니다.
 
 - 한국어 · 중국어 · 일본어 · 영어 글의 문장 끝 · 대사 · 장면 · 회차 제목 · 목록을 살펴 문단을 다시 짭니다.
-- 일정한 폭으로 잘려 문장 중간이 끊긴 한국어 글도 잇습니다. 다만 폭으로 잘리기만 한 글이라면 옵션을 고를 수 있는 일반 정리를 먼저 권합니다.
 - 일반 정리와는 따로 움직입니다. 켜 둔 동안 일반 정리 옵션은 쉬고, 끄면 고르던 옵션 그대로 돌아옵니다.
 - 여러 파일 변환 · 합치기에서도 파일마다 따로 판단하고, 오래 걸리면 지난 시간과 진행 표시가 나옵니다.
 
-> **v2.8.0**은 구간별 줄 절단 분석과 어절 판정, 자동 결과의 반복 안정화를 대폭 개선했습니다. 일반 정리와 복구는 독립 엔진이며 같은 자동 설정으로 재처리할 때의 안정성을 높였지만 모든 입력의 완벽한 복구를 보장하지는 않습니다. 원본은 보관하고, 필요하면 복구 결과를 별도 저장해 일반 정리와 비교하세요. 자세한 사용법은 [매뉴얼 3-1장](dist/README.txt)에 있습니다. [v2.8.0 변경 사항](.github/release-notes/v2.8.0.md)
+> **사용 팁** — 보통은 기본 설정 그대로 쓰고, 문장마다 빈 줄이 끼거나 문단 구분이 엉망인 글에만 복구를 켜세요. 복구는 맞춤법 교정이 아니므로 원본은 보관하세요. 자세한 사용법은 [매뉴얼 3-1·3-2장](dist/README.txt)에 있습니다.
 
 ## 여러 나라 글도 그 언어답게
 
@@ -207,8 +208,10 @@
 Instead of blindly removing line breaks, it first analyzes how the whole file breaks its lines, then cleans it accordingly.
 
 - **Paragraph restoration** — detects blank-line, hard-wrapped, fixed-width (old mobile TXT), single-line and list-style text; keeps multi-line dialogue together and leaves poems, lyrics and letters intact
-- **Destroyed-paragraph recovery** — a separate engine for text whose original paragraphs are no longer recognizable (for example, a blank line after every sentence or every few lines). Korean text cut at a fixed width is handled too, though normal cleanup with its full options is the better first choice there. A single recovery engine checks the whole file, protects credible existing paragraph boundaries, joins broken lines and formats complete sentences on separate lines within reconstructed paragraphs. It works independently of normal cleanup options; exact recovery is not guaranteed — keep the original file
-- **Keep original paragraphs** — repairs only clearly broken lines and spaces inside words, leaving the original line breaks and blank lines as they are
+- **Destroyed-paragraph recovery** — for text whose original paragraphs are no longer recognizable (for example, a blank line after every sentence or every few lines). Recovery decides only where paragraphs begin and end, using sentence continuity and topic shifts, and protects credible existing paragraph boundaries. Line joining, spacing, one sentence per line and blank lines around dialogue and titles are exactly the same as the default cleanup, so the output differs from the default only in paragraph grouping. Use the default settings for ordinary text and turn recovery on only for text with broken paragraphs; exact recovery is not guaranteed — keep the original file
+- **Keep original paragraphs** — keeps the original paragraph boundaries and blank-line spacing, joins broken lines inside each paragraph and puts one sentence per line
+- **Broken fragments** — joins word fragments split across blank lines, whitespace-only lines or wide alignment padding (`나 / 는`, `真帆 / は`, `check / ed`) in every layout mode, and splits sentences where a different script follows a sentence end without a space
+- **Don't join lines** — leaves every line break and blank line exactly as in the original and only cleans leading/trailing and repeated spaces
 - **Chapter detection** — finds chapter titles even when buried inside a single long line, recognizes numbered headings without a unit word (`【Arc】01`, `01｜Title`) when the same pattern repeats in order through the whole text, and builds a table of contents
 - **Chapter titles** — joins a subtitle that fell onto the next line, always separates titles from the text with a blank line, and can optionally unify chapter numbering in the text's own language (`제N화` for Korean, `第N章`/`第N話` for Chinese/Japanese, `Chapter N` for English) and frame titles with fixed-length dotted rules that fit on a phone screen or `【 】`; titles are highlighted in reading mode
 - **Korean-specific fixes** — joins decomposed jamo (NFD text from macOS), restores text spaced out letter by letter, removes Hanja in parentheses, converts full-width to half-width (advanced setting)

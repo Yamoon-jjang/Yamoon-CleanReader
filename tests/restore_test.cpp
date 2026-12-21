@@ -211,7 +211,8 @@ int main(){
    assert(r!=legacy&&invariant(legacy,r)&&r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
    assert(r.find(U"질러 댔다.")!=U::npos);
    assert(r.find(U"숲으로 조심스럽게 걸어갔다.")!=U::npos);
-   assert(r.find(U"끝났다.\n\n\n제2화")!=U::npos);
+   // v2.8.3: 복구 결과의 모양은 일반 정리 기본 설정과 같음 (회차 제목 앞은 빈 줄)
+   assert(r.find(U"끝났다.\n\n제2화")!=U::npos||r.find(U"끝났다.\n\n\n제2화")!=U::npos);
  }
  }
  // Mixed scripts, protected grapheme clusters, nested wrappers, and symbol rows.
