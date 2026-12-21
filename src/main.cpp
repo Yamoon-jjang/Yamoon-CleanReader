@@ -81,7 +81,7 @@ enum {
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
-    ID_RESTORE, ID_RESTORE_MODE, // 문단 복구
+    ID_RESTORE, // 문단 복구
     TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -109,10 +109,10 @@ static HWND g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_chkSync, g_cbParaSep, g
 static HWND g_btnPaste, g_btnClear, g_btnCopyAll, g_btnReplace;  // 글 칸 머리의 작은 단추
 static int g_srcMetaLeft = 0, g_dstMetaLeft = 0;     // 칸 머리 오른쪽 글이 시작할 수 있는 곳
 static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g_btnAbout, g_btnReset, g_btnSet;
-static HWND g_chkRestore, g_cbRestoreMode;
+static HWND g_chkRestore;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.8.1";
+static const wchar_t* kVersion = L"2.8.2";
 static const wchar_t* kDate = L"2026년 12월 20일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
@@ -1597,14 +1597,14 @@ static TidyOptions ReadOptions() {
 }
 static paragraph_restore::Mode ReadRestoreMode() {
     if (!g_chkRestore || !Checked(g_chkRestore)) return paragraph_restore::Mode::Off;
-    return CbSel(g_cbRestoreMode)==1 ? paragraph_restore::Mode::Smart : paragraph_restore::Mode::Full;
+    // 통합 복구: 이전 전체 복구 기반의 단일 실행 경로. 구 INI의 복구 방식은 무시.
+    return paragraph_restore::Mode::Full;
 }
 static void UpdateRestoreControls() {
     bool on = ReadRestoreMode()!=paragraph_restore::Mode::Off;
     for(HWND h : {g_cbBlank,g_cbJoin,g_cbSpace,g_cbSplit,g_cbParaSep,g_cbScene,g_cbIndent,g_cbQuote,g_cbEll,
                    g_chkCollapse,g_chkJunk,g_chkHanja,g_cbTitle,g_btnSet})
         if(h) {EnableWindow(h,!on);InvalidateRect(h,nullptr,TRUE);}
-    if(g_cbRestoreMode) EnableWindow(g_cbRestoreMode,on);
 }
 static int SaveEncoding(int srcEnc) {
     switch (CbSel(g_cbEnc)) {
@@ -2516,7 +2516,7 @@ static void FinishReprocess(ProcJob& j) {
     if (g_preview) { g_metaSrc += L"  ·  앞부분만 표시"; g_metaDst += L"  ·  저장은 전체"; }  // 크기가 함께 보이므로 "큰 파일이라"는 줄임
     g_chips.clear();
     if(j.restore!=paragraph_restore::Mode::Off){
-        g_chips.push_back(j.restore==paragraph_restore::Mode::Full?L"전체 복구":L"지능형 복구");
+        g_chips.push_back(L"문단 복구");
         g_chips.push_back(std::to_wstring(j.restoreStats.edits)+L"곳 변경");
         if(j.restoreStats.unsupported)g_chips.push_back(L"지원되지 않는 구간 원문 보존");
         if(j.restoreStats.rejected)g_chips.push_back(L"검증 실패 구간 원문 보존");
@@ -5380,7 +5380,6 @@ static void CreateUI() {
                         IniGet(L"title", 0));
     g_chkSync = MkCheck(ID_SYNC, L"클릭 연동", IniGet(L"sync", 1) != 0);
     g_chkRestore = MkCheck(ID_RESTORE, L"파괴된 문단 복구", false); // 매 실행 기본 OFF
-    g_cbRestoreMode = MkCombo(ID_RESTORE_MODE, {L"전체 복구",L"지능형 복구"}, IniGet(L"restoreMode",0)==1?1:0);
     UpdateRestoreControls();
     g_chkChg = MkCheck(ID_CHG, L"바뀐 곳 표시", IniGet(L"chgmark", 0) != 0);
     g_btnPaste = MkBtn(ID_PASTE, L"붙여넣기");
@@ -5460,8 +5459,7 @@ static void CreateUI() {
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
         AddTip(g_chkSync, L"클릭 연동", L"원본에서 누른 곳을 결과의 같은 곳에 보여 줌");
-        AddTip(g_chkRestore,L"파괴된 문단 복구",L"한·중·일·영 문단 복구 · 일반 정리 옵션을 적용하지 않음");
-        AddTip(g_cbRestoreMode,L"복구 방식",L"전체: 모든 후보 검사 · 지능형: 반복 파괴 구간 중심");
+        AddTip(g_chkRestore,L"파괴된 문단 복구",L"문단 재구성 · 끊긴 줄 연결 · 문장마다 줄바꿈 (일반 정리 옵션은 적용하지 않음)");
         AddTip(g_btnFull, L"전체 화면", L"F11");
         FullTip();
         AddTip(g_cbVFont, L"글꼴");
@@ -5564,7 +5562,7 @@ static void Layout() {
     static bool dropDone = false;  // 목록 항목은 바뀌지 않으므로 한 번만 잼 (창 크기를 바꿀 때 느려지지 않게)
     if (!dropDone) {
         for (HWND h : {g_cbBlank, g_cbJoin, g_cbSpace, g_cbSplit, g_cbScene, g_cbParaSep, g_cbIndent, g_cbQuote, g_cbEll, g_cbReadEnc, g_cbEnc, g_cbTitle,
-                       g_cbVFont, g_cbVSize, g_cbVColor, g_cbVLine, g_cbVMargin,g_cbRestoreMode}) dropW(h);
+                       g_cbVFont, g_cbVSize, g_cbVColor, g_cbVLine, g_cbVMargin}) dropW(h);
         dropDone = true;
     }
     lwA = labelsW({L"빈 줄", L"끊긴 줄", L"띄어쓰기"}); cwA = combosW({g_cbBlank, g_cbJoin, g_cbSpace});
@@ -5768,7 +5766,7 @@ static void Layout() {
     if (g_reading && !g_fullscreen) {  // 읽기 모드: 결과 창을 왼쪽 끝까지 넓히고, 칸 머리 없이 종이만 (읽기 도구는 보기 설정 줄에)
         g_rcSrcHead = {0, 0, 0, 0};
         g_rcDstHead = {m, top, W - m, top};  // 높이 0: 둥근 종이의 위 끝
-        for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkRestore, g_cbRestoreMode, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
+        for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkRestore, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
         put(g_src, 0, 0, 0, 0, false);
         int topInset = S(4);  // 둥근 위 모서리가 보이게 (아래 모서리와 같게)
         put(g_dst, m + 1, top + topInset, W - m * 2 - 2, bottom - top - topInset - 1 - edBottomInset);
@@ -5781,7 +5779,7 @@ static void Layout() {
             rx += S(30) + S(2);
         }
         g_dstMetaLeft = rx + S(8);
-        for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkRestore, g_cbRestoreMode, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
+        for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkRestore, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
         put(g_src, 0, 0, 0, 0, false);
         put(g_dst, m + 1, top + headH, W - m * 2 - 2, bottom - top - headH - 1 - edBottomInset);
     } else {
@@ -5795,17 +5793,14 @@ static void Layout() {
             int syncFull=MeasureW(g_uiFont,L"클릭 연동")+S(26);
             int restoreFull=MeasureW(g_uiFont,L"파괴된 문단 복구")+S(26);
             int restoreShort=MeasureW(g_uiFont,L"문단 복구")+S(26);
-            int modeW=MeasureW(g_uiFont,L"지능형 복구")+S(34);
             int sw=syncFull,rw=restoreFull;
-            if(avail<sw+rw+modeW+S(12))rw=restoreShort;
-            if(avail<sw+rw+modeW+S(12))sw=S(22);
-            if(avail<sw+rw+modeW+S(12))rw=S(22);
-            if(avail<sw+rw+modeW+S(12))modeW=std::max(S(70),avail-sw-rw-S(12));
+            if(avail<sw+rw+S(12))rw=restoreShort;
+            if(avail<sw+rw+S(12))sw=S(22);
+            if(avail<sw+rw+S(12))rw=S(22);
             setText(g_chkSync,sw==syncFull?L"클릭 연동":L"");
             setText(g_chkRestore,rw==restoreFull?L"파괴된 문단 복구":rw==restoreShort?L"문단 복구":L"");
             put(g_chkSync,cx,top+(headH-S(22))/2,sw,S(22));cx+=sw+S(5);
             put(g_chkRestore,cx,top+(headH-S(22))/2,rw,S(22));cx+=rw+S(5);
-            put(g_cbRestoreMode,cx,top+(headH-cbH)/2,modeW,cbH);cx+=modeW;
             g_srcMetaLeft=cx+S(8);
         }
         int dx = g_rcDstHead.left + S(12) + MeasureW(g_cardFont, L"정리 결과") + S(10);
@@ -7051,7 +7046,6 @@ static void SaveSettings() {
     IniSet(L"optver", 2);
     IniSet(L"split", SplitMode());
     IniSet(L"sync", Checked(g_chkSync));
-    IniSet(L"restoreMode",CbSel(g_cbRestoreMode));
     IniSet(L"chgmark", Checked(g_chkChg));
     IniSet(L"parasep", CbSel(g_cbParaSep));
     IniSet(L"scene", CbSel(g_cbScene));
@@ -7094,7 +7088,7 @@ static void ResetOptions() {
     SetToggle(g_chkJunk, false);
     SetToggle(g_chkHanja, false);
     SetToggle(g_chkSync, true);
-    SetToggle(g_chkRestore,false);sel(g_cbRestoreMode,0);CbRemember(g_cbRestoreMode);UpdateRestoreControls();
+    SetToggle(g_chkRestore,false);UpdateRestoreControls();
     bool encChanged = CbSel(g_cbReadEnc) != 0;
     sel(g_cbReadEnc, 0);
     g_forceEnc = 0;
@@ -8217,13 +8211,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if(code==BN_CLICKED||code==BN_DOUBLECLICKED){
                 if(!ConfirmDiscardEdits())return 0;
                 SetToggle(g_chkRestore,!Checked(g_chkRestore));UpdateRestoreControls();Layout();OptionChanged();
-            }
-            return 0;
-        case ID_RESTORE_MODE:
-            if(code==CBN_SELCHANGE){
-                HWND cb=(HWND)lp;if(CbSel(cb)==CbApplied(cb))return 0;
-                if(!Checked(g_chkRestore)||!ConfirmDiscardEdits()){CbRevert(cb);return 0;}
-                CbRemember(cb);OptionChanged();
             }
             return 0;
         case ID_BLANK: case ID_JOIN: case ID_SPACE: case ID_SPLIT: case ID_PARASEP: case ID_SCENE: case ID_INDENT: case ID_QUOTE: case ID_ELLIPSIS: case ID_TITLE:

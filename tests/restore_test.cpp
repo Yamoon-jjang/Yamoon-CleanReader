@@ -15,6 +15,26 @@ static void check(const U& s,Mode mode){
  assert(process(r.text,mode,false).text==r.text);
 }
 int main(){
+ // v2.8.2 production recovery: exact paragraph transfer across the
+ // ordinary fallback, and the final independent boundary decision.
+ {
+  const U raw=U"항구의 불빛은 어두웠다. 다음 날 시장에는 사람들이 모였다.";
+  size_t a=raw.find(U". ")+1;
+  auto independent=apply(raw,{{a,a+1,U"\n\n"}},true);
+  auto transferred=preserveIndependentParagraphWitnesses(raw,independent,apply(raw,{},true));
+  assert(transferred.text==independent.text&&invariant(raw,transferred.text));
+  const U expected=U"기록원은 붉은 봉투를 발견했다.\n봉투 안에 낡은 사진이 들어 있었다.\n\n"
+    U"한편 항구에서는 배가 출발을 기다렸다.\n항구의 배는 짐을 실은 뒤 불빛을 밝혔다.\n\n"
+    U"다음 날 연구소에 담당자가 도착했다.\n담당자는 연구소의 잠긴 문을 열었다.\n";
+  U flat;for(char32_t ch:expected){if(ch==U'\n'){if(!flat.empty()&&flat.back()!=U' ')flat+=U' ';}else flat+=ch;}
+  flat.back()=U'\n';
+  std::vector<int> map;
+  auto restored=RestoreDocument(flat,{},Mode::Full,nullptr,&map);
+  assert(restored==expected&&recoveryParagraphAnchors(restored).size()==2);
+  assert(invariant(flat,restored)&&map.size()==restored.size()&&std::is_sorted(map.begin(),map.end()));
+  assert(RestoreDocument(expected,{},Mode::Full,nullptr,nullptr)==expected);
+ }
+
  // v2.7.5 supplementary: common exact-gap evidence in the independent
  // recovery engine, without disturbing surrounding valid paragraph boundaries.
  {
@@ -112,7 +132,7 @@ int main(){
   TidyReport rep;Stats stats;std::vector<int> map;
   U combined=normal+U"\n\n\n"+many;
   auto o=RestoreDocument(combined,{0,normal.size()+3},m,&rep,&map,&stats);
-  assert(o==formatRecoveredSentences(process(normal,m),true).text+U"\n\n\n"+formatRecoveredSentences(process(many,m),true).text);
+  assert(o==RestoreDocument(normal,{},m,nullptr,nullptr)+U"\n\n\n"+RestoreDocument(many,{},m,nullptr,nullptr));
   assert(map.size()==o.size()&&std::is_sorted(map.begin(),map.end()));
   assert(RestoreDocument(combined,{0,1},m,&rep,&map,&stats)==combined&&stats.rejected);
  }
@@ -130,7 +150,7 @@ int main(){
   check(multilingual,mode);
   TidyReport rep;std::vector<int> map;Stats stats;
   auto output=RestoreDocument(multilingual,{0,en.size()+3,en.size()+3+zh.size()+3,en.size()+3+zh.size()+3+ja.size()+3},mode,&rep,&map,&stats);
-  assert(output==formatRecoveredSentences(e,true).text+U"\n\n\n"+formatRecoveredSentences(z,true).text+U"\n\n\n"+formatRecoveredSentences(j,true).text+U"\n\n\n"+formatRecoveredSentences(process(many,mode),true).text);
+  assert(output==RestoreDocument(en,{},mode,nullptr,nullptr)+U"\n\n\n"+RestoreDocument(zh,{},mode,nullptr,nullptr)+U"\n\n\n"+RestoreDocument(ja,{},mode,nullptr,nullptr)+U"\n\n\n"+RestoreDocument(many,{},mode,nullptr,nullptr));
   assert(invariant(multilingual,output)&&std::is_sorted(map.begin(),map.end()));
  }
  // v2.7.1: real-world style broken clauses, arbitrary gaps and quote protection.

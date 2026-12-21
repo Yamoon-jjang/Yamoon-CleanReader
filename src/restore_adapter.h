@@ -4,6 +4,8 @@
 #include "engine.h"
 #include "paragraph_restore.h"
 #include "restore_layout.h"
+#include "restore_preserved_layout.h"
+#include "restore_paragraph_authority.h"
 #include "boundary_settlement.h"
 #include <algorithm>
 #include <vector>
@@ -141,8 +143,11 @@ inline paragraph_restore::Result RestoreSectionOnce(const std::u32string& part,
                     U alt=TidyProcess(part,refOpt,&rep,(wantMap||!candidates.empty())?&m:nullptr);
                     const int altLeft=restore_fixed::measure(alt).open;
                     if((mixed?altLeft*4<=left*3:altLeft*2<=left)&&restore_fixed::sameText(part,alt)&&(!wantMap||m.size()==alt.size())){
-                        r.text=std::move(alt);r.map=std::move(m);
-                        r.stats.joined=r.stats.edits=std::max(1,before.open-altLeft);r.stats.rejected=false;
+                        Result candidate;
+                        candidate.text=std::move(alt);candidate.map=std::move(m);
+                        candidate.stats=r.stats;candidate.stats.joined=candidate.stats.edits=std::max(1,before.open-altLeft);
+                        candidate.stats.rejected=false;
+                        r=preserveIndependentParagraphWitnesses(part,r,std::move(candidate));
                         r=applyAdditionalEdges(part,std::move(r),candidates);
                         if(!wantMap)r.map.clear();
                     }
@@ -172,6 +177,25 @@ inline paragraph_restore::Result RestoreSection(const std::u32string& part,
             next.stats.unsupported|=st.unsupported;
             return true;
         });
+    }
+    // A retained paragraph layout needs ordinary cleanup, not a separate
+    // reconstruction of its indentation and sentence breaks.
+    Result preserved;
+    if(reuseOriginalPreserve(part,first,preserved)){
+        preserved=formatRecoverySentencePolicy(part,std::move(preserved),true);
+        preserved=finalizeParagraphAuthority(part,std::move(preserved),mode);
+        if(!wantMap)preserved.map.clear();
+        return preserved;
+    }
+    // Resolve corroborated physical cuts before declaring the remaining gaps real.
+    first=repairRemainingPhysicalRows(part,std::move(first));
+    first=recoverCollapsedNarrative(part,std::move(first),mode);
+    // Once paragraph reconstruction has converged, lock its gaps and use the
+    // ordinary original-paragraph engine only for reversible interior edits.
+    if(!first.stats.rejected){
+        first=formatWithNormalPreserve(std::move(first),true);
+        first=formatRecoverySentencePolicy(part,std::move(first),false);
+        first=finalizeParagraphAuthority(part,std::move(first),mode);
     }
     if(!wantMap)first.map.clear();
     return first;

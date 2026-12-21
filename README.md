@@ -63,16 +63,14 @@
 
 ## 파괴된 문단 복구
 
-문장마다 빈 줄이 들어가거나 두세 줄마다 기계적으로 띄어져 **원래 문단을 알아볼 수 없게 된 글**에는 전용 복구 기능이 있습니다. 원본 칸 위의 **[파괴된 문단 복구]** 를 켜고 방식을 고르면 됩니다.
+문장마다 빈 줄이 들어가거나 두세 줄마다 기계적으로 띄어져 **원래 문단을 알아볼 수 없게 된 글**에는 전용 복구 기능이 있습니다. 원본 칸 위의 **[파괴된 문단 복구]** 를 켜면 됩니다.
 
 <img src="docs/screenshots/06-paragraph-recovery.png" alt="파괴된 문단 복구 — 문장마다 빈 줄이 낀 소설을 문단으로 다시 묶기" width="100%">
 
-<sub>문장마다 빈 줄이 낀 글을 이어지는 문장끼리 문단으로 다시 묶고, 대사와 회차 제목은 따로 둡니다</sub>
+<sub>문장마다 빈 줄이 낀 글을 문단으로 다시 묶는 예시(이전 화면). 현재 복구 방식 선택 목록은 없으며 체크박스 하나로 작동합니다.</sub>
 
-| 방식 | 하는 일 | 어울리는 글 |
-|---|---|---|
-| **전체 복구** (처음 선택값) | 글 전체를 검사해 짧게 망가진 구간까지 복구 | 전체가 잘못 줄바꿈된 글 |
-| **지능형 복구** | 되풀이되는 파괴 패턴과 앞뒤 문맥의 근거가 뚜렷한 곳을 우선 복구 | 멀쩡한 문단과 망가진 구간이 섞인 글, 일부러 짧게 쓴 줄이 있는 글 |
+- 복구 기능은 하나로 통합되어 문서 전체에서 잘못된 줄·문단을 검사하고 정상적인 문단 경계는 가능한 한 보호합니다.
+- 문단을 재구성한 뒤 끊긴 줄을 연결하고 완결된 문장마다 줄바꿈하며, 서로 다른 문단은 빈 줄로 구분합니다.
 
 - 한국어 · 중국어 · 일본어 · 영어 글의 문장 끝 · 대사 · 장면 · 회차 제목 · 목록을 살펴 문단을 다시 짭니다.
 - 일정한 폭으로 잘려 문장 중간이 끊긴 한국어 글도 잇습니다. 다만 폭으로 잘리기만 한 글이라면 옵션을 고를 수 있는 일반 정리를 먼저 권합니다.
@@ -135,7 +133,7 @@
 ## 주요 기능
 
 **정리 엔진**
-- 파괴된 문단 복구 — 문단이 무너진 글을 전용 엔진으로 다시 짜기, 전체 복구 · 지능형 복구 ([파괴된 문단 복구](#파괴된-문단-복구))
+- 파괴된 문단 복구 — 문단이 무너진 글을 전용 엔진으로 다시 짜고 문장 단위로 정리 ([파괴된 문단 복구](#파괴된-문단-복구))
 - 나누기 방식 세 가지 — 문장마다 줄바꿈 · 긴 문단만 나누기 · 원문 문단 유지
 - 괄호 · 겹친 기호(`[ ]` `{{ }}` 등) 안에서 깨진 줄과 공백 복원
 - 줄바꿈 습관 자동 판별 (빈 줄형 · 줄바꿈형 · 고정폭 · 한 줄형 · 목록형)
@@ -209,7 +207,7 @@
 Instead of blindly removing line breaks, it first analyzes how the whole file breaks its lines, then cleans it accordingly.
 
 - **Paragraph restoration** — detects blank-line, hard-wrapped, fixed-width (old mobile TXT), single-line and list-style text; keeps multi-line dialogue together and leaves poems, lyrics and letters intact
-- **Destroyed-paragraph recovery** — a separate engine for text whose original paragraphs are no longer recognizable (for example, a blank line after every sentence or every few lines). Korean text cut at a fixed width is handled too, though normal cleanup with its full options is the better first choice there. **Full** recovery checks the whole file; **Smart** recovery is more conservative and suits files that mix intact and broken parts. It works independently of the normal cleanup options and focuses on rebuilding paragraphs, so final formatting is still less polished than normal cleanup — keep the original file
+- **Destroyed-paragraph recovery** — a separate engine for text whose original paragraphs are no longer recognizable (for example, a blank line after every sentence or every few lines). Korean text cut at a fixed width is handled too, though normal cleanup with its full options is the better first choice there. A single recovery engine checks the whole file, protects credible existing paragraph boundaries, joins broken lines and formats complete sentences on separate lines within reconstructed paragraphs. It works independently of normal cleanup options; exact recovery is not guaranteed — keep the original file
 - **Keep original paragraphs** — repairs only clearly broken lines and spaces inside words, leaving the original line breaks and blank lines as they are
 - **Chapter detection** — finds chapter titles even when buried inside a single long line, recognizes numbered headings without a unit word (`【Arc】01`, `01｜Title`) when the same pattern repeats in order through the whole text, and builds a table of contents
 - **Chapter titles** — joins a subtitle that fell onto the next line, always separates titles from the text with a blank line, and can optionally unify chapter numbering in the text's own language (`제N화` for Korean, `第N章`/`第N話` for Chinese/Japanese, `Chapter N` for English) and frame titles with fixed-length dotted rules that fit on a phone screen or `【 】`; titles are highlighted in reading mode

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.8.1).
+"""Build-time checks for the current release (v2.8.2).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.8.1"' in main
-assert "FILEVERSION 2,8,1,0" in rc and "PRODUCTVERSION 2,8,1,0" in rc and 'VALUE "ProductVersion", "2.8.1"' in rc
-assert "야문 클린리더 v2.8.1" in manual
+assert 'kVersion = L"2.8.2"' in main
+assert "FILEVERSION 2,8,2,0" in rc and "PRODUCTVERSION 2,8,2,0" in rc and 'VALUE "ProductVersion", "2.8.2"' in rc
+assert "야문 클린리더 v2.8.2" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -513,7 +513,7 @@ assert "3-1. 파괴된 문단 복구" in manual
 assert (root / ".github/release-notes/v2.7.0.md").exists()
 assert (root / "tests/restore_layout_test.cpp").exists()
 assert "formatRecoveredSentences" in (root / "src/restore_adapter.h").read_text(encoding="utf-8")
-assert 'L"YamoonCleanReader.ini"' in main and 'L"restoreMode"' in main
+assert 'L"YamoonCleanReader.ini"' in main
 print("v2.7.0 production release and recovery layout contracts: PASS")
 
 # v2.7.5: retain the explicit option and recovery reference isolation.
@@ -551,3 +551,22 @@ print("v2.7.6 local grammatical and mixed-language evidence contracts: PASS")
 
 assert (root / ".github/release-notes/v2.8.0.md").exists()
 assert (root / ".github/release-notes/v2.8.1.md").exists()
+
+
+# v2.8.2 production mode: one checkbox, no selectable Smart path. The old
+# key in an existing INI is ignored; normal options and engine are untouched.
+assert (root / ".github/release-notes/v2.8.2.md").exists()
+assert 'VALUE "FileVersion", "2.8.2"' in rc
+assert '[2.8.2 — 파괴된 문단 복구' in manual
+routing=main[main.index("static paragraph_restore::Mode ReadRestoreMode()"):main.index("static void UpdateRestoreControls()")]
+assert "Mode::Off" in routing and "return paragraph_restore::Mode::Full;" in routing
+assert 'ID_RESTORE_MODE' not in main and 'g_cbRestoreMode' not in main and 'Mode::Smart' not in main
+assert 'L"restoreMode"' not in main
+assert 'MkCheck(ID_RESTORE, L"파괴된 문단 복구", false)' in main
+assert "put(g_chkRestore,cx," in main
+assert adapter.count("finalizeParagraphAuthority(part,")==2
+assert "preserveIndependentParagraphWitnesses(part,r," in adapter
+for path,expected in (("src/engine.cpp","16c4f71c4a13244422863c469ea0fb81b3f70804"),
+                      ("src/engine.h","ede16196150f9f95b0675c98366d81922ea2edf8")):
+    assert subprocess.check_output(["git","hash-object",path],cwd=root,text=True).strip()==expected, path
+print("v2.8.2 unified recovery routing, ordinary-engine identity and final paragraph authority: PASS")

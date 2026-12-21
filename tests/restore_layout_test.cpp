@@ -41,7 +41,7 @@ int main(){
  for(size_t i=0;i<r.text.size();++i)if(!ws(r.text[i]))assert(x.in[r.map[i]]==r.text[i]);
  assert(formatRecoveredSentences(apply(r.text,{},false),false).text==r.text);}
  for(auto m:{Mode::Full,Mode::Smart}){U s=c[0].in;std::vector<int> map;TidyReport rep;
- auto expected=formatRecoveredSentences(process(s,m),true).text;
+ auto expected=c[0].expected;
  assert(RestoreDocument(s,{},m,&rep,&map)==expected);
  assert(RestoreDocument(s,{},Mode::Off,nullptr,nullptr)==s);}
  std::cout<<c.size()<<" sentence layout cases and adapter/isolation/map/idempotence PASS\n";
