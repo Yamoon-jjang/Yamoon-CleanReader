@@ -703,7 +703,7 @@ static RECT g_rpOptBox;  // 옵션 묶음 테두리
 static int RpBaseH();
 static void RpLayout(HWND h) {
     RECT rc; GetClientRect(h, &rc);
-    int W = rc.right, p = S(18), lw = S(58), bw = S(132), bh = S(30), gap = S(8);
+    int W = rc.right, p = S(18), lw = S(58), bw = S(104), bh = S(30), gap = S(8);
     int bx = W - p - bw, fx = p + lw, fw = bx - S(16) - fx;
     MoveWindow(g_rpFind, fx, S(18), fw, S(300), TRUE);
     MoveWindow(g_rpRepl, fx, S(18) + bh + gap, fw, S(300), TRUE);
@@ -720,7 +720,7 @@ static void RpLayout(HWND h) {
     MoveWindow(GetDlgItem(h, ID_RP_WORD), p + S(12), oy + S(36), cw, S(24), TRUE);
     MoveWindow(GetDlgItem(h, ID_RP_REGEX), p + S(12) + cw, oy + S(36), cw, S(24), TRUE);
     MoveWindow(GetDlgItem(h, ID_RP_JOSA), p + S(12), oy + S(64), ow - S(24), S(24), TRUE);
-    MoveWindow(g_rpInfo, p + S(2), oy + S(100), ow, S(20), TRUE);
+    MoveWindow(g_rpInfo, p + S(2), oy + S(102), W - p * 2 - S(2), S(20), TRUE);  // 단추 아래까지 창 폭 전체를 씀 (긴 안내가 잘리지 않게)
     int ids[] = {ID_RP_NEXT, ID_RP_REPLACE, ID_RP_ALL, ID_RP_COUNT, ID_RP_EXPAND};
     for (int i = 0; i < 5; ++i) MoveWindow(GetDlgItem(h, ids[i]), bx, S(18) + i * (bh + gap), bw, bh, TRUE);
     int ey = RpBaseH() - S(4);
@@ -753,7 +753,7 @@ static void RpLayout(HWND h) {
 static int RpBaseH() {
     int bh = S(30), gap = S(8);
     int buttons = S(18) + 5 * (bh + gap) - gap;
-    int left = S(18) + 2 * (bh + gap) + S(4) + S(100) + S(20);
+    int left = S(18) + 2 * (bh + gap) + S(4) + S(102) + S(20);
     return std::max(buttons, left) + S(10);
 }
 static int RpClientH(bool expanded) { return RpBaseH() + (expanded ? S(300) : 0) + (g_rpListOn ? S(272) : 0); }
@@ -1055,7 +1055,7 @@ static void OpenReplace() {
             reg = true;
         }
         DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
-        RECT cr = {0, 0, S(560), RpClientH(false)};
+        RECT cr = {0, 0, S(496), RpClientH(false)};
         AdjustWindowRectEx(&cr, style, FALSE, WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW);
         int w = cr.right - cr.left, hh = cr.bottom - cr.top;
         HWND rw = CreateWindowExW(WS_EX_DLGMODALFRAME, L"YamoonReplace", L"찾기·바꾸기", style, 0, 0, w, hh, g_hwnd, nullptr, g_hInst, nullptr);

@@ -29,11 +29,16 @@ inline bool JosaTailOk(const std::wstring& t, size_t p) {
     if (p >= t.size() || !Syl(t[p])) return true;
     return In(t[p], L"의은는도만에요까");
 }
+// "로" 뒤에 이어져도 되는 말: 겹조사와 밖에·까지 (로는, 로도, 로밖에). 로봇·로비·로터리처럼 다른 글자가 이어지면 조사가 아니라 다른 낱말
+inline bool RoTailOk(const std::wstring& t, size_t p) { return JosaTailOk(t, p) || At(t, p, L"밖에") || At(t, p, L"까지"); }
+// 낱말이 끝나는 다·지·라 (유나다. / 유나지? / 유나라,). 뒤에 한글이 이어지면(유나다운) 조사로 보지 않음
+inline bool WordEndCopula(const std::wstring& t, size_t p) { return p < t.size() && In(t[p], L"다지라") && (p + 1 >= t.size() || !Syl(t[p + 1])); }
 struct JosaPair { const wchar_t* c; const wchar_t* v; };  // c: 받침 있는 말 뒤, v: 받침 없는 말 뒤
 // 긴 것부터 (앞부분이 같은 짧은 조사보다 먼저 맞춰 봄)
 inline const JosaPair* JosaPairs(size_t& n) {
     static const JosaPair k[] = {
-        {L"이야말로", L"야말로"}, {L"이라고", L"라고"}, {L"이라는", L"라는"}, {L"이라서", L"라서"}, {L"이라면", L"라면"},
+        {L"은커녕", L"는커녕"}, {L"이로구나", L"로구나"}, {L"이로군", L"로군"}, {L"이지만", L"지만"}, {L"이라니", L"라니"}, {L"이라며", L"라며"},
+        {L"이어서", L"여서"}, {L"이야말로", L"야말로"}, {L"이라고", L"라고"}, {L"이라는", L"라는"}, {L"이라서", L"라서"}, {L"이라면", L"라면"},
         {L"이라도", L"라도"}, {L"이든지", L"든지"}, {L"이나마", L"나마"}, {L"이에요", L"예요"}, {L"이었", L"였"},
         {L"이랑", L"랑"}, {L"이란", L"란"}, {L"이며", L"며"}, {L"이든", L"든"}, {L"이나", L"나"}, {L"이여", L"여"},
         {L"은", L"는"}, {L"을", L"를"}, {L"과", L"와"},
@@ -71,7 +76,14 @@ inline bool ParticleAt(const std::wstring& t, size_t pos, wchar_t oldLast) {
         if (At(t, pos, f) && JosaTailOk(t, pos + Len(f))) return true;
     }
     if (oldB) { k = CopulaPairs(n); for (size_t i = 0; i < n; ++i) if (At(t, pos, k[i].c)) return true; }
-    if (At(t, pos, (oldB && !oldR) ? L"으로" : L"로")) return true;
+    {
+        const wchar_t* ro = (oldB && !oldR) ? L"으로" : L"로";
+        if (At(t, pos, ro)) {
+            size_t q = pos + Len(ro);
+            if (RoTailOk(t, q) || At(t, q, L"부터") || At(t, q, L"서") || At(t, q, L"써")) return true;
+        }
+    }
+    if (!oldB && WordEndCopula(t, pos)) return true;
     if (At(t, pos, oldB ? L"이" : L"가") || At(t, pos, oldB ? L"아" : L"야")) return true;
     if (!oldB && (At(t, pos, L"였") || At(t, pos, L"예요"))) return true;
     for (const wchar_t* w : {L"의", L"도", L"만", L"에게", L"에서", L"에", L"한테", L"께", L"처럼", L"보다", L"까지", L"부터", L"조차",
@@ -96,7 +108,7 @@ inline size_t FixJosa(const std::wstring& t, size_t pos, wchar_t oldLast, wchar_
     // 1) 으로 / 로 (ㄹ 받침 뒤는 "로")
     for (const wchar_t* tail : {L"부터", L"서", L"써", L""}) {
         std::wstring cur = std::wstring((oldB && !oldR) ? L"으로" : L"로") + tail;
-        if (At(t, pos, cur.c_str())) return put(cur.size(), (hasB && !rieul) ? L"으로" : L"로", tail);
+        if (At(t, pos, cur.c_str()) && RoTailOk(t, pos + cur.size())) return put(cur.size(), (hasB && !rieul) ? L"으로" : L"로", tail);
     }
     size_t n;
     const JosaPair* k = JosaPairs(n);
@@ -125,6 +137,7 @@ inline size_t FixJosa(const std::wstring& t, size_t pos, wchar_t oldLast, wchar_
         bool past = k[i].v[0] == L'였';  // 유나였다·유나였고: 뒤에 늘 어미가 붙음
         if (At(t, pos, k[i].v) && (L > 1 || past || JosaTailOk(t, pos + L))) return put(L, hasB ? k[i].c : k[i].v, L"");
     }
+    if (WordEndCopula(t, pos)) return hasB ? put(1, L"이", std::wstring(1, t[pos])) : 0;  // 유나다. → 서윤이다.
     if (t[pos] == L'가' && JosaTailOk(t, pos + 1)) return put(1, hasB ? L"이" : L"가", L"");
     if (t[pos] == L'야' && (pos + 1 >= t.size() || !Syl(t[pos + 1]))) {
         if (!hasB) return 0;
