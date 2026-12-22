@@ -701,26 +701,44 @@ static void RpPlaceCenter(HWND w) {
 }
 static RECT g_rpOptBox;  // 옵션 묶음 테두리
 static int RpBaseH();
+// 입력 칸(선택목록)을 단추와 같은 높이로 맞추고, 안의 글 칸은 세로 가운데에 둠
+static void RpFitCombo(HWND c, int x, int y, int w, int height) {
+    MoveWindow(c, x, y, w, S(300), TRUE);
+    RECT cr; GetWindowRect(c, &cr);
+    int now = cr.bottom - cr.top;
+    if (now != height) {
+        int item = (int)SendMessageW(c, CB_GETITEMHEIGHT, (WPARAM)-1, 0);
+        if (item > 0) SendMessageW(c, CB_SETITEMHEIGHT, (WPARAM)-1, std::max(8, item + height - now));
+    }
+    COMBOBOXINFO ci = {sizeof(ci)};
+    if (!GetComboBoxInfo(c, &ci) || !ci.hwndItem || ci.hwndItem == c) return;
+    HDC dc = GetDC(ci.hwndItem);
+    HGDIOBJ old = SelectObject(dc, (HGDIOBJ)SendMessageW(ci.hwndItem, WM_GETFONT, 0, 0));
+    TEXTMETRICW tm; GetTextMetricsW(dc, &tm);
+    SelectObject(dc, old); ReleaseDC(ci.hwndItem, dc);
+    RECT er; GetWindowRect(ci.hwndItem, &er);
+    MapWindowPoints(nullptr, c, (POINT*)&er, 2);
+    int th = tm.tmHeight + 2;
+    if (th < height) MoveWindow(ci.hwndItem, er.left, (height - th) / 2, er.right - er.left, th, TRUE);
+}
 static void RpLayout(HWND h) {
     RECT rc; GetClientRect(h, &rc);
     int W = rc.right, p = S(18), lw = S(58), bw = S(104), bh = S(30), gap = S(8);
     int bx = W - p - bw, fx = p + lw, fw = bx - S(16) - fx;
-    MoveWindow(g_rpFind, fx, S(18), fw, S(300), TRUE);
-    MoveWindow(g_rpRepl, fx, S(18) + bh + gap, fw, S(300), TRUE);
-    RECT cr; GetWindowRect(g_rpFind, &cr);
-    int ch = cr.bottom - cr.top;  // 선택목록 실제 높이에 맞춰 이름표를 가운데로
-    MoveWindow(GetDlgItem(h, ID_RP_L1), p, S(18) + (bh - ch) / 2 + (ch - S(20)) / 2, lw, S(20), TRUE);
-    MoveWindow(GetDlgItem(h, ID_RP_L2), p, S(18) + bh + gap + (bh - ch) / 2 + (ch - S(20)) / 2, lw, S(20), TRUE);
-    MoveWindow(g_rpFind, fx, S(18) + (bh - ch) / 2, fw, S(300), TRUE);
-    MoveWindow(g_rpRepl, fx, S(18) + bh + gap + (bh - ch) / 2, fw, S(300), TRUE);
-    int oy = S(18) + 2 * (bh + gap) + S(4), ow = bx - S(16) - p, cw = (ow - S(24)) / 2;
-    g_rpOptBox = {p, oy, p + ow, oy + S(94)};
-    MoveWindow(GetDlgItem(h, ID_RP_CASE), p + S(12), oy + S(8), cw, S(24), TRUE);
-    MoveWindow(GetDlgItem(h, ID_RP_UP), p + S(12) + cw, oy + S(8), cw, S(24), TRUE);
-    MoveWindow(GetDlgItem(h, ID_RP_WORD), p + S(12), oy + S(36), cw, S(24), TRUE);
-    MoveWindow(GetDlgItem(h, ID_RP_REGEX), p + S(12) + cw, oy + S(36), cw, S(24), TRUE);
-    MoveWindow(GetDlgItem(h, ID_RP_JOSA), p + S(12), oy + S(64), ow - S(24), S(24), TRUE);
-    MoveWindow(g_rpInfo, p + S(2), oy + S(102), W - p * 2 - S(2), S(20), TRUE);  // 단추 아래까지 창 폭 전체를 씀 (긴 안내가 잘리지 않게)
+    RpFitCombo(g_rpFind, fx, S(18), fw, bh);               // [찾기] 단추와 같은 높이
+    RpFitCombo(g_rpRepl, fx, S(18) + bh + gap, fw, bh);    // [바꾸기] 단추와 같은 높이
+    MoveWindow(GetDlgItem(h, ID_RP_L1), p, S(18) + (bh - S(20)) / 2, lw, S(20), TRUE);
+    MoveWindow(GetDlgItem(h, ID_RP_L2), p, S(18) + bh + gap + (bh - S(20)) / 2, lw, S(20), TRUE);
+    // 옵션 묶음: 위는 [모두 바꾸기], 아래는 [확장] 단추와 나란히
+    int oy = S(18) + 2 * (bh + gap), oh = 3 * bh + 2 * gap, ow = bx - S(16) - p, cw = (ow - S(24)) / 2;
+    g_rpOptBox = {p, oy, p + ow, oy + oh};
+    int r1 = oy + S(9), r2 = oy + (oh - S(24)) / 2, r3 = oy + oh - S(9) - S(24);
+    MoveWindow(GetDlgItem(h, ID_RP_CASE), p + S(12), r1, cw, S(24), TRUE);
+    MoveWindow(GetDlgItem(h, ID_RP_UP), p + S(12) + cw, r1, cw, S(24), TRUE);
+    MoveWindow(GetDlgItem(h, ID_RP_WORD), p + S(12), r2, cw, S(24), TRUE);
+    MoveWindow(GetDlgItem(h, ID_RP_REGEX), p + S(12) + cw, r2, cw, S(24), TRUE);
+    MoveWindow(GetDlgItem(h, ID_RP_JOSA), p + S(12), r3, ow - S(24), S(24), TRUE);
+    MoveWindow(g_rpInfo, p + S(2), oy + oh + S(5), W - p * 2 - S(2), S(20), TRUE);  // 단추 아래까지 창 폭 전체를 씀 (긴 안내가 잘리지 않게)
     int ids[] = {ID_RP_NEXT, ID_RP_REPLACE, ID_RP_ALL, ID_RP_COUNT, ID_RP_EXPAND};
     for (int i = 0; i < 5; ++i) MoveWindow(GetDlgItem(h, ids[i]), bx, S(18) + i * (bh + gap), bw, bh, TRUE);
     int ey = RpBaseH() - S(4);
@@ -749,12 +767,10 @@ static void RpLayout(HWND h) {
     EnableWindow(g_rpFind, !g_rpExpanded);
     EnableWindow(g_rpRepl, !g_rpExpanded);
 }
-// 찾기 창 기본 높이: 단추 다섯 개 줄과 옵션 묶음(세 줄) + 알림 줄 중 더 긴 쪽
+// 찾기 창 기본 높이: 단추 다섯 개 줄 + 알림 줄
 static int RpBaseH() {
     int bh = S(30), gap = S(8);
-    int buttons = S(18) + 5 * (bh + gap) - gap;
-    int left = S(18) + 2 * (bh + gap) + S(4) + S(102) + S(20);
-    return std::max(buttons, left) + S(10);
+    return S(18) + 5 * (bh + gap) - gap + S(5) + S(20) + S(7);
 }
 static int RpClientH(bool expanded) { return RpBaseH() + (expanded ? S(300) : 0) + (g_rpListOn ? S(272) : 0); }
 static void RpResize(HWND h) {  // 확장·목록을 켜고 끌 때 창 높이를 맞춤 (화면 아래로 넘치지 않게)
