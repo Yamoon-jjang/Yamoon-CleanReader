@@ -29,6 +29,11 @@ bool isWS(C c) {
            c == 0x202F || c == 0x205F || c == 0x1680 || c == 0x3164 || c == 0xFFA0 || c == 0x115F ||
            c == 0x1160 || c == 0x2800;
 }
+// 낱말 단위로 넘긴 좁은 한글 글인가: 문장 중간에서 넘어간 줄 상당수가 한계 폭보다 짧고, 그 까닭이 "다음 낱말이 들어갈 자리가 없어서"임
+// (글자 단위로 자른 글은 문장 중간에서 넘어간 줄이 거의 모두 꽉 차 있음)
+struct WrapVote { int u = 0, shortN = 0, nofit = 0;
+    void add(int len, int first, int top) { ++u; if (len < top - 1) ++shortN; if (len + 1 + first > top) ++nofit; }
+    bool word() const { return u >= 8 && shortN * 100 >= u * 25 && nofit * 100 >= u * 90; } };
 // 보이지 않는 서식 문자(결합자·방향 표시·소프트 하이픈·이체 선택자 등). 원문 그대로 두되,
 // 문장 끝·줄 첫머리 판단 같은 곳에서는 없는 것처럼 건너뛰고 봄
 bool isInvisible(C c) {
@@ -2957,6 +2962,18 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         if (nW && nW >= nC) { cut = true; W = topW; }
         else if (nC) { cut = true; CW = topC; W = 0; }
     }
+    // 글자 단위로 자른 글로 봤어도, 실제로는 낱말 단위로 넘긴 좁은 글이면 띄어쓰기를 넣어 이음
+    if (cut && !westText) {
+        int top = 0, topW = 0; WrapVote v;
+        for (int i = 0; i + 1 < n; ++i) if (!brk[i + 1] && !lines[i].sym && !lines[i].head) { top = std::max(top, CW ? ccOf(lines[i]) : lines[i].rw); topW = std::max(topW, lines[i].rw); }
+        int lim = CW ? CW : W;
+        if (top <= lim + 1) for (int i = 0; i + 1 < n; ++i) {
+            if (brk[i + 1] || lines[i].sym || lines[i].head || endKind(lines[i].t) != 0 || !isHangulSyl(lastVis(lines[i].t))) continue;
+            int f = 0; for (C c : lines[i + 1].t) { if (isWS(c)) break; if (!isInvisible(c)) f += CW ? 1 : cw(c); }
+            v.add(CW ? ccOf(lines[i]) : lines[i].rw, f, top);
+        }
+        if (v.word()) { cut = false; ragged = true; W = topW; CW = 0; }
+    }
     // 폭이 같은 줄이 많아도 그 줄들이 대부분 문장 끝(~다.)에서 끝나면 잘린 글이 아니라 이미 정리된 글
     if (cut || ragged) {
         int full = 0, ended = 0;
@@ -4215,6 +4232,18 @@ static std::vector<char> fixedWidthLines(const std::u32string& in) {
         if (nW && nW >= nC) { byW = true; W = tW; }
         else if (nC) { byC = true; CW = tC; }
         else return res;
+    }
+    {   // 낱말 단위로 넘긴 좁은 글은 기계적으로 끊긴 줄로 보지 않음 (엔진과 같은 기준)
+        int top = 0; for (size_t i : cont) top = std::max(top, byW ? L[i].w : L[i].cc);
+        WrapVote v;
+        if (top <= (byW ? W : CW) + 1) for (size_t i : cont) {
+            S t = in.substr(L[i].a, L[i].b - L[i].a);
+            if (endKind(t) != 0 || !isHangulSyl(lastVis(t))) continue;
+            size_t q = L[i + 1].a; while (q < L[i + 1].b && isWS(in[q])) ++q;
+            int f = 0; for (; q < L[i + 1].b && !isWS(in[q]); ++q) if (!isInvisible(in[q])) f += byW ? cw(in[q]) : 1;
+            v.add(byW ? L[i].w : L[i].cc, f, top);
+        }
+        if (v.word()) return res;
     }
     auto full = [&](size_t i) { return !L[i].blank && (byW ? L[i].w >= W - 1 : L[i].cc >= CW - 1); };
     // 꽉 찬 줄이 대부분 문장 끝에서 끝나면 끊긴 글이 아니라 이미 정리된 글 (엔진과 같은 기준)

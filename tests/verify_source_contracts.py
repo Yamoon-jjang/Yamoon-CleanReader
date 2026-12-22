@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.9.1).
+"""Build-time checks for the current release (v2.9.2).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.9.1"' in main
-assert "FILEVERSION 2,9,1,0" in rc and "PRODUCTVERSION 2,9,1,0" in rc and 'VALUE "ProductVersion", "2.9.1"' in rc
-assert "야문 클린리더 v2.9.1" in manual
+assert 'kVersion = L"2.9.2"' in main
+assert "FILEVERSION 2,9,2,0" in rc and "PRODUCTVERSION 2,9,2,0" in rc and 'VALUE "ProductVersion", "2.9.2"' in rc
+assert "야문 클린리더 v2.9.2" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -223,7 +223,7 @@ before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32str
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 # Reviewed core also protects distinct vertical box-drawing rows.
 # The local source-layout and symbol-row tests verify these changes.
-assert actual == "f1ce837dacc52bb4100e19492b0847e4486da822", actual  # v2.9.1: 들여쓰기 문단 판단을 줄 둘레로 (v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔)
+assert actual == "2ba96534c769255cb6a1eb75f512a10ad7058b16", actual  # v2.9.2: 낱말 단위로 넘긴 좁은 글 판별 (v2.9.1: 들여쓰기 문단 판단을 줄 둘레로 (v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔))
 assert b"std::vector<char> localSentenceLine(n,0)" in before
 assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
@@ -556,7 +556,7 @@ assert (root / ".github/release-notes/v2.8.1.md").exists()
 # v2.8.2 production mode: one checkbox, no selectable Smart path. The old
 # key in an existing INI is ignored; normal options and engine are untouched.
 assert (root / ".github/release-notes/v2.8.2.md").exists()
-assert 'VALUE "FileVersion", "2.9.1"' in rc
+assert 'VALUE "FileVersion", "2.9.2"' in rc
 assert '[2.8.2 — 파괴된 문단 복구' in manual
 routing=main[main.index("static paragraph_restore::Mode ReadRestoreMode()"):main.index("static void UpdateRestoreControls()")]
 assert "Mode::Off" in routing and "return paragraph_restore::Mode::Full;" in routing
@@ -566,7 +566,7 @@ assert 'MkCheck(ID_RESTORE, L"파괴된 문단 복구", false)' in main
 assert "put(g_chkRestore,cx," in main
 assert adapter.count("finalizeParagraphAuthority(part,")==2
 assert "preserveIndependentParagraphWitnesses(part,r," in adapter
-for path,expected in (("src/engine.cpp","dea6331c369092c3ffd4d550b941c39d688dc8b9"),
+for path,expected in (("src/engine.cpp","38d12d3f4755977c4533e6498a21b8cdce63ec6c"),
                       ("src/engine.h","ede16196150f9f95b0675c98366d81922ea2edf8")):
     assert subprocess.check_output(["git","hash-object",path],cwd=root,text=True).strip()==expected, path
 print("v2.8.2 unified recovery routing, ordinary-engine identity and final paragraph authority: PASS")
@@ -586,3 +586,10 @@ assert "auto localEdges=localBreakEdges(inRaw,opt.blankMode==0&&opt.splitMode!=2
 assert "std::vector<char> indentAt(n, 0);" in engine
 assert "[2.9.1 — 끊긴 줄 판단을 위치와 상관없이 같게]" in manual
 print("v2.9.1 position-independent line-break decisions: PASS")
+# v2.9.2: 낱말 단위로 넘긴 좁은 글의 띄어쓰기, 조사 맞춤 보완, 찾기·바꾸기 창 폭
+assert (root / ".github/release-notes/v2.9.2.md").exists()
+assert "struct WrapVote {" in engine and engine.count(".word())") == 2
+assert "RoTailOk(t, pos + cur.size())" in (root / "src/reader_tools.h").read_text(encoding="utf-8")
+assert "RECT cr = {0, 0, S(496), RpClientH(false)};" in search
+assert "[2.9.2 — 좁은 폭 글의 띄어쓰기와 조사 맞춤 보완]" in manual
+print("v2.9.2 narrow word-wrap spacing, particle matching and find window width: PASS")
