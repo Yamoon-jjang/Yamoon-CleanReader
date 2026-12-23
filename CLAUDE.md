@@ -20,7 +20,7 @@
    이 도구는 공백을 뺀 글자가 원문과 결과에서 같은지도 확인합니다.
 5. 나머지 검사도 통과해야 합니다.
    `python3 tests/verify_source_contracts.py` (엔진을 바꾸면 이 파일의 엔진 해시·버전 확인을 함께 고침),
-   `python3 tests/compare_search_242_243.py`, `python3 tests/check_toc_lines.py`, `python3 tests/check_toc_insert.py`, `python3 tests/check_reader_tools.py`, `python3 tests/check_edit_source.py`
+   `python3 tests/compare_search_242_243.py`, `python3 tests/check_toc_lines.py`, `python3 tests/check_toc_insert.py`, `python3 tests/check_reader_tools.py`, `python3 tests/check_edit_source.py`, `python3 tests/check_long_line.py`
    (`reader_tools.h`를 고치면 `check_reader_tools.py`에 사례를 더합니다)
 6. 옵션을 켠 상태에서만 생기는 문제(예: "쪽 번호·광고·HTML 제거")는 사례 폴더에 `options.txt`(예: `--junk`)를 두면
    그 옵션으로 정리해 비교합니다. 이런 사례는 글자 수 확인을 하지 않습니다(줄을 지우는 옵션).
@@ -32,6 +32,7 @@
 - 주 대상은 한국어 소설입니다. 한국어 정리에 어떤 문제도 생기면 안 됩니다.
 - 문서 전체에서 제로폭 글자를 절대 지우지 않습니다(정리 결과에 그대로 남김).
 - 읽기 모드 속도가 느려지는 수정은 하지 않습니다.
+- 화면 색은 `main.cpp`의 `kSkins` 세 벌(청회색·미색·어두운 색)에서만 정합니다. 색은 묶음 이름 앞 아이콘과 두 글 칸 머리에만 쓰고, 누르는 단추의 아이콘은 한 가지 색으로 둡니다(산만해 보이지 않게).
 - 화면에 없는 설정은 고급 설정 파일(`YamoonCleanReader_고급설정.ini`, main.cpp의 "고급 설정 시작/끝" 구간)에 둡니다. 항목을 더하면 기본값일 때 동작이 그대로인지 확인하고, 파일 안 설명·매뉴얼 5장 [고급 설정]·`tests/check_advanced_windows.py`(Windows CI에서 실행)를 함께 고칩니다.
 - 배포 zip에는 exe·README.txt·THIRD_PARTY_NOTICES.txt·LICENSE.txt·samples만 들어갑니다. `tests/`와 이 파일은 들어가지 않습니다.
 - 매뉴얼(`dist/README.txt`, CRLF 줄바꿈 유지)과 릴리스 설명에 개발 과정을 쓰지 않고, 배포본 기준으로 씁니다.

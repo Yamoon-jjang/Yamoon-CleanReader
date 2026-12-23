@@ -112,8 +112,8 @@ static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g
 static HWND g_chkRestore;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.9.2";
-static const wchar_t* kDate = L"2026년 12월 22일";
+static const wchar_t* kVersion = L"2.9.3";
+static const wchar_t* kDate = L"2026년 12월 23일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -3174,46 +3174,54 @@ static void DoOpen() {
 // 디자인
 // 화면 색 (밝게 / 어둡게 테마)
 namespace col {
-COLORREF win, panel, panelLine, label, border, text, sub, faint, groupTitle, checkMark, checkBorder, accent, accentHover,
-    accentDown, hover, hoverBorder, chipBg, chipText, selBg, boxBorder, paneHead, status, segBg, segLine,
+COLORREF win, panel, panelLine, label, border, text, sub, faint, checkMark, checkBorder, accent, accentHover, onAccent,
+    accentDown, hover, hoverBorder, chipBg, chipText, selBg, boxBorder, paneHead, headSrc, headDst, status, segBg, segLine,
     field, fieldDis, comboHoverEdge, okText, segActive, segActiveEdge, segHover, segActiveText, swatchEdge, savedFill,
-    accentDis, accentDisText, tbFill, tbHover, tbDown, tbEdge, tbEdgeHover, tbIcon, btnFill, btnDown, editText, editBg,
-    body, toolSep, head;  // body: 글 칸 바깥 바탕, toolSep: 도구줄 묶음 사이 세로선, head: 메뉴 영역(도구줄·옵션·보기 설정) 바탕
+    accentDis, accentDisText, tbHover, tbDown, tbIcon, btnFill, btnDown, editText, editBg,
+    body, head, card, strip;  // body: 글 칸 바깥 바탕, head: 메뉴 영역 바탕, card: 옵션·보기 설정 상자, strip: 상자 제목 줄
 }
+// 화면 색 세 벌 (v2.9.3): 청회색 · 미색 · 어두운 색. 묶음 이름 앞 아이콘만 색을 달리하고, 누르는 단추의 아이콘은 한 가지 색으로 둠
+enum { SKIN_BLUE = 0, SKIN_IVORY = 1, SKIN_DARK = 2 };
+struct Skin { COLORREF bg, pane, paper, line, edge, ink, sub, faint, ac, acHover, acDown, on, sel, down, ok, strip, src, dst, dis, disText; };
+static const Skin kSkins[3] = {
+    {RGB(236, 239, 248), RGB(247, 249, 253), RGB(255, 255, 255), RGB(203, 210, 224), RGB(140, 150, 169), RGB(27, 33, 48), RGB(86, 96, 118), RGB(94, 104, 124),
+     RGB(46, 98, 196), RGB(38, 84, 172), RGB(30, 69, 146), RGB(255, 255, 255), RGB(220, 231, 250), RGB(202, 217, 243), RGB(30, 122, 82),
+     RGB(233, 237, 246), RGB(224, 233, 250), RGB(223, 242, 232), RGB(214, 221, 235), RGB(96, 108, 134)},
+    {RGB(241, 235, 221), RGB(249, 245, 234), RGB(255, 253, 246), RGB(217, 207, 184), RGB(156, 143, 115), RGB(43, 36, 24), RGB(106, 94, 72), RGB(112, 100, 78),
+     RGB(138, 90, 22), RGB(118, 76, 16), RGB(98, 62, 12), RGB(255, 255, 255), RGB(239, 226, 194), RGB(228, 211, 172), RGB(30, 122, 82),
+     RGB(239, 231, 211), RGB(230, 230, 224), RGB(226, 234, 211), RGB(226, 217, 196), RGB(118, 106, 84)},
+    {RGB(29, 33, 43), RGB(36, 41, 53), RGB(42, 48, 61), RGB(59, 67, 84), RGB(120, 131, 154), RGB(230, 234, 242), RGB(167, 177, 196), RGB(152, 163, 184),
+     RGB(141, 180, 255), RGB(165, 196, 255), RGB(118, 158, 236), RGB(17, 22, 34), RGB(52, 66, 94), RGB(64, 80, 112), RGB(127, 211, 168),
+     RGB(50, 58, 74), RGB(43, 58, 87), RGB(38, 63, 54), RGB(56, 64, 82), RGB(146, 157, 179)},
+};
 static bool g_dark = false;
+static int g_skin = SKIN_BLUE;
 static HBRUSH g_brPanel, g_brField, g_brFieldDis;
-static void ApplyThemeColors(bool dark) {
+static void ApplyThemeColors(int skin) {
     using namespace col;
-    g_dark = dark;
-    if (!dark) {
-        win = RGB(255, 255, 255); panel = RGB(247, 249, 252); panelLine = RGB(220, 226, 235); label = RGB(34, 39, 48);
-        border = RGB(208, 214, 224); text = RGB(26, 30, 38); sub = RGB(60, 68, 82); faint = RGB(88, 96, 110);
-        groupTitle = RGB(92, 112, 158); checkMark = RGB(50, 86, 158); checkBorder = RGB(96, 118, 160); accent = RGB(37, 99, 235);
-        accentHover = RGB(29, 78, 216); accentDown = RGB(30, 64, 175); hover = RGB(241, 244, 249); hoverBorder = RGB(190, 199, 212);
-        chipBg = RGB(228, 238, 255); chipText = RGB(29, 78, 216); selBg = RGB(232, 240, 254); boxBorder = RGB(150, 160, 176);
-        paneHead = RGB(255, 255, 255); status = RGB(243, 245, 249); segBg = RGB(238, 241, 246); segLine = RGB(222, 227, 235);
-        field = RGB(255, 255, 255); fieldDis = RGB(244, 246, 250); comboHoverEdge = RGB(150, 165, 190); okText = RGB(22, 128, 66);
-        segActive = RGB(255, 255, 255); segActiveEdge = RGB(208, 214, 226); segHover = RGB(228, 233, 241); segActiveText = RGB(30, 64, 175);
-        swatchEdge = RGB(150, 156, 168); savedFill = RGB(22, 140, 72); accentDis = RGB(214, 222, 238); accentDisText = RGB(96, 110, 140);
-        tbFill = RGB(244, 246, 250); tbHover = RGB(234, 241, 253); tbDown = RGB(222, 230, 244); tbEdge = RGB(188, 196, 210);
-        tbEdgeHover = RGB(140, 160, 200); tbIcon = RGB(44, 80, 158); btnFill = RGB(255, 255, 255); btnDown = RGB(230, 235, 242);
-        editText = RGB(26, 30, 38); editBg = RGB(255, 255, 255);
-        head = RGB(243, 245, 249); body = RGB(243, 245, 249); toolSep = RGB(220, 225, 233);  // 메뉴는 눈부시지 않은 옅은 회청색, 글 칸만 흰 종이
-    } else {
-        win = RGB(32, 33, 36); panel = RGB(39, 41, 45); panelLine = RGB(58, 61, 67); label = RGB(214, 218, 224);
-        border = RGB(70, 74, 82); text = RGB(230, 232, 236); sub = RGB(170, 176, 186); faint = RGB(140, 146, 156);
-        groupTitle = RGB(128, 156, 204); checkMark = RGB(138, 180, 248); checkBorder = RGB(120, 130, 150); accent = RGB(59, 130, 246);
-        accentHover = RGB(37, 99, 235); accentDown = RGB(29, 78, 216); hover = RGB(48, 51, 56); hoverBorder = RGB(95, 100, 110);
-        chipBg = RGB(37, 52, 82); chipText = RGB(147, 187, 252); selBg = RGB(45, 62, 95); boxBorder = RGB(110, 116, 126);
-        paneHead = RGB(34, 36, 40); status = RGB(38, 40, 44); segBg = RGB(45, 48, 53); segLine = RGB(60, 64, 70);
-        field = RGB(28, 29, 32); fieldDis = RGB(40, 42, 46); comboHoverEdge = RGB(110, 120, 140); okText = RGB(74, 200, 120);
-        segActive = RGB(62, 66, 73); segActiveEdge = RGB(80, 85, 94); segHover = RGB(54, 57, 63); segActiveText = RGB(147, 187, 252);
-        swatchEdge = RGB(120, 126, 136); savedFill = RGB(22, 140, 72); accentDis = RGB(52, 60, 78); accentDisText = RGB(130, 140, 160);
-        tbFill = RGB(45, 48, 53); tbHover = RGB(54, 58, 66); tbDown = RGB(62, 67, 76); tbEdge = RGB(66, 70, 78);
-        tbEdgeHover = RGB(100, 110, 130); tbIcon = RGB(147, 187, 252); btnFill = RGB(45, 48, 53); btnDown = RGB(58, 62, 70);
-        editText = RGB(222, 224, 228); editBg = RGB(28, 29, 32);
-        head = RGB(38, 40, 44); body = RGB(38, 40, 44); toolSep = RGB(62, 65, 72);
-    }
+    g_skin = skin >= SKIN_BLUE && skin <= SKIN_DARK ? skin : SKIN_BLUE;
+    g_dark = g_skin == SKIN_DARK;
+    const Skin& k = kSkins[g_skin];
+    head = body = status = k.bg;
+    win = field = btnFill = segBg = card = k.paper;
+    panel = paneHead = fieldDis = k.pane;
+    panelLine = segLine = k.line;
+    border = boxBorder = checkBorder = swatchEdge = k.edge;
+    text = label = editText = k.ink;
+    sub = tbIcon = k.sub;
+    faint = k.faint;
+    accent = checkMark = segActiveText = k.ac;
+    chipText = k.ink;
+    accentHover = k.acHover; accentDown = k.acDown; onAccent = k.on;
+    hoverBorder = comboHoverEdge = k.ac;
+    chipBg = selBg = segActive = segActiveEdge = tbHover = k.sel;
+    hover = segHover = k.strip;
+    tbDown = btnDown = k.down;
+    headSrc = k.src; headDst = k.dst; strip = k.strip;
+    okText = k.ok;
+    savedFill = RGB(22, 140, 72);
+    accentDis = k.dis; accentDisText = k.disText;
+    editBg = k.paper;
     if (g_brPanel) DeleteObject(g_brPanel);
     if (g_brField) DeleteObject(g_brField);
     if (g_brFieldDis) DeleteObject(g_brFieldDis);
@@ -3227,6 +3235,9 @@ static bool SystemDark() {  // Windows: 앱 모드 어둡게?
         return v == 0;
     return false;
 }
+// 화면 색 설정값(ini theme): 0 Windows 설정 따르기 (밝으면 청회색, 어두우면 어두운 색), 1 청회색, 2 어두운 색, 3 미색
+static int SkinOf(int mode) { return mode == 0 ? (SystemDark() ? SKIN_DARK : SKIN_BLUE) : mode == 2 ? SKIN_DARK : mode == 3 ? SKIN_IVORY : SKIN_BLUE; }
+static const wchar_t* ThemeName(int mode) { return mode == 0 ? L"Windows 설정 따르기" : mode == 2 ? L"어두운 색" : mode == 3 ? L"미색" : L"청회색"; }
 static void ApplyTitleBar(HWND h, bool accentEdge = false) {  // 제목 표시줄 색 (지원되는 Windows에서만)
     static HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
     if (!dwm || !h) return;
@@ -3268,7 +3279,7 @@ static void RoundPath(GraphicsPath& p, REAL x, REAL y, REAL w, REAL h, REAL r) {
 static void FillRound(Graphics& g, const RECT& rc, int r, COLORREF fill, long long borderC = -1) {
     GraphicsPath path;
     REAL x = (REAL)rc.left, y = (REAL)rc.top, w = (REAL)(rc.right - rc.left), h = (REAL)(rc.bottom - rc.top);
-    if (borderC >= 0) { x += 0.5f; y += 0.5f; w -= 1; h -= 1; }
+    if (borderC >= 0) { w -= 1; h -= 1; }  // GDI+는 정수 좌표가 화소 가운데: 반 칸 걸치면 테두리가 흐려지고 오른쪽·아래가 잘림
     RoundPath(path, x, y, w, h, (REAL)r);
     SolidBrush b(GC(fill));
     g.FillPath(&b, &path);
@@ -3469,10 +3480,9 @@ static std::vector<PanelItem> g_items;
 static std::vector<PanelItem> g_readItems;  // 읽기 모드 보기 설정 줄의 이름표
 static RECT g_rcModeSeg;                    // 모드 전환 묶음
 static bool g_showTitle = true;             // 도구줄에 프로그램 이름 표시
-static std::vector<RECT> g_groupSep;  // 그룹 사이 세로선
-static std::vector<int> g_toolSeps;    // 도구줄 묶음 사이 세로선 x
+struct Card { RECT rc; int strip; };   // strip: 제목 줄 높이 (0 = 제목 줄 없음)
+static std::vector<Card> g_cards;      // 옵션 묶음·읽기 모드 보기 설정의 상자
 static int g_panelNeedW = 0, g_viewNeedW = 0;  // 옵션 칸 / 보기 설정 줄이 한 줄에 들어가는 창 안쪽 폭
-static std::vector<RECT> g_viewSeps;  // 보기 설정 줄 묶음 사이 세로선
 static int g_toolBtnLeft = 0;          // 도구줄 버튼들의 왼쪽 끝
 static RECT g_rcTool, g_rcPanel, g_rcSrcHead, g_rcDstHead;
 static std::vector<RECT> g_chipRc;
@@ -3550,7 +3560,7 @@ static LRESULT CALLBACK ComboProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_P
             HDC dc = CreateCompatibleDC(hdc);
             HBITMAP bmp = CreateCompatibleBitmap(hdc, w, hh);
             HGDIOBJ ob = SelectObject(dc, bmp);
-            FillRect2(dc, rc, ref ? col::panel : col::head);  // 모서리 바깥: 놓인 곳의 바탕색
+            FillRect2(dc, rc, ref ? col::panel : col::card);  // 모서리 바깥: 놓인 곳의 바탕색
             bool hover = (GetWindowLongPtrW(h, GWLP_USERDATA) & 1) != 0;
             bool open = SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0) != 0;
             bool focus = GetFocus() == h;
@@ -4180,8 +4190,8 @@ static void ShowTipNow(HWND b) {
     if (x + bw > wa.right - S(4)) x = wa.right - S(4) - bw;
     if (x < wa.left + S(4)) x = wa.left + S(4);
     // 메뉴보다 눈에 띄지 않게: 밝은 테마는 흰 바탕 + 옅은 테두리, 어두운 테마는 메뉴보다 조금 밝은 회색
-    COLORREF bg = g_dark ? RGB(46, 50, 56) : RGB(255, 255, 255), edge = g_dark ? RGB(72, 78, 88) : RGB(214, 218, 225);
-    COLORREF tc = g_dark ? RGB(222, 226, 231) : RGB(52, 58, 66), kc = g_dark ? RGB(146, 154, 166) : RGB(140, 147, 158);
+    COLORREF bg = col::field, edge = col::border;
+    COLORREF tc = col::text, kc = col::faint;
     Bitmap bmp(W, H, PixelFormat32bppPARGB);
     {
         Graphics g(&bmp);
@@ -5171,29 +5181,55 @@ static void ShowMarkMenu(HWND anchor) {
     SetFocus(g_dst);
 }
 
-// 화면 테마: 0 Windows 설정 따르기, 1 밝게, 2 어둡게
+// 화면 색 바꾸기 (설정값은 SkinOf 참고)
 static void RethemeSubWindows();
 static void SetTheme(int mode) {
-    g_themeMode = (mode >= 0 && mode <= 2) ? mode : 0;
-    ApplyThemeColors(g_themeMode == 0 ? SystemDark() : g_themeMode == 2);
+    g_themeMode = (mode >= 0 && mode <= 3) ? mode : 0;
+    ApplyThemeColors(SkinOf(g_themeMode));
     ApplyTitleBar(g_hwnd);
     for (HWND e : {g_src, g_dst}) { ApplyScrollTheme(e); RecolorEdit(e); }
     RedrawWindow(g_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     RethemeSubWindows();
 }
+// 메뉴 항목 앞의 색 견본: 바탕 · 종이 · 강조색
+static HBITMAP SkinSwatch(int skin) {
+    int w = S(30), h = S(14);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp || !bits) return bmp;
+    const Skin& k = kSkins[skin];
+    auto px = [](COLORREF c) { return 0xFF000000u | (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c); };
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        bool edge = y == 0 || x == 0 || y == h - 1 || x == w - 1;
+        ((unsigned*)bits)[y * w + x] = px(edge ? k.edge : x * 3 < w ? k.bg : x * 3 < w * 2 ? k.paper : k.ac);
+    }
+    return bmp;
+}
 static void ShowThemeMenu(HWND anchor) {
     HideTip();
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING | (g_themeMode == 0 ? MF_CHECKED : 0), ID_THEME_SYS, L"Windows 설정 따르기");
-    AppendMenuW(m, MF_STRING | (g_themeMode == 1 ? MF_CHECKED : 0), ID_THEME_LIGHT, L"밝게");
-    AppendMenuW(m, MF_STRING | (g_themeMode == 2 ? MF_CHECKED : 0), ID_THEME_DARK, L"어둡게");
+    static const struct { int mode, skin; } items[] = {{1, SKIN_BLUE}, {3, SKIN_IVORY}, {2, SKIN_DARK}, {0, -1}};
+    HBITMAP sw[3] = {};
+    for (auto& it : items) {
+        if (it.skin < 0) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING | (g_themeMode == it.mode ? MF_CHECKED : 0), ID_THEME_SYS + it.mode, it.mode == 1 ? L"청회색 (기본)" : ThemeName(it.mode));
+        if (it.skin < 0) continue;
+        MENUITEMINFOW mi = {};
+        mi.cbSize = sizeof(mi); mi.fMask = MIIM_BITMAP; mi.hbmpItem = sw[it.skin] = SkinSwatch(it.skin);
+        SetMenuItemInfoW(m, ID_THEME_SYS + it.mode, FALSE, &mi);
+    }
     RECT r; GetWindowRect(anchor, &r);
     int cmd = TrackBtnMenu(m, anchor, TPM_RIGHTALIGN | TPM_TOPALIGN, r.right, r.bottom);
     DestroyMenu(m);
-    if (cmd >= ID_THEME_SYS && cmd <= ID_THEME_DARK) {
+    for (HBITMAP b : sw) if (b) DeleteObject(b);
+    if (cmd >= ID_THEME_SYS && cmd <= ID_THEME_SYS + 3) {
         SetTheme(cmd - ID_THEME_SYS);
         IniSet(L"theme", g_themeMode);
-        SetStatus(wstring(L"화면 테마: ") + (g_themeMode == 0 ? L"Windows 설정 따르기" : g_themeMode == 1 ? L"밝게" : L"어둡게"));
+        SetStatus(wstring(L"화면 색: ") + ThemeName(g_themeMode));
     }
 }
 static void ShowRecentMenu(HWND anchor, HWND clickBtn) {
@@ -5446,7 +5482,7 @@ static void CreateUI() {
         AddTip(g_btnBatch, L"여러 파일 정리 · 합치기", L"TXT, EPUB");
         AddTip(g_btnSave, L"저장", L"Ctrl+S");
         AddTip(g_btnSaveAs, L"다른 이름으로 저장", L"Ctrl+Shift+S");
-        AddTip(g_btnTheme, L"화면 테마", L"밝게 · 어둡게");
+        AddTip(g_btnTheme, L"화면 색", L"청회색 · 미색 · 어두운 색");
         AddTip(g_btnAbout, L"정보 · 사용법", L"F1");
         AddTip(g_btnReset, L"모든 옵션을 처음 상태로");
         AddTip(g_btnSet, L"고급 설정 파일 열기", L"고친 뒤 다시 켜면 적용");
@@ -5479,7 +5515,7 @@ static void Layout() {
     GetClientRect(g_hwnd, &rc);
     int W = rc.right, H = rc.bottom;
     int toolH = g_fullscreen ? 0 : S(46), statusH = g_fullscreen ? 0 : S(26);  // 전체 화면: 도구줄·상태줄 없음
-    int rowH = S(29), titleH = S(20), padT = S(2), padB = S(9);
+    int rowH = S(29), titleH = S(25), padT = S(1), padB = S(5);  // 상자 제목 줄 24 + 선 1
     int blockH = titleH + rowH * 3;  // 그룹 한 줄 높이
     int ch = S(26);                  // 선택목록·입력 칸 높이
     int cbH = ch;                    // 선택목록의 실제 높이 (배율에 따라 1~2px 다를 수 있어 재서 가운데 맞춤)
@@ -5492,18 +5528,17 @@ static void Layout() {
 
     // 도구줄: [아이콘 야문 클린리더] [정리|읽기]  파일 이름 ...  [열기▾][여러 파일] | [다른 이름으로 저장][저장] | [☾][ⓘ]
     g_rcTool = {0, 0, W, toolH};
-    g_toolSeps.clear();
     if (g_fullscreen) {
         for (HWND hb : {g_btnSave, g_btnSaveAs, g_btnAbout, g_btnBatch, g_btnOpen, g_btnRecent, g_btnTheme, g_btnTidy, g_btnRead}) put(hb, 0, 0, 0, 0, false);
         g_rcModeSeg = {0, 0, 0, 0};
     } else {
         int bx = W - S(8), bh = S(30), by = (toolH - bh) / 2;
-        // 오른쪽부터 배치. sepLeft: 이 버튼 왼쪽에 묶음 구분선을 둠
-        struct TB { HWND h; bool sepLeft; };
-        std::vector<TB> order = {{g_btnAbout, false}, {g_btnTheme, true}, {g_btnSave, false}, {g_btnSaveAs, true}};
-        if (!g_reading) order.push_back({g_btnBatch, false});
-        order.push_back({g_btnRecent, false});
-        order.push_back({g_btnOpen, false});
+        // 오른쪽부터 배치. gap: 이 단추 왼쪽 간격 (묶음 사이는 조금 더 넓게)
+        struct TB { HWND h; int gap; };
+        std::vector<TB> order = {{g_btnAbout, S(5)}, {g_btnTheme, S(12)}, {g_btnSave, S(5)}, {g_btnSaveAs, S(12)}};
+        if (!g_reading) order.push_back({g_btnBatch, S(5)});
+        order.push_back({g_btnRecent, 0});  // [열기]와 붙은 한 덩어리
+        order.push_back({g_btnOpen, 0});
         if (g_reading) put(g_btnBatch, 0, 0, 0, 0, false);  // 읽기 모드에서는 여러 파일 변환 숨김
         for (const TB& t : order) {
             HFONT f = t.h == g_btnSave ? g_btnBold : g_btnFont;
@@ -5515,8 +5550,7 @@ static void Layout() {
             bx -= w;
             put(t.h, bx, by, w, bh);
             g_toolBtnLeft = bx;
-            bx -= S(2);
-            if (t.sepLeft) { bx -= S(6); g_toolSeps.push_back(bx); bx -= S(7); }
+            bx -= t.gap;
         }
         {   // [정리 | 읽기] 모드 전환: 프로그램 이름 옆. 창이 아주 좁을 때만 이름을 숨김
             int w1 = MeasureW(g_btnBold, L"정리") + S(14) + S(6) + S(24);
@@ -5534,8 +5568,8 @@ static void Layout() {
     // 옵션 패널: 도구줄과 같은 바탕에 그룹을 고르게 펼침. 창이 좁으면 다음 줄로 내려감 (읽기 모드에서는 숨김)
     const bool hideOpts = g_fold || g_reading || g_fullscreen;
     g_items.clear();
-    g_groupSep.clear();
-    int x0 = S(12), avail = W - S(12) - x0, sepGap = S(8);
+    g_cards.clear();
+    int x0 = S(14), avail = W - S(14) - x0, sepGap = S(11);  // 상자 안쪽 여백 8 · 상자 사이 7
     int lwA = 0, cwA = 0, lwB = 0, cwB = 0, lwC = 0, cwC = 0, lwE = 0, cwE = 0, chkW1 = 0;
     auto combosW = [&](std::initializer_list<HWND> hs) {
         int mx = 0;
@@ -5575,7 +5609,7 @@ static void Layout() {
     int miniReset = MeasureW(g_smallFont, L"초기화") + S(13) + S(4) + S(14);
     int miniSet = MeasureW(g_smallFont, L"설정") + S(13) + S(4) + S(14);
     // 파일 묶음 제목 줄: "파일" ··· [설정] [초기화] [접기]. 제목과 단추 사이를 넉넉히 두어 좁아 보이지 않게 (v2.6.0)
-    int titleE = MeasureW(g_sectFont, L"파일") + S(30) + miniSet + S(2) + miniReset + S(2) + miniFold;
+    int titleE = MeasureW(g_sectFont, L"파일") + S(20) + S(16) + miniSet + S(2) + miniReset + S(2) + miniFold;
     // 그룹의 기본 폭 (내용에 꼭 맞는 폭)
     int nat[5] = {lwA + cwA, lwB + cwB, lwC + cwC, chkW1,
                   std::max(lwE + cwE, titleE)};
@@ -5585,7 +5619,7 @@ static void Layout() {
         int used = 0;
         for (int i = 0; i < 5; ++i) used += nat[i];
         used += 4 * (sepGap * 2 + 1);
-        g_panelNeedW = x0 + used + S(12);  // 옵션이 한 줄에 다 들어가는 창 안쪽 폭 (창 최소 폭으로 씀)
+        g_panelNeedW = x0 + used + S(14);  // 옵션이 한 줄에 다 들어가는 창 안쪽 폭 (창 최소 폭으로 씀)
         int spare = avail - used;
         if (spare > 0) {
             // 남는 폭 (v2.6.0): 다섯 묶음의 폭을 같게 맞춤 (좁은 묶음부터 채움). 선택목록 묶음은 목록이 넓어지고,
@@ -5610,20 +5644,22 @@ static void Layout() {
             for (int i = 0; i < 5 && total > 0; ++i) extra[i] = -std::min(std::max(0, room[i]), (int)((long long)need * std::max(0, room[i]) / total + 1));
         }
     }
-    int gx[5];
+    int gx[5], mid[5] = {};  // mid: 앞 묶음과의 가운데
     {
         int x = x0;
         for (int i = 0; i < 5; ++i) {
             if (i > 0) {
                 x += sepGap + gapAdd / 2;
-                int gy = toolH + padT;
-                g_groupSep.push_back(RECT{x, gy + S(4), x + 1, gy + blockH - S(2)});
+                mid[i] = x;
                 x += 1 + sepGap + (gapAdd - gapAdd / 2);
             }
             gx[i] = x;
             x += nat[i] + extra[i];
         }
     }
+    if (!hideOpts)  // 상자: 바깥 끝은 아래 글 칸과 나란히, 상자 사이는 같은 간격
+        for (int i = 0; i < 5; ++i)
+            g_cards.push_back({{i ? mid[i] + S(3) + 1 : S(6), toolH + padT, i < 4 ? mid[i + 1] - S(3) : W - S(6), toolH + padT + blockH + S(4)}, titleH - 1});
     auto gyOf = [&](int i) { return toolH + padT + rowOf[i] * (blockH + S(6)); };
     auto title = [&](int i, const wchar_t* t) {
         int gy = gyOf(i);
@@ -5694,7 +5730,6 @@ static void Layout() {
     // [목차 찾기 책갈피] | 글꼴 [글꼴][크기][B] | [배색][글자색][바탕색] | 줄 간격 [ ] 여백 [ ] [↺] ........ [전체 화면]
     // 전체 화면에서는 이 줄이 숨고, 읽기 도구는 글 칸 머리에 둠
     g_readItems.clear();
-    g_viewSeps.clear();
     {
         HWND vc[] = {g_cbVFont, g_cbVSize, g_btnVBold, g_cbVColor, g_btnVFg, g_btnVBg, g_cbVLine, g_cbVMargin, g_btnVReset};
         static int fontW = 0;  // 닫힌 글꼴 칸은 좁게 (펼친 목록은 전체 이름). 한 번만 잼
@@ -5722,10 +5757,14 @@ static void Layout() {
                 put(hv, rx, cy, w, combo ? S(300) : cbH, true);
                 rx += w + gapAfter;
             };
+            int cardL = S(6);  // 묶음마다 상자 하나 (바깥 끝은 글 칸과 나란히)
+            auto cardTo = [&](int right) { g_cards.push_back({{cardL, ry0 + S(1), right, ry0 + rowR - S(1)}, 0}); };
             auto sep = [&]() {
                 rx += S(10);
-                g_viewSeps.push_back(RECT{rx, ry0 + S(10), rx + 1, ry0 + rowR - S(10)});
-                rx += 1 + S(10);
+                cardTo(rx - S(3));
+                rx += 1;
+                cardL = rx + S(3);
+                rx += S(10);
             };
             item(g_btnToc, sqW, false, toolGap);
             item(g_btnFind, sqW, false, toolGap);
@@ -5748,7 +5787,10 @@ static void Layout() {
             label(L"여백");
             item(g_cbVMargin, marginW, true, S(8));
             item(g_btnVReset, sqW, false, 0);
+            cardTo(rx + S(7));
             put(g_btnFull, W - S(10) - sqW, cy, sqW, cbH, true);  // 전체 화면: 오른쪽 끝
+            cardL = W - S(14) - sqW;
+            cardTo(W - S(6));
             panelH = rowR;
         }
     }
@@ -5842,6 +5884,35 @@ static void Layout() {
 
 static void RoundPathSel(GraphicsPath& p, REAL x, REAL y, REAL w, REAL h, REAL r, bool tl, bool tr, bool br, bool bl);
 static void DrawToolIcon(Graphics& g, int id, REAL ox, REAL oy, REAL u, COLORREF c, COLORREF bg);
+static COLORREF Tint(int k) {  // 묶음 이름 앞 아이콘 색: 파랑 · 초록 · 보라 · 주황 · 청록 · 황토(폴더). 어두운 색에서는 밝게
+    static const COLORREF t[] = {RGB(63, 116, 216), RGB(46, 154, 107), RGB(122, 90, 200), RGB(199, 122, 30), RGB(42, 143, 163), RGB(185, 138, 18)};
+    COLORREF c = t[k];
+    if (!g_dark) return c;
+    auto up = [](int v) { return v + (255 - v) * 35 / 100; };
+    return RGB(up(GetRValue(c)), up(GetGValue(c)), up(GetBValue(c)));
+}
+static void DrawGroupIcon(Graphics& g, int k, REAL ox, REAL oy, REAL u) {  // 옵션 묶음: 줄 합치기 · 문단 · 모양 · 다듬기 · 파일
+    COLORREF c = Tint(k);
+    if (k == 4) { DrawToolIcon(g, ID_OPEN, ox, oy, u, c, col::strip); return; }
+    Pen pen(GC(c), 1.6f * u);
+    pen.SetLineJoin(LineJoinRound); pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound);
+    auto P = [&](REAL x, REAL y) { return PointF(ox + x * u, oy + y * u); };
+    auto L = [&](REAL a, REAL b, REAL x, REAL y) { g.DrawLine(&pen, P(a, b), P(x, y)); };
+    if (k == 0) {  // 끊긴 줄을 이음
+        L(1.5f, 3, 14.5f, 3); L(1.5f, 8, 6.5f, 8); L(1.5f, 13, 14.5f, 13);
+        PointF a[] = {P(14.5f, 5.5f), P(14.5f, 8), P(9.8f, 8)}; g.DrawLines(&pen, a, 3);
+        PointF h[] = {P(11.6f, 6.2f), P(9.8f, 8), P(11.6f, 9.8f)}; g.DrawLines(&pen, h, 3);
+    } else if (k == 1) {  // 문단 두 개
+        L(1.5f, 2.5f, 14.5f, 2.5f); L(1.5f, 5.7f, 10, 5.7f); L(1.5f, 10.5f, 14.5f, 10.5f); L(1.5f, 13.7f, 10, 13.7f);
+    } else if (k == 2) {  // 글자 모양
+        PointF a[] = {P(2.5f, 13.5f), P(7.2f, 2.5f), P(8.8f, 2.5f), P(13.5f, 13.5f)}; g.DrawLines(&pen, a, 4);
+        L(4.7f, 9.3f, 11.3f, 9.3f);
+    } else {  // 빗자루
+        L(10.2f, 1.5f, 8.2f, 7.2f);
+        PointF a[] = {P(4.8f, 7.2f), P(11.2f, 7.2f), P(12.8f, 14), P(2.8f, 14)}; g.DrawPolygon(&pen, a, 4);
+        L(6.2f, 14, 6.8f, 11); L(9.6f, 14, 9.2f, 11);
+    }
+}
 static void Paint(HDC hdc) {
     RECT rc;
     GetClientRect(g_hwnd, &rc);
@@ -5856,36 +5927,40 @@ static void Paint(HDC hdc) {
     {
         RECT body = {0, headBottom, W, g_rcStatus.top};
         FillRect2(dc, body, col::body);
-        if (!g_fullscreen) { RECT l = {0, headBottom - 1, W, headBottom}; FillRect2(dc, l, col::panelLine); }
     }
-    if (!g_reading && !g_fold) for (auto& sep : g_groupSep) FillRect2(dc, sep, col::toolSep);
-    if (g_reading) for (auto& sep : g_viewSeps) FillRect2(dc, sep, col::toolSep);
-    for (int x : g_toolSeps) { RECT l = {x, (g_rcTool.bottom - S(20)) / 2, x + 1, (g_rcTool.bottom + S(20)) / 2}; FillRect2(dc, l, col::toolSep); }
+    for (auto& c : g_cards) {  // 옵션 묶음 · 보기 설정 상자
+        Graphics g(dc);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        FillRound(g, c.rc, S(6), c.strip ? col::strip : col::card, col::panelLine);
+        if (!c.strip) continue;
+        g.SetClip(Rect(c.rc.left, c.rc.top + c.strip, c.rc.right - c.rc.left, c.rc.bottom - c.rc.top - c.strip));  // 제목 줄 아래만 상자색
+        FillRound(g, c.rc, S(6), col::card, col::panelLine);
+        g.Flush();
+        RECT l = {c.rc.left + 1, c.rc.top + c.strip, c.rc.right - 1, c.rc.top + c.strip + 1};
+        FillRect2(dc, l, col::panelLine);
+    }
 
     // 글 칸: 둥근 종이 (머리 + 편집 칸 + 아래 둥근 모서리)
-    auto paneFrame = [&](const RECT& head, HWND ed, COLORREF edBg) {
+    auto paneFrame = [&](const RECT& head, HWND ed, COLORREF edBg, COLORREF headBg) {
         RECT er; GetWindowRect(ed, &er);
         MapWindowPoints(nullptr, g_hwnd, (POINT*)&er, 2);
         RECT frame = {head.left, head.top, head.right, er.bottom + 1 + S(4)};
         Graphics g(dc);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
-        FillRound(g, frame, S(6), edBg, col::border);
-        if (head.bottom <= head.top) return;  // 칸 머리 없는 종이 (읽기 모드)
-        GraphicsPath p;
-        RoundPathSel(p, (REAL)head.left + 1, (REAL)head.top + 1, (REAL)(head.right - head.left - 2), (REAL)(head.bottom - head.top - 1), (REAL)S(5), true, true, false, false);
-        SolidBrush hb(GC(col::paneHead));
-        g.FillPath(&hb, &p);
+        const bool hasHead = head.bottom > head.top;  // 읽기 모드에서는 칸 머리 없는 종이
+        FillRound(g, frame, S(6), hasHead ? headBg : edBg, col::panelLine);
+        if (!hasHead) return;
+        g.SetClip(Rect(frame.left, head.bottom - 1, frame.right - frame.left, frame.bottom - head.bottom + 1));  // 칸 머리 아래만 종이색
+        FillRound(g, frame, S(6), edBg, col::panelLine);
         g.Flush();
         RECT hl = {head.left + 1, head.bottom - 1, head.right - 1, head.bottom};
         FillRect2(dc, hl, col::panelLine);
     };
     COLORREF dstBg = col::editBg;
     if (g_reading) { COLORREF fg; ViewColors(fg, dstBg); }
-    if (!g_reading) paneFrame(g_rcSrcHead, g_src, col::editBg);
-    paneFrame(g_rcDstHead, g_dst, dstBg);
+    if (!g_reading) paneFrame(g_rcSrcHead, g_src, col::editBg, col::headSrc);
+    paneFrame(g_rcDstHead, g_dst, dstBg, g_reading ? col::paneHead : col::headDst);
     FillRect2(dc, g_rcStatus, col::status);
-    RECT sl = {0, g_rcStatus.top, W, g_rcStatus.top + 1};
-    if (!g_fullscreen) FillRect2(dc, sl, col::panelLine);
 
     // 상태줄 칩 위치 계산 (오른쪽 정렬)
     g_chipRc.clear();
@@ -5940,8 +6015,18 @@ static void Paint(HDC hdc) {
     if (g_reading) {
         for (auto& it : g_readItems) DrawTxt(dc, it.text, it.rc, g_uiFont, col::label);  // 이름표 (누르는 단추와 구별되게 글자로)
     } else if (!g_fold && !g_fullscreen) {
+        int gi = 0;
         for (auto& it : g_items) {
-            if (it.kind == 0) DrawTxt(dc, it.text, it.rc, g_sectFont, col::groupTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if (it.kind == 0) {
+                {
+                    Graphics g(dc);
+                    g.SetSmoothingMode(SmoothingModeAntiAlias);
+                    int iw = S(14);
+                    DrawGroupIcon(g, gi++, (REAL)it.rc.left, (REAL)(it.rc.top + (it.rc.bottom - 1 - it.rc.top - iw) / 2), (REAL)iw / 16.0f);
+                }
+                RECT tr = {it.rc.left + S(20), it.rc.top, it.rc.right, it.rc.bottom - 1};
+                DrawTxt(dc, it.text, tr, g_sectFont, col::text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
             else DrawTxt(dc, it.text, it.rc, g_uiFont, it.kind == 1 ? col::label : col::faint);
         }
     }
@@ -6178,9 +6263,15 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
     bool headBtn = id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
     bool headGhost = id == ID_PASTE || id == ID_CLEAR || id == ID_COPYALL || id == ID_REPLACE || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
     bool mini = id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS || id == ID_VRESET;  // 옵션·보기 줄의 작은 글자 단추
-    bool onHead = id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT || mini ||
-                  id == ID_COLLAPSE || id == ID_JUNK || id == ID_HANJA || id == ID_VFG || id == ID_VBG || id == ID_VBOLD || id == ID_VINDENT || id == ID_MODE_TIDY || id == ID_READ;
-    COLORREF bg = (headBtn && g_reading && !g_fullscreen) ? col::head : (id == ID_SYNC || id == ID_RESTORE || id == ID_CHG || headGhost || headBtn) ? col::paneHead : inPanel ? col::panel : onHead ? col::head : col::win;  // 주 창 메뉴 영역은 head 바탕
+    bool topBar = id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT;  // 도구줄: 테두리 있는 단추
+    // 단추가 놓인 자리의 바탕색
+    COLORREF bg = topBar || id == ID_MODE_TIDY || id == ID_READ ? col::head
+                : id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS ? (g_fold ? col::head : col::strip)
+                : id == ID_COLLAPSE || id == ID_JUNK || id == ID_HANJA || id == ID_VFG || id == ID_VBG || id == ID_VBOLD || id == ID_VINDENT || id == ID_VRESET ? col::card
+                : headBtn ? (g_fullscreen ? col::paneHead : col::card)
+                : id == ID_PASTE || id == ID_CLEAR || id == ID_SYNC || id == ID_RESTORE ? col::headSrc
+                : id == ID_COPYALL || id == ID_REPLACE || id == ID_CHG ? col::headDst
+                : inPanel ? col::panel : col::win;
     FillRect2(dc, r, bg);
     bool hover = (GetWindowLongPtrW(h, GWLP_USERDATA) & 1) != 0;
     bool down = (d->itemState & ODS_SELECTED) != 0;
@@ -6194,10 +6285,10 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
             Graphics g(dc);
             g.SetSmoothingMode(SmoothingModeAntiAlias);
             if (on) {
-                FillRound(g, box, S(3), col::field, hover ? col::checkMark : col::checkBorder);
-                DrawCheckMark(g, box, disabled ? col::faint : col::checkMark);
+                FillRound(g, box, S(3), disabled ? col::accentDis : hover ? col::accentHover : col::accent);
+                DrawCheckMark(g, box, disabled ? col::accentDisText : col::onAccent);
             } else {
-                FillRound(g, box, S(3), col::field, hover ? col::checkBorder : col::boxBorder);
+                FillRound(g, box, S(3), col::field, hover && !disabled ? col::accent : col::boxBorder);
             }
         }
         RECT tr = {box.right + S(7), 0, w, hh};
@@ -6209,7 +6300,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         if (active) FillRound(g, r, S(6), col::segActive, col::segActiveEdge);
         else if (hover) FillRound(g, r, S(6), col::segHover);
-        COLORREF ic = active ? col::accent : hover ? col::sub : col::faint;
+        COLORREF ic = Tint(id == ID_MODE_TIDY ? 0 : 4);
         COLORREF tc = active ? col::segActiveText : hover ? col::text : col::sub;
         HFONT f = active ? g_btnBold : g_btnFont;
         REAL u = (REAL)g_dpi / 96.0f;
@@ -6274,7 +6365,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
         int iw = S(15);
         DrawToolIcon(g, ID_VINDENT, (REAL)(w - iw) / 2, (REAL)(hh - iw) / 2, (REAL)iw / 16.0f, g_vIndent ? col::accent : col::tbIcon, fill);
     } else if (id == ID_OPEN || id == ID_BATCH || id == ID_ABOUT || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_RECENT || mini || headGhost) {
-        // 도구줄·칸 머리·작은 글자 단추: 평소엔 테두리 없이 아이콘 + 글, 마우스를 올리면 옅은 바탕 ([저장]만 색 채움)
+        // 도구줄은 테두리 있는 단추([저장]만 색 채움), 칸 머리·작은 글자 단추는 테두리 없이 아이콘 + 글 (마우스를 올리면 옅은 바탕)
         bool primary = id == ID_SAVE && (!g_reading || g_savedFlash);  // 파란 강조는 정리 모드에서만 (읽기 모드는 다른 아이콘과 같게)
         bool iconOnly = id == ID_THEME || id == ID_ABOUT || id == ID_RECENT || id == ID_SAVE || id == ID_SAVEAS || id == ID_VRESET ||
                         id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
@@ -6285,18 +6376,27 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
             tc = ic = RGB(255, 255, 255);
         } else if (primary) {
             fill = disabled ? col::accentDis : down ? col::accentDown : hover ? col::accentHover : col::accent;
-            tc = ic = disabled ? col::accentDisText : RGB(255, 255, 255);
+            tc = ic = disabled ? col::accentDisText : col::onAccent;
         } else {
-            fill = down ? col::tbDown : hover ? col::tbHover : bg;
+            fill = down ? col::tbDown : hover ? col::tbHover : topBar ? col::field : bg;
             tc = disabled ? col::faint : mini ? col::sub : col::text;
             ic = disabled ? col::faint : (mini && !hover) ? col::sub : col::tbIcon;
+            if (id == ID_OPEN && !disabled) ic = Tint(5);
             if (id == ID_RAUTO && g_autoSec > 0) ic = col::accent;  // 자동 넘김 중
             if (id == ID_REDIT && g_readEdit) { fill = col::segActive; ic = col::accent; }  // 수정 모드 중: 눌린 모양
         }
         {
             Graphics g(dc);
             g.SetSmoothingMode(SmoothingModeAntiAlias);
-            if (fill != bg) {
+            if (topBar) {  // [열기][▾]는 맞닿은 쪽 테두리를 그리지 않음 (한 덩어리)
+                GraphicsPath path;
+                REAL x0f = L ? 0.0f : -2.0f, x1f = R ? (REAL)w - 1 : (REAL)w + 1;
+                RoundPathSel(path, x0f, 0, x1f - x0f, (REAL)hh - 1, (REAL)S(6), L, R, R, L);
+                SolidBrush b(GC(fill));
+                g.FillPath(&b, &path);
+                Pen pen(GC(primary ? fill : disabled ? col::panelLine : hover ? col::hoverBorder : col::border), 1.0f);
+                g.DrawPath(&pen, &path);
+            } else if (fill != bg) {
                 GraphicsPath path;
                 RoundPathSel(path, 0, 0, (REAL)w, (REAL)hh, (REAL)S(6), L, R, R, L);
                 SolidBrush b(GC(fill));
@@ -6348,7 +6448,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
                 FillRound(g, r, S(6), c, hover ? col::hoverBorder : col::border);
             }
         }
-        COLORREF tc = primary ? (disabled ? col::accentDisText : RGB(255, 255, 255)) : disabled ? col::faint : col::text;
+        COLORREF tc = primary ? (disabled ? col::accentDisText : col::onAccent) : disabled ? col::faint : col::text;
         HFONT f = (id == ID_READ || headBtn) ? g_uiFont : (primary ? g_btnBold : g_btnFont);
         DrawTxt(dc, text, r, f, tc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
@@ -6586,10 +6686,10 @@ static DWORD WINAPI BwThread(LPVOID p) {
             else if (IsEpubPath(f)) {  // EPUB: 본문 글을 꺼내 정리
                 wstring w;
                 if (!EpubExtract(bytes, t, w, DecodeEpubDoc)) st = L"지원 안 함: " + w;
-                else enc = E_UTF8BOM;
+                else { enc = E_UTF8BOM; t = NormalizeNL(t); }
                 std::string().swap(bytes);
             } else {
-                t = Decode(bytes, enc);
+                t = NormalizeNL(Decode(bytes, enc));  // 파일 하나를 열 때와 같게: 줄바꿈 종류(CRLF·CR)를 하나로 맞춘 뒤 정리
                 std::string().swap(bytes);
                 if (LooksBinary(t)) st = L"지원 안 함: 텍스트 파일이 아님";
             }
@@ -8477,8 +8577,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     g_dpi = GetDeviceCaps(sdc, LOGPIXELSY);
     ReleaseDC(nullptr, sdc);
     g_themeMode = IniGet(L"theme", 0);
-    if (g_themeMode < 0 || g_themeMode > 2) g_themeMode = 0;
-    ApplyThemeColors(g_themeMode == 0 ? SystemDark() : g_themeMode == 2);
+    if (g_themeMode < 0 || g_themeMode > 3) g_themeMode = 0;
+    ApplyThemeColors(SkinOf(g_themeMode));
 
     auto font = [&](int pt10, int weight) {
         return CreateFontW(-MulDiv(pt10, g_dpi, 720), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"맑은 고딕");

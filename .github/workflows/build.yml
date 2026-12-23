@@ -39,6 +39,7 @@ jobs:
           python3 tests/run_cases.py
           python3 tests/check_reader_tools.py
           python3 tests/check_edit_source.py
+          python3 tests/check_long_line.py
       - name: Paragraph recovery layout and isolation
         run: |
           g++ -O2 -std=c++17 tests/restore_layout_test.cpp -o /tmp/restore_layout_test
@@ -96,6 +97,7 @@ jobs:
           python3 tests/run_cases.py
           python3 tests/check_reader_tools.py
           python3 tests/check_edit_source.py
+          python3 tests/check_long_line.py
       - name: Build YamoonCleanReader.exe
         working-directory: src
         run: |
