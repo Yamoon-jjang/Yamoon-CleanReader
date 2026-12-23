@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.9.2).
+"""Build-time checks for the current release (v2.9.3).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.9.2"' in main
-assert "FILEVERSION 2,9,2,0" in rc and "PRODUCTVERSION 2,9,2,0" in rc and 'VALUE "ProductVersion", "2.9.2"' in rc
-assert "야문 클린리더 v2.9.2" in manual
+assert 'kVersion = L"2.9.3"' in main
+assert "FILEVERSION 2,9,3,0" in rc and "PRODUCTVERSION 2,9,3,0" in rc and 'VALUE "ProductVersion", "2.9.3"' in rc
+assert "야문 클린리더 v2.9.3" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -223,7 +223,7 @@ before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32str
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 # Reviewed core also protects distinct vertical box-drawing rows.
 # The local source-layout and symbol-row tests verify these changes.
-assert actual == "2ba96534c769255cb6a1eb75f512a10ad7058b16", actual  # v2.9.2: 낱말 단위로 넘긴 좁은 글 판별 (v2.9.1: 들여쓰기 문단 판단을 줄 둘레로 (v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔))
+assert actual == "9b7f57f04074b9cef45b985310e0e725f6c1bed3", actual  # v2.9.3: 따옴표 세는 방법만 바꿈(결과 같음) (v2.9.2: 낱말 단위로 넘긴 좁은 글 판별 (v2.9.1: 들여쓰기 문단 판단을 줄 둘레로 (v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔)))
 assert b"std::vector<char> localSentenceLine(n,0)" in before
 assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
@@ -556,7 +556,7 @@ assert (root / ".github/release-notes/v2.8.1.md").exists()
 # v2.8.2 production mode: one checkbox, no selectable Smart path. The old
 # key in an existing INI is ignored; normal options and engine are untouched.
 assert (root / ".github/release-notes/v2.8.2.md").exists()
-assert 'VALUE "FileVersion", "2.9.2"' in rc
+assert 'VALUE "FileVersion", "2.9.3"' in rc
 assert '[2.8.2 — 파괴된 문단 복구' in manual
 routing=main[main.index("static paragraph_restore::Mode ReadRestoreMode()"):main.index("static void UpdateRestoreControls()")]
 assert "Mode::Off" in routing and "return paragraph_restore::Mode::Full;" in routing
@@ -566,7 +566,7 @@ assert 'MkCheck(ID_RESTORE, L"파괴된 문단 복구", false)' in main
 assert "put(g_chkRestore,cx," in main
 assert adapter.count("finalizeParagraphAuthority(part,")==2
 assert "preserveIndependentParagraphWitnesses(part,r," in adapter
-for path,expected in (("src/engine.cpp","38d12d3f4755977c4533e6498a21b8cdce63ec6c"),
+for path,expected in (("src/engine.cpp","4b5c843a68d4d7120576faa09c2a19a77077c83b"),
                       ("src/engine.h","ede16196150f9f95b0675c98366d81922ea2edf8")):
     assert subprocess.check_output(["git","hash-object",path],cwd=root,text=True).strip()==expected, path
 print("v2.8.2 unified recovery routing, ordinary-engine identity and final paragraph authority: PASS")
@@ -593,3 +593,14 @@ assert "RoTailOk(t, pos + cur.size())" in (root / "src/reader_tools.h").read_tex
 assert "RECT cr = {0, 0, S(496), RpClientH(false)};" in search
 assert "[2.9.2 — 좁은 폭 글의 띄어쓰기와 조사 맞춤 보완]" in manual
 print("v2.9.2 narrow word-wrap spacing, particle matching and find window width: PASS")
+# v2.9.3: 새 화면(화면 색 세 벌·옵션 상자), 한 줄로 이어진 큰 글 속도, 여러 파일 변환의 줄바꿈 통일
+assert (root / ".github/release-notes/v2.9.3.md").exists()
+assert "static const Skin kSkins[3]" in main and "static int SkinOf(int mode)" in main and "static std::vector<Card> g_cards;" in main
+assert "mode == 2 ? SKIN_DARK : mode == 3 ? SKIN_IVORY : SKIN_BLUE" in main  # 예전 설정값(1 밝게, 2 어둡게)을 그대로 이어 씀
+batch = main[main.index("static DWORD WINAPI BwThread("):main.index("static void BwStart()")]
+assert "t = NormalizeNL(t);" in batch and "t = NormalizeNL(Decode(bytes, enc));" in batch
+split = engine[engine.index("static std::u32string splitWideGapLines("):]
+split = split[:split.index("회차 머리말이 본문 줄에 붙은 곳")]
+assert "const int before = seenDq;" in split and "for (size_t k = ls; k < i; ++k)" not in split
+assert "[2.9.3 — 새 화면과 세 가지 화면 색]" in manual
+print("v2.9.3 colour sets, option cards, linear long lines and batch newline handling: PASS")

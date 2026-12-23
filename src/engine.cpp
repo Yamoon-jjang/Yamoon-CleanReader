@@ -4643,14 +4643,39 @@ static std::u32string splitWideGapLines(const std::u32string& in, std::vector<in
         return line < fw.size() && (fw[line] & bit);
     };
     size_t lno = 0;
+    // 줄 첫머리부터 이 글자 앞까지의 상태를 지나가며 한 번씩만 셈 (줄바꿈 없는 큰 글에서 따옴표마다 줄을 다시 훑지 않게)
+    bool seenContent = false, seenQuote = false;
+    int seenDq = 0;                       // 줄 첫머리부터 센 곧은 따옴표 수
+    size_t dqLine = std::u32string::npos; // lineDq를 센 줄의 시작
+    int lineDq = 0;                       // 그 줄의 곧은 따옴표 수
+    auto dqInLine = [&]() {
+        if (dqLine != ls) { dqLine = ls; lineDq = 0; for (size_t k = ls; k < n && in[k] != '\n'; ++k) if (in[k] == '"') ++lineDq; }
+        return lineDq;
+    };
+    // 이 자리부터 줄 끝까지 짝 없는 닫는 따옴표가 있는지: 줄마다·따옴표 종류마다 뒤에서부터 한 번만 셈
+    struct StrayTab { size_t line = std::u32string::npos; std::vector<int> low; };
+    StrayTab strayTab[4];
+    auto strayAfter = [&](size_t from, C oq, C cq, int kind) {
+        StrayTab& T = strayTab[kind];
+        if (T.line != ls) {
+            size_t e = ls; while (e < n && in[e] != '\n') ++e;
+            T.line = ls;
+            T.low.assign(e - ls + 1, 0);  // low[k]: k부터 읽을 때 (연 수 - 닫은 수)가 가장 낮아지는 값
+            for (size_t k = e; k-- > ls;) { int v = in[k] == oq ? 1 : in[k] == cq ? -1 : 0; T.low[k - ls] = std::min(0, v + T.low[k - ls + 1]); }
+        }
+        return T.low[from - ls] < 0;
+    };
     for (size_t i = 0; i < n; ++i) {
         C c = in[i];
-        if (c == '\n') { ls = i + 1; ++lno; continue; }
+        if (c == '\n') { ls = i + 1; ++lno; seenContent = seenQuote = false; seenDq = 0; continue; }
+        const bool content = seenContent, firstQ = !seenQuote;  // content: 이 글자 앞에 줄 내용이 있음 (줄 첫머리 들여쓰기 뒤가 아님), firstQ: 앞에 따옴표가 없음
+        const int before = seenDq;
+        if (!seenContent && !sp(c) && !isInvisible(c)) seenContent = true;
+        if (c == '"') ++seenDq;
+        if (c == '"' || c == 0x201C || c == 0x201D || (c >= 0x300C && c <= 0x300F) || c == 0x2018 || c == 0x2019) seenQuote = true;
         if (!(isTermChar(c) || isCloseQuote(c))) continue;
         size_t j = i + 1; int full = 0;
         while (j < n && sp(in[j])) { if (in[j] == 0x3000) full++; ++j; }
-        bool content = false;  // 이 글자 앞에 줄 내용이 있음 (줄 첫머리 들여쓰기 뒤가 아님)
-        for (size_t k = ls; k < i; ++k) if (!sp(in[k]) && !isInvisible(in[k])) { content = true; break; }
         auto cjkLine = [&]() {  // 한글·한자·가나가 있는 줄만 (영문 소설의 문장 뒤 두 칸 띄어쓰기 등은 건드리지 않음)
             for (size_t k = ls; k < n && in[k] != '\n'; ++k) if (isHangul(in[k]) || isKanaHan(in[k])) return true;
             return false;
@@ -4662,11 +4687,6 @@ static std::u32string splitWideGapLines(const std::u32string& in, std::vector<in
         //   " "연아, …           (줄 첫머리의 닫는 따옴표 + 공백 + 다음 대사)
         // 그대로 두면 "　　" / " " 를 빈 대사로 짝지어 닫는 따옴표가 다음 대사 앞에 붙음(""안 돼)
         if (c != '\'' && isCloseQuote(c) && j < n && (in[j] == '"' || in[j] == 0x201C || in[j] == 0x300C || in[j] == 0x300E || in[j] == 0x2018)) {
-            bool firstQ = true;
-            for (size_t k = ls; k < i; ++k) {
-                C q = in[k];
-                if (q == '"' || q == 0x201C || q == 0x201D || q == 0x300C || q == 0x300D || q == 0x300E || q == 0x300F || q == 0x2018 || q == 0x2019) { firstQ = false; break; }
-            }
             bool j0 = full >= 1 && j - (i + 1) >= 2;
             bool j1 = content && firstQ && i > ls && !sp(in[i - 1]) && !isInvisible(in[i - 1]);
             bool j2 = !content && j > i + 1;
@@ -4679,21 +4699,19 @@ static std::u32string splitWideGapLines(const std::u32string& in, std::vector<in
             size_t pv = i; while (pv > ls && isInvisible(in[pv - 1])) --pv;
             C pc = pv > ls ? in[pv - 1] : 0;
             bool ended = isTermChar(pc) || pc == 0x3002 || pc == 0xFF01 || pc == 0xFF1F;
-            bool closer = c != '"';
-            if (c == '"') { int before = 0; for (size_t k = ls; k < i; ++k) if (in[k] == '"') before++; closer = before % 2 == 1; }
+            bool closer = ended && (c != '"' || before % 2 == 1);
             // 따옴표 앞이 서술 끝("…말했다.")이면 서술 뒤에 붙은 여는 따옴표일 수 있음 (줄 첫머리 따옴표가 밀린 닫는 것인 글)
             if (closer && c == '"' && pv - ls >= 3 && pc == '.' && in[pv - 2] == U'다' && isHangulSyl(in[pv - 3]) && (in[pv - 3] - 0xAC00) % 28 == 20)
                 closer = false;
             // 줄의 나머지에 같은 닫는 따옴표가 또 있으면(짝 없는 군더더기) 나누지 않음
             if (closer) {
-                C oq = c == 0x300D ? 0x300C : c == 0x300F ? 0x300E : c == 0x201D ? 0x201C : c == 0x2019 ? 0x2018 : c;
-                int depth = 0; bool stray = false; int dq = 0;
-                for (size_t k = j; k < n && in[k] != '\n'; ++k) {
-                    if (c == '"') { if (in[k] == '"') dq++; continue; }
-                    if (in[k] == oq) depth++;
-                    else if (in[k] == c) { if (depth) depth--; else { stray = true; break; } }
+                bool stray;
+                if (c == '"') stray = (dqInLine() - before - 1) % 2 == 1;
+                else {
+                    C oq = c == 0x300D ? 0x300C : c == 0x300F ? 0x300E : c == 0x201D ? 0x201C : c == 0x2019 ? 0x2018 : c;
+                    int kind = c == 0x300D ? 0 : c == 0x300F ? 1 : c == 0x201D ? 2 : c == 0x2019 ? 3 : -1;
+                    stray = kind >= 0 && strayAfter(j, oq, c, kind);  // 그 밖의 닫는 글자(» ›)는 짝을 따지지 않음
                 }
-                if (c == '"' && dq % 2 == 1) stray = true;
                 if (stray) closer = false;
             }
             if (ended && closer && cjkLine()) {

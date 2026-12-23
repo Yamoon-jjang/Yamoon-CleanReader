@@ -111,17 +111,17 @@
 
 <sub>맥에서 만든 파일의 <b>분리된 자모 190자 결합</b>, 페이지마다 반복되는 머리글 · 광고 · 주소 31줄 제거, 괄호 속 한자 삭제, 전각 → 반각 변환을 한 번에 — 상태줄에 고친 내용이 그대로 표시됩니다</sub>
 
-### 웹에서 긁어 온 글도 깨끗하게 (어두운 테마)
+### 웹에서 긁어 온 글도 깨끗하게 (어두운 색)
 
-<img src="docs/screenshots/03-messy-web-text-dark.png" alt="웹에서 복사한 지저분한 글 정리, 어두운 테마" width="100%">
+<img src="docs/screenshots/03-messy-web-text-dark.png" alt="웹에서 복사한 지저분한 글 정리, 어두운 색" width="100%">
 
 <sub>문장부호 앞 공백 · 따옴표 안쪽 공백 36곳, 글자마다 띄어 쓴 글(<code>안 녕 하 세 요</code>) 복원, 쪽 번호 줄 제거, <code>&amp;nbsp;</code> <code>&amp;quot;</code> <code>&lt;br&gt;</code> 같은 HTML 찌꺼기 정리, 한 글자만 다음 줄로 넘어간 <code>뻗었 / 다 / .</code> 합치기</sub>
 
 ### 읽기 모드 — 오래 읽어도 편하게
 
-<img src="docs/screenshots/05-reading-night.png" alt="읽기 모드, 저녁 앰버 배색과 어두운 테마" width="100%">
+<img src="docs/screenshots/05-reading-night.png" alt="읽기 모드, 저녁 앰버 배색과 어두운 색" width="100%">
 
-<sub>읽기 모드 · 저녁(앰버) 배색 · 어두운 테마</sub>
+<sub>읽기 모드 · 저녁(앰버) 배색 · 어두운 색</sub>
 
 - **쪽 넘김** — 글의 아래쪽·오른쪽 끝을 클릭하면 다음 쪽, 위쪽·왼쪽 끝을 클릭하면 앞쪽. 화면 맨 아래 줄이 다음 쪽의 맨 위 줄이 되어 읽던 줄을 놓치지 않습니다. Space · Page Down · → 키도 됩니다.
 - **읽던 곳 기억** — 파일마다 읽던 위치를 기억해, 다시 열면 그곳으로 돌아갑니다. 지금까지 읽은 양은 %로 표시됩니다.
@@ -168,7 +168,7 @@
 **읽기**
 - 글꼴 · 크기(9~28) · 굵게 · 문단 들여쓰기 · 줄 간격(좁게~아주 넓게) · 여백, 배색 9가지(아이보리 · 세피아 · 보호 녹색 · 저녁 앰버 · 어두운 화면 · 전자잉크 …) + 사용자 지정 색
 - 클릭 · Space · 마우스 휠 단추 · 옆 단추 쪽 넘김, 자동 넘김, 읽던 위치 기억, 목차(빠진 · 겹친 회차 번호 알림, 목차 복사 · 글 앞에 목차 넣기), 읽기 화면에서 바로 고치는 수정 모드, 회차 제목 강조(배색에 맞춘 색 · 짧은 제목은 굵게, 화면에서만), 파일별 책갈피, 전체 화면, Ctrl+휠 글자 크기. 일반 휠은 Windows의 스크롤 줄 수 설정을 따르면서 즉시 이동하여 고속 휠의 잔여 스크롤 문제를 개선
-- 밝은 · 어두운 테마(시스템 설정 따라가기 포함), 고해상도(DPI) 화면 대응
+- 화면 색 세 가지(청회색 · 미색 · 어두운 색, 시스템 설정 따라가기 포함), 고해상도(DPI) 화면 대응
 - 창 위치 · 크기 기억 — 다시 켜면 마지막에 놓아둔 자리에 그대로 열림 (보조 모니터 포함)
 
 ## 기술 사양
@@ -218,7 +218,7 @@ Instead of blindly removing line breaks, it first analyzes how the whole file br
 - **Web text cleanup** — unifies quotation marks (curly, straight, corner brackets 「」 or guillemets « »), removes page numbers, repeated headers, ads, HTML leftovers (`&nbsp;`, `<br>`) and Markdown bold markers (`**text**`), plus custom regex rules
 - **Multilingual** — the script of each paragraph is detected first, then the matching rules are applied: Chinese and Japanese sentences without spaces (`。！？`), abbreviations in English and European languages (`Mr.`, `p. m.`, `Np.`, `т.е.`), quotes such as `« »`, `„ “`, `»…«` and dash dialogue (`— Да! — сказал он.`), plus Greek `;`, Arabic `؟`, Hindi `।` and Burmese `။`; Thai line breaks are kept. Mixed-language files work, and Korean results are unaffected
 - **Encoding auto-detection** — UTF-8, UTF-16, CP949/EUC-KR, Johab, Shift-JIS, EUC-JP, GBK/GB18030, Big5, Windows-1250 to 1258, KOI8-R, Windows-874
-- **Reading mode** — click, Space or the mouse wheel/side buttons to turn pages, timed auto page turning, remembers your reading position and the window position and size, bookmarks, a table of contents that flags missing or duplicated chapter numbers and can be copied or inserted at the top of the text (volumes and chapters indented by level), an edit mode for fixing text right in the reader, 9 color schemes (including an e-ink style), paragraph indent, adjustable font, size, line spacing and margins, full-screen mode, dark theme
+- **Reading mode** — click, Space or the mouse wheel/side buttons to turn pages, timed auto page turning, remembers your reading position and the window position and size, bookmarks, a table of contents that flags missing or duplicated chapter numbers and can be copied or inserted at the top of the text (volumes and chapters indented by level), an edit mode for fixing text right in the reader, 9 color schemes (including an e-ink style), paragraph indent, adjustable font, size, line spacing and margins, full-screen mode, three interface color sets (blue-gray, ivory, dark; can follow the Windows setting)
 - **Find and replace** — a hit list with position, chapter and context; a Korean particle-aware rename option (changing a name also fixes the attached particles such as 은/는 and 이/가 to match the new name); a view that highlights what the cleanup removed or changed
 - **Files** — EPUB support (DRM-free), batch conversion (optionally into another folder under the original file names), files up to 100 MB, saved in the original encoding; originals are never modified. A recent-files list (20 files, with reading progress) and an option to reopen the last file where you left off
 - **Advanced settings** — rarely changed settings (long-paragraph threshold, title rule length, scene-break mark such as `~~~` or `◇ ◇ ◇`, full-width to half-width, recent-file count, remembered reading positions, an extra auto page-turn interval) live in `YamoonCleanReader_고급설정.ini`, opened with the **Settings** button; every item is explained in the file and applies on the next start. Reset can restore the on-screen options only, or the advanced settings too
