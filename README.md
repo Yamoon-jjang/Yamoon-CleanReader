@@ -232,12 +232,12 @@ Companion app: **[Yamoon Novel Translator](https://github.com/Yamoon-jjang/Yamoo
 
 ## 라이선스 / License
 
-[MIT License](LICENSE) — 누구나 무료로 사용 · 수정 · 재배포할 수 있으며, 저작권 표시는 유지해야 합니다.
+[MIT License](LICENSE) — 누구나 무료로 사용 · 수정 · 재배포할 수 있습니다. 재배포하거나 고쳐서 배포할 때는 `LICENSE`의 원작자(야문 짱)와 출처 주소를 그대로 남겨 주세요.
 
 한국어 복원에 포함되는 어휘 해시 자료는 Apache-2.0으로 배포되는 Kiwi 모델(kiwipiepy-model 0.26.0)에서 파생되었으며, 별도 라이선스 및 고지는 [third_party/repair_lexicon](third_party/repair_lexicon)과 배포본의 [THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt)에 포함합니다. 클린리더 자체 코드는 MIT입니다.
 실행 파일에 포함된 런타임 구성 요소의 고지는 [dist/THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt)에 있습니다.
 
-**English** — Released under the [MIT License](LICENSE): free to use, modify and redistribute, provided the copyright notice is kept.
+**English** — Released under the [MIT License](LICENSE): free to use, modify and redistribute, provided the copyright notice and source link are kept.
 Notices for the runtime components included in the executable are in [dist/THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt).
 Provided "as is", without warranty of any kind; the author is not liable for any problems arising from its use.
 
