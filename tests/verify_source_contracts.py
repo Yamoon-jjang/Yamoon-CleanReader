@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.9.3).
+"""Build-time checks for the current release (v2.10.0).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.9.3"' in main
-assert "FILEVERSION 2,9,3,0" in rc and "PRODUCTVERSION 2,9,3,0" in rc and 'VALUE "ProductVersion", "2.9.3"' in rc
-assert "야문 클린리더 v2.9.3" in manual
+assert 'kVersion = L"2.10.0"' in main
+assert "FILEVERSION 2,10,0,0" in rc and "PRODUCTVERSION 2,10,0,0" in rc and 'VALUE "ProductVersion", "2.10.0"' in rc
+assert "야문 클린리더 v2.10.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -119,7 +119,7 @@ assert "[위치 확인]" not in main and "위치 확인]" not in manual.split(" 
 assert "missing[k] ? MF_GRAYED" in main                      # 옮겨지거나 지워진 최근 파일은 회색
 assert "if (c == L'&') o += L\"&&\";" in main               # 메뉴 제목의 & 를 그대로 표시
 assert "ch = L'+'" not in main
-assert main.count("SwallowMenuReclick((HWND)lp)") == 5       # 목차·책갈피·자동 넘김·최근·테마 단추 다시 누르면 닫힘
+assert main.count("SwallowMenuReclick((HWND)lp)") == 6       # 목차·책갈피·자동 넘김·스크롤 빠르기·최근·테마 단추 다시 누르면 닫힘
 assert "TrackPopupMenu(m, flags | TPM_RETURNCMD" in main
 assert "RpPlaceCenter(rw)" in search and "if (g_rpWnd) RpPlaceCenter(g_rpWnd)" in main
 assert "id == ID_RP_NEXT || id == ID_RL_OK" not in main      # [찾기] 단추는 색 채움 없음
@@ -198,6 +198,9 @@ assert "doc->Undo(tomSuspend, nullptr)" in cp and "tomAutoColor" in cp and "RoUn
 assert "if (k == 1 && (g_dstDirty || g_rpWnd)) return false;" in body("static bool ChgReady(")  # 찾기 창이 열리면 결과 칸은 양보
 assert "ChgModeSwitch(on);" in body("static void SetReading(bool on) {") and "if (!on) AutoStop(nullptr);" in body("static void SetReading(bool on) {")
 assert "AutoStop(nullptr);" in body("static void ShowSource() {")                                # 새 글을 열면 자동 넘김 멈춤
+assert "if (g_scrMs > 0) { ScrTick(); return; }" in body("static void AutoTick() {")               # 자동 스크롤: 켜졌을 때만
+assert "ScrEnd(why != nullptr);" in body("static void AutoStop(const wchar_t* why) {")           # 멈추는 길은 자동 넘김과 하나
+assert "if (g_scrMs > 0) ScrPlace();" in main and "ScrFree();" in body("static void ScrGiveUp(")  # 창을 옮기면 따라감 · 안 되면 한 줄씩
 assert "kColorCustom = 9;" in main and "vcolor3" in main and "v3 = v2 == 8 ? kColorCustom : v2;" in main  # 예전 사용자 지정 배색 이어 쓰기
 assert "case WM_XBUTTONUP:\n            return TRUE;" in main
 assert "ShellExecuteW(h, L\"open\", kReleasesUrl" in main                                      # 새 버전 확인: 브라우저로 열기만
@@ -556,7 +559,7 @@ assert (root / ".github/release-notes/v2.8.1.md").exists()
 # v2.8.2 production mode: one checkbox, no selectable Smart path. The old
 # key in an existing INI is ignored; normal options and engine are untouched.
 assert (root / ".github/release-notes/v2.8.2.md").exists()
-assert 'VALUE "FileVersion", "2.9.3"' in rc
+assert 'VALUE "FileVersion", "2.10.0"' in rc
 assert '[2.8.2 — 파괴된 문단 복구' in manual
 routing=main[main.index("static paragraph_restore::Mode ReadRestoreMode()"):main.index("static void UpdateRestoreControls()")]
 assert "Mode::Off" in routing and "return paragraph_restore::Mode::Full;" in routing
@@ -607,3 +610,7 @@ split = split[:split.index("회차 머리말이 본문 줄에 붙은 곳")]
 assert "const int before = seenDq;" in split and "for (size_t k = ls; k < i; ++k)" not in split
 assert "[2.9.3 — 새 화면과 세 가지 화면 색]" in manual
 print("v2.9.3 colour sets, option cards, linear long lines and batch newline handling: PASS")
+
+# v2.10.0: 자동 스크롤 (읽기 모드)
+assert (root / ".github/release-notes/v2.10.0.md").exists() and "[2.10.0 — 자동 스크롤]" in manual
+print("v2.10.0 auto scroll: PASS")
