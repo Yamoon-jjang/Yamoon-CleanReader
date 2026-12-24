@@ -77,13 +77,14 @@ enum {
     ID_M_CUT, ID_M_COPY, ID_M_PASTE, ID_M_SELALL,
     ID_READ, ID_MODE_TIDY, ID_VRESET, ID_RTOC, ID_RFIND, ID_RMARK, ID_RFULL,
     ID_MARK_ADD, ID_MARK_CLEAR, ID_THEME, ID_RECENT, ID_RECENT_CLEAR, ID_THEME_SYS, ID_THEME_LIGHT, ID_THEME_DARK, ID_SIZE_UP, ID_SIZE_DOWN, ID_VFONT, ID_VSIZE, ID_VCOLOR, ID_VFG, ID_VBG, ID_VLINE, ID_VMARGIN, ID_VBOLD,
-    ID_CHG, ID_RAUTO, ID_VINDENT, ID_RESUME, ID_ABOUT_UPDATE, ID_AUTO_OFF,
+    ID_CHG, ID_RAUTO, ID_VINDENT, ID_RESUME, ID_ABOUT_UPDATE, ID_AUTO_OFF, ID_RSCROLL, ID_RSCRSET,
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
     ID_RESTORE, // 문단 복구
     TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
+    ID_SCR_BASE = 29600,   // 자동 스크롤 빠르기 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
 };
 enum { ID_RP_FIND = 500, ID_RP_REPL, ID_RP_FINDX, ID_RP_REPLX, ID_RP_CASE, ID_RP_WORD, ID_RP_UP, ID_RP_REGEX, ID_RP_NEXT, ID_RP_REPLACE,
@@ -112,8 +113,8 @@ static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g
 static HWND g_chkRestore;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.9.3";
-static const wchar_t* kDate = L"2026년 12월 23일";
+static const wchar_t* kVersion = L"2.10.0";
+static const wchar_t* kDate = L"2026년 12월 24일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -235,8 +236,10 @@ static bool flipPending = false;
 static bool g_reading = false;                 // 읽기 모드: 결과 창만 크게
 static HWND g_btnToc, g_btnFind, g_btnMark, g_btnFull;          // 읽기 칸 머리: 목차·찾기·책갈피·전체 화면
 static HWND g_btnEdit = nullptr;                                  // 읽기 모드: 수정 모드 켜기·끄기
+static HWND g_btnScroll, g_btnScrSet;                           // 자동 스크롤 · 그 옆의 빠르기 고르기(▾)
 static HWND g_btnAuto, g_btnVIndent, g_chkChg;                  // 자동 넘김 · 들여쓰기(보기) · 바뀐 곳 표시(정리 모드 원본 칸 머리)
 static int g_autoSec = 0;                                       // 자동 넘김 간격(초), 0 = 꺼짐
+static int g_scrMs = 0;                                         // 자동 스크롤: 한 줄 올라가는 시간(1/1000초), 0 = 꺼짐 (자동 넘김과 함께 켜지지 않음)
 static bool g_fullscreen = false;
 static HWND g_btnRead, g_btnTidy, g_btnVReset, g_cbVFont, g_cbVSize, g_cbVColor, g_btnVFg, g_btnVBg, g_cbVLine, g_cbVMargin, g_btnVBold;
 static wstring g_vFont = L"맑은 고딕";
@@ -3882,6 +3885,8 @@ static void SetFullscreen(bool on);
 static void StepFontSize(int dir);
 static void AutoArm();
 static void AutoStop(const wchar_t* why);
+static void ScrPause();           // 자동 스크롤: 잠시 멈춤 ↔ 계속
+static void ScrSpeed(int dir);    // 자동 스크롤: 빠르기 한 단계 (1 = 빠르게)
 // 글 앞 목차 클릭 (읽기 모드, 수정 모드가 아닐 때): 아래 TocInsert 뒤에 있음
 static int TocHitAt(int x, int y);     // 마우스 아래 목차 줄 번호 (없으면 -1)
 static void TocHoverSet(int idx);      // 마우스를 올린 목차 줄 밑줄 (-1: 지움)
@@ -3941,6 +3946,19 @@ static LRESULT CALLBACK DstProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR
         int dir = 0;
         // 화면이 움직이기 전에 목차 줄 밑줄을 지움 (밀려 올라간 밑줄이 다른 줄에 남지 않게)
         if (msg == WM_MOUSEWHEEL || msg == WM_VSCROLL || msg == WM_KEYDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN) TocHoverSet(-1);
+        if (g_scrMs > 0) {  // 자동 스크롤 중: 클릭·Space = 잠시 멈춤/계속, ↑·↓ = 빠르기 (그 밖의 키·휠은 아래 보통 읽기 동작)
+            switch (msg) {
+            case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: SetFocus(h); ScrPause(); return 0;
+            case WM_MOUSEMOVE: return 0;
+            case WM_SETCURSOR:
+                if (LOWORD(lp) == HTCLIENT) { SetCursor(LoadCursor(nullptr, IDC_ARROW)); return TRUE; }
+                break;
+            case WM_KEYDOWN:
+                if (wp == VK_SPACE) { if (!(lp & (1 << 30))) ScrPause(); return 0; }  // 누르고 있어도 한 번만
+                if (wp == VK_UP || wp == VK_DOWN) { ScrSpeed(wp == VK_UP ? 1 : -1); return 0; }
+                break;
+            }
+        }
         switch (msg) {
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
             int ti = TocHitAt((short)LOWORD(lp), (short)HIWORD(lp));  // 글 앞 목차 줄: 그 회차로 (줄 끝 빈 곳 포함)
@@ -3985,7 +4003,8 @@ static LRESULT CALLBACK DstProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR
                 PageFlip(wp == VK_RIGHT ? 1 : -1); AutoArm(); return 0;
             }
             if (wp == VK_ESCAPE) {  // 자동 넘김 → 전체 화면 → 읽기 모드 순서로 닫음
-                if (g_autoSec > 0) AutoStop(L"자동 넘김을 멈췄습니다.");
+                if (g_scrMs > 0) AutoStop(L"자동 스크롤을 멈췄습니다.");
+                else if (g_autoSec > 0) AutoStop(L"자동 넘김을 멈췄습니다.");
                 else if (g_fullscreen) SetFullscreen(false);
                 else SetReading(false);
                 return 0;
@@ -4115,7 +4134,7 @@ static void SetReading(bool on) {
     SendMessageW(g_dst, EM_SETREADONLY, (on || g_preview) ? TRUE : FALSE, 0);
     ReloadDst(top);  // 글꼴·모양을 바꾸고 (큰 글은 알맞은 부분을) 다시 넣음
     g_pendingTop = (g_preview && !on && top >= RichLen(g_dst) - 1) ? top : -1;  // 정리 모드의 앞부분 밖에서 읽던 자리는 기억
-    for (HWND b : {g_btnRead, g_btnTidy, g_btnSave, g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnEdit, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 모드에 따라 모양이 다른 단추
+    for (HWND b : {g_btnRead, g_btnTidy, g_btnSave, g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 모드에 따라 모양이 다른 단추
     {   // 커서를 보이는 첫 줄로 (예전 자리에 남지 않게)
         bool os = g_syncing; g_syncing = true;
         long c = TopChar(g_dst);
@@ -5322,7 +5341,7 @@ static void SetFullscreen(bool on) {
     FullTip();
     Layout();
     InvalidateRect(g_hwnd, nullptr, TRUE);
-    for (HWND b : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnEdit, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 놓인 곳에 따라 바탕색이 다름
+    for (HWND b : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 놓인 곳에 따라 바탕색이 다름
     if (g_rpWnd) RpPlaceCenter(g_rpWnd);  // 찾기·바꾸기 창이 열려 있으면 바뀐 화면의 가운데로
     SetFocus(g_dst);
 }
@@ -5341,23 +5360,341 @@ static void StepFontSize(int dir) {
 // 자동 넘김 (읽기 모드): 정한 시간마다 다음 쪽. 손으로 넘기면 그때부터 다시 셈.
 // 글 끝에 닿거나, 정리 모드로 가거나, 새 글을 열거나, Esc·같은 단추를 누르면 멈춤
 static void AutoArm() { if (g_autoSec > 0) SetTimer(g_hwnd, TIMER_AUTO, (UINT)g_autoSec * 1000, nullptr); }
+// 읽는 동안 화면이 저절로 꺼지지 않게 (자동 넘김·자동 스크롤 중에만)
+static void AutoAwake(bool on) { SetThreadExecutionState(on ? (ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS); }
+static void ScrEnd(bool ease);
 static void AutoStop(const wchar_t* why) {
-    if (g_autoSec <= 0) return;
+    if (g_autoSec <= 0 && g_scrMs <= 0) return;
+    if (g_scrMs > 0) {
+        ScrEnd(why != nullptr);
+        if (!why) why = L"자동 스크롤을 멈췄습니다.";  // 조작 안내가 상태줄에 남지 않게
+    }
     g_autoSec = 0;
+    g_scrMs = 0;
     KillTimer(g_hwnd, TIMER_AUTO);
-    if (g_btnAuto) InvalidateRect(g_btnAuto, nullptr, FALSE);
+    AutoAwake(false);
+    if (g_fullscreen) InvalidateRect(g_hwnd, &g_rcDstHead, FALSE);  // 안내 글 (전체 화면은 칸 머리에 있음)
+    for (HWND b : {g_btnAuto, g_btnScroll, g_btnScrSet}) if (b) InvalidateRect(b, nullptr, FALSE);
     if (why) SetStatus(why);
 }
 static void AutoStart(int sec) {
     if (!g_reading || g_text.empty()) { SetStatus(L"자동 넘김은 글을 연 뒤 읽기 모드에서 쓸 수 있습니다."); return; }
+    if (g_scrMs > 0) AutoStop(nullptr);  // 둘 가운데 하나만
     g_autoSec = sec;
     IniSet(L"autosec", sec);
     AutoArm();
+    AutoAwake(true);
     InvalidateRect(g_btnAuto, nullptr, FALSE);
     SetStatus(L"자동 넘김: " + std::to_wstring(sec) + L"초마다 다음 쪽으로 넘깁니다.   멈춤: 같은 단추 또는 Esc");
     SetFocus(g_dst);
 }
+// ---------------------------------------------------------------------------
+// 자동 스크롤 (읽기 모드): 글이 천천히 위로 올라감.
+// RichEdit는 긴 글에서 픽셀 단위로 정확히 옮길 수 없으므로(스크롤 위치가 16비트), 글 칸은 한 줄씩 옮기고
+// 그 앞뒤 모습을 그림으로 떠서 글 칸을 덮은 창에 1픽셀씩 밀어 보여 줌. 글 칸은 늘 보이는 곳보다 많아야 한 줄 앞에 있음.
+// 그림으로 뜰 수 없거나 PC가 따라오지 못하면 덮은 창 없이 한 줄씩 올림. 꺼져 있을 때는 아무 일도 하지 않음.
+struct ScrPic {
+    HDC dc = nullptr; HBITMAP bm = nullptr; HGDIOBJ old = nullptr; DWORD* px = nullptr;
+    void Free() { if (dc) { SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc); } dc = nullptr; bm = nullptr; px = nullptr; }
+    bool Make(int w, int h) {
+        Free();
+        BITMAPINFO bi = {};
+        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+        bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;  // 위에서 아래로
+        bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+        void* p = nullptr;
+        bm = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &p, nullptr, 0);
+        if (!bm) return false;
+        dc = CreateCompatibleDC(nullptr);
+        if (!dc) { DeleteObject(bm); bm = nullptr; return false; }
+        old = SelectObject(dc, bm);
+        px = (DWORD*)p;
+        return true;
+    }
+};
+static struct ScrState {
+    HWND cover = nullptr;       // 글 칸을 덮는 창 (마우스는 뒤의 글 칸으로 지나감)
+    ScrPic a, b, f;             // a: 옮기기 전, b: 한 줄 옮긴 뒤(글 칸의 지금 모습), f: 화면에 낼 그림
+    int w = 0, h = 0;
+    bool smooth = true;         // 거짓: 한 줄씩
+    bool ready = false;         // 덮은 창을 쓰는 중
+    bool paused = false;
+    int how = -1;               // 그림 뜨는 방법 (-1: 아직 모름)
+    int checks = 0;             // 두 그림이 이어지는지 확인한 횟수
+    int slow = 0;               // 그림 뜨기가 연달아 늦은 횟수
+    int d = 0;                  // a → b 사이 픽셀 수
+    double pos = 0;             // 지금 밀어 올린 픽셀 수 (0 ~ d)
+    double lineMs = 0;          // 한 줄씩 방식: 지난 시간
+    double last = 0;            // 앞 틱 시각
+    double changed = 0;         // 글 칸이 바뀐 것을 본 시각 (0: 없음)
+    double endAt = 0;           // 더 올라가지 않기 시작한 시각
+    HWND ed = nullptr; long line = -1; RECT rc = {}; int look = 0; long long serial = 0;  // 마지막으로 본 글 칸
+} g_scr;
+static const int kScrMs[] = {1000, 1500, 2000, 3000, 4000, 5000};
+static const int kScrN = (int)(sizeof(kScrMs) / sizeof(*kScrMs));
+static wstring ScrSecText(int ms) { wstring t = std::to_wstring(ms / 1000); if (ms % 1000) t += L"." + std::to_wstring(ms % 1000 / 100); return t; }
+static double ScrNow() {  // 1/1000초
+    LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f);
+    return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+static RECT ScrRect() {  // 글 칸의 글 부분 (스크롤 막대 제외, 화면 좌표)
+    RECT r; GetClientRect(g_dst, &r); MapWindowPoints(g_dst, nullptr, (POINT*)&r, 2); return r;
+}
+static void ScrNote() {  // 지금 글 칸의 모습을 기억
+    g_scr.ed = g_dst; g_scr.look = g_lookGen; g_scr.serial = (long long)g_rpTextSerial;
+    g_scr.line = (long)SendMessageW(g_dst, EM_GETFIRSTVISIBLELINE, 0, 0);
+    GetClientRect(g_dst, &g_scr.rc);
+}
+static bool ScrMoved() {  // 우리가 옮긴 것 말고 달라진 것이 있는지 (휠·쪽 넘김·목차·글꼴·창 크기 등)
+    RECT r; GetClientRect(g_dst, &r);
+    return g_scr.ed != g_dst || g_scr.look != g_lookGen || g_scr.serial != (long long)g_rpTextSerial || !EqualRect(&r, &g_scr.rc) ||
+           g_scr.line != (long)SendMessageW(g_dst, EM_GETFIRSTVISIBLELINE, 0, 0);
+}
+static void ScrHide() {
+    if (g_scr.cover && IsWindowVisible(g_scr.cover)) { UpdateWindow(g_dst); ShowWindow(g_scr.cover, SW_HIDE); }
+    g_scr.ready = false;
+}
+static void ScrFree() {
+    ScrHide();
+    if (g_scr.cover) DestroyWindow(g_scr.cover);
+    g_scr.cover = nullptr;
+    g_scr.a.Free(); g_scr.b.Free(); g_scr.f.Free();
+    g_scr.w = g_scr.h = 0;
+}
+static void ScrPlace() {  // 창을 옮기면 덮은 창도 따라감
+    if (!g_scr.ready || !g_scr.cover) return;
+    RECT r = ScrRect();
+    SetWindowPos(g_scr.cover, nullptr, r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+static bool ScrShot(ScrPic& t, int how) {  // 글 칸의 지금 모습을 그림으로
+    COLORREF fg, bg; ViewColors(fg, bg);
+    RECT r = {0, 0, g_scr.w, g_scr.h};
+    HBRUSH br = CreateSolidBrush(bg);
+    FillRect(t.dc, &r, br);
+    DeleteObject(br);
+    if (how == 0) { if (!PrintWindow(g_dst, t.dc, 1 /*PW_CLIENTONLY*/)) return false; }
+    else SendMessageW(g_dst, WM_PRINTCLIENT, (WPARAM)t.dc, PRF_CLIENT | PRF_ERASEBKGND);
+    GdiFlush();
+    for (size_t i = 0, n = (size_t)g_scr.w * g_scr.h; i < n; ++i) t.px[i] |= 0xFF000000;  // 불투명하게
+    return true;
+}
+static bool ScrHasInk(const ScrPic& t) {  // 글자가 그려졌는지 (빈 그림·까만 그림이면 못 쓰는 방법)
+    COLORREF fg, bg; ViewColors(fg, bg);
+    const DWORD b = ((DWORD)GetRValue(bg) << 16) | ((DWORD)GetGValue(bg) << 8) | GetBValue(bg);
+    size_t n = (size_t)g_scr.w * g_scr.h, ink = 0;
+    for (size_t i = 0; i < n; ++i) if ((t.px[i] & 0xFFFFFF) != b) ++ink;
+    return ink > 20 && ink < n / 2;
+}
+static bool ScrJoins() {  // b가 a를 d픽셀 밀어 올린 모습이 맞는지
+    COLORREF fg, bg; ViewColors(fg, bg);
+    const DWORD bk = ((DWORD)GetRValue(bg) << 16) | ((DWORD)GetGValue(bg) << 8) | GetBValue(bg);
+    size_t ink = 0, bad = 0;
+    for (int y = g_scr.d; y < g_scr.h - 2 * g_scr.d; ++y) {  // 맨 아래 잘린 줄은 빼고
+        const DWORD *p = g_scr.a.px + (size_t)y * g_scr.w, *q = g_scr.b.px + (size_t)(y - g_scr.d) * g_scr.w;
+        for (int x = 0; x < g_scr.w; ++x) {
+            DWORD u = p[x] & 0xFFFFFF, v = q[x] & 0xFFFFFF;
+            if (u != bk) ++ink;
+            if (u != v) ++bad;
+        }
+    }
+    return bad <= ink / 5 + 50;
+}
+static void ScrDraw() {
+    int o = (int)g_scr.pos;
+    if (o > g_scr.d) o = g_scr.d;
+    const size_t w = (size_t)g_scr.w;
+    int top = g_scr.d - o;  // 화면 위쪽 이만큼은 앞 그림(a), 나머지는 뒤 그림(b)
+    if (top > g_scr.h) top = g_scr.h;
+    if (top > 0) memcpy(g_scr.f.px, g_scr.a.px + (size_t)o * w, (size_t)top * w * 4);
+    if (top < g_scr.h) memcpy(g_scr.f.px + (size_t)top * w, g_scr.b.px, (size_t)(g_scr.h - top) * w * 4);
+    RECT r = ScrRect();
+    POINT at = {r.left, r.top}, zero = {0, 0};
+    SIZE sz = {g_scr.w, g_scr.h};
+    UpdateLayeredWindow(g_scr.cover, nullptr, &at, &sz, g_scr.f.dc, &zero, 0, nullptr, ULW_OPAQUE);
+}
+static bool ScrAtEnd() {  // 글 끝이 보이는지
+    RECT r; GetClientRect(g_dst, &r);
+    POINTL p = {}; SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&p, RichLen(g_dst));
+    return p.y < r.bottom;
+}
+static int ScrLine() {  // 글 칸을 한 줄 올리고 움직인 픽셀 수 (0: 더 올라가지 않음)
+    long first = (long)SendMessageW(g_dst, EM_GETFIRSTVISIBLELINE, 0, 0);
+    long c = (long)SendMessageW(g_dst, EM_LINEINDEX, first + 1, 0);
+    if (c < 0) return 0;
+    POINTL p = {}, q = {};
+    SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&p, c);
+    SendMessageW(g_dst, EM_LINESCROLL, 0, 1);
+    SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&q, c);
+    return (int)(p.y - q.y);
+}
+static void ScrGiveUp(const wchar_t* why) {  // 한 줄씩 방식으로
+    ScrFree();
+    g_scr.smooth = false;
+    g_scr.lineMs = 0;
+    ScrNote();
+    SetTimer(g_hwnd, TIMER_AUTO, 50, nullptr);
+    SetStatus(why);
+}
+// 다음 한 줄 준비. 거짓: 글 끝이거나 한 줄씩 방식으로 바뀜
+static bool ScrStep() {
+    double t0 = ScrNow();
+    std::swap(g_scr.a, g_scr.b);
+    g_scr.pos -= g_scr.d;
+    if (g_scr.pos < 0) g_scr.pos = 0;
+    int d = ScrLine();
+    if (d <= 0 || d >= g_scr.h) { std::swap(g_scr.a, g_scr.b); g_scr.d = 0; g_scr.pos = 0; ScrNote(); return false; }
+    g_scr.d = d;
+    if (g_scr.pos > d - 1) g_scr.pos = d - 1;
+    ChapEmphTick();  // 새로 보일 줄의 회차 제목 강조를 먼저 칠함
+    bool ok = ScrShot(g_scr.b, g_scr.how);
+    if (ok && g_scr.checks < 3) { ++g_scr.checks; ok = ScrJoins(); }
+    ScrNote();
+    if (!ok) { ScrGiveUp(L"자동 스크롤: 이 PC에서는 한 줄씩 올라갑니다.   잠시 멈춤: 클릭·Space   멈춤: Esc"); return false; }
+    if (ScrNow() - t0 > 80) ++g_scr.slow; else g_scr.slow = 0;
+    if (g_scr.slow >= 4) { ScrGiveUp(L"자동 스크롤: PC가 바빠 한 줄씩 올라갑니다.   잠시 멈춤: 클릭·Space   멈춤: Esc"); return false; }
+    return true;
+}
+// 지금 글 칸 모습에서 부드러운 스크롤을 시작 (켤 때, 손으로 옮긴 뒤, 창 크기·글꼴이 바뀐 뒤)
+static bool ScrBegin() {
+    RECT r = ScrRect();
+    int w = r.right - r.left, h = r.bottom - r.top;
+    if (w < 20 || h < 60) return false;
+    if (!g_scr.cover) {
+        static bool reg = false;
+        if (!reg) {
+            WNDCLASSEXW wc = {sizeof(wc)};
+            wc.lpfnWndProc = [](HWND x, UINT m, WPARAM a, LPARAM b) -> LRESULT {
+                if (m == WM_NCHITTEST) return HTTRANSPARENT;
+                if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+                return DefWindowProcW(x, m, a, b);
+            };
+            wc.hInstance = g_hInst;
+            wc.lpszClassName = L"YamoonCleanReaderScroll";
+            RegisterClassExW(&wc);
+            reg = true;
+        }
+        g_scr.cover = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"YamoonCleanReaderScroll", L"",
+                                      WS_POPUP, r.left, r.top, w, h, g_hwnd, nullptr, g_hInst, nullptr);
+    }
+    if (g_scr.w != w || g_scr.h != h) {
+        g_scr.w = g_scr.h = 0;
+        if (g_scr.a.Make(w, h) && g_scr.b.Make(w, h) && g_scr.f.Make(w, h)) { g_scr.w = w; g_scr.h = h; }
+    }
+    ChapEmphTick();
+    bool ok = g_scr.cover && g_scr.w > 0;
+    if (ok && g_scr.how < 0) {
+        ok = false;
+        for (int k = 0; k < 2 && !ok; ++k) if (ScrShot(g_scr.b, k) && ScrHasInk(g_scr.b)) { g_scr.how = k; ok = true; }
+    } else if (ok) ok = ScrShot(g_scr.b, g_scr.how);
+    if (!ok) { ScrGiveUp(L"자동 스크롤: 이 PC에서는 한 줄씩 올라갑니다.   잠시 멈춤: 클릭·Space   멈춤: Esc"); return false; }
+    g_scr.d = 0; g_scr.pos = 0; g_scr.endAt = 0;
+    ScrDraw();  // 지금 모습 그대로 덮은 뒤에 뒤의 글 칸을 옮김
+    ShowWindow(g_scr.cover, SW_SHOWNOACTIVATE);
+    g_scr.ready = true;
+    ScrStep();  // 글 끝이면 d = 0 (다음 틱에서 멈춤)
+    if (g_scr.smooth && g_scr.d > 0) ScrDraw();
+    g_scr.last = ScrNow();
+    return g_scr.smooth;
+}
+static void ScrEnd(bool ease) {  // ease: 올라가던 줄을 마저 올린 뒤 걷음 (글자가 튀지 않게)
+    if (g_scr.ready && ease && g_scr.d > 0 && !ScrMoved()) {
+        double from = g_scr.pos, t0 = ScrNow(), t;
+        while ((t = (ScrNow() - t0) / 120) < 1) { g_scr.pos = from + (g_scr.d - from) * t; ScrDraw(); Sleep(8); }
+        g_scr.pos = g_scr.d; ScrDraw();
+    }
+    ScrFree();
+    if (g_dst && g_reading) {  // 커서도 보이는 첫 줄로 (쪽 넘김과 같음)
+        bool os = g_syncing; g_syncing = true;
+        long c = TopChar(g_dst);
+        RECT fr; SendMessageW(g_dst, EM_GETRECT, 0, (LPARAM)&fr);
+        POINTL p = {}; SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&p, c);
+        if (p.y < fr.top) {  // 글 끝에서 첫 줄이 잘려 있으면 온전한 다음 줄로 (커서를 보이려고 글이 되돌아가지 않게)
+            long n = (long)SendMessageW(g_dst, EM_LINEINDEX, (WPARAM)(SendMessageW(g_dst, EM_GETFIRSTVISIBLELINE, 0, 0) + 1), 0);
+            if (n > c) c = n;
+        }
+        SendMessageW(g_dst, EM_SETSEL, c, c);
+        g_syncing = os;
+    }
+}
+static void ScrTick() {
+    double now = ScrNow(), dt = now - g_scr.last;
+    g_scr.last = now;
+    if (dt < 0) dt = 0;
+    if (dt > 100) dt = 100;  // 잠깐 멈칫한 만큼 한꺼번에 뛰지 않게
+    if (!g_reading || g_text.empty() || g_busy) { AutoStop(nullptr); return; }
+    if (g_rpWnd) { if (g_scr.ready) ScrHide(); ScrNote(); return; }     // 찾기·바꾸기 창: 찾은 곳이 보이게 걷고 쉼
+    if (IsIconic(g_hwnd) || !IsWindowEnabled(g_hwnd)) return;           // 최소화·확인 창: 쉼
+    if (ScrMoved()) {  // 손으로 옮겼거나 모양이 바뀜: 걷어서 바로 보이게 하고, 잠잠해지면 거기서 이어 감
+        ScrHide();
+        ScrNote();
+        g_scr.changed = now;
+        g_scr.lineMs = 0;
+        return;
+    }
+    if (g_scr.paused) return;
+    if (g_scr.changed > 0) { if (now - g_scr.changed < 250) return; g_scr.changed = 0; }
+    if (g_scr.smooth) {
+        if (!g_scr.ready) { ScrBegin(); return; }
+        if (g_scr.d > 0) {
+            int before = (int)g_scr.pos;
+            int lineH = MulDiv(EditLineTwips(g_dst, g_readFont), g_dpi, 1440);
+            if (lineH < 4) lineH = g_scr.d;
+            g_scr.pos += dt * lineH / g_scrMs;
+            if (g_scr.pos >= g_scr.d) { if (before != g_scr.d) { double keep = g_scr.pos; g_scr.pos = g_scr.d; ScrDraw(); g_scr.pos = keep; } if (!ScrStep() && !g_scr.smooth) return; before = -1; }
+            if ((int)g_scr.pos != before) ScrDraw();
+        }
+        if (g_scr.d > 0) { g_scr.endAt = 0; return; }
+    } else {
+        g_scr.lineMs += dt;
+        if (g_scr.lineMs < g_scrMs) return;
+        g_scr.lineMs = 0;
+        TocHoverSet(-1);
+        int d = ScrLine();
+        ScrNote();
+        if (d > 0) { g_scr.endAt = 0; return; }
+    }
+    // 더 올라가지 않음: 글 끝이면 멈춤. 큰 글을 막 열어 줄 나눔이 덜 끝난 때일 수도 있어 조금 기다려 봄
+    if (g_scr.endAt <= 0) g_scr.endAt = now;
+    if (ScrAtEnd() || now - g_scr.endAt > 3000) { AutoStop(L"글 끝에 닿아 자동 스크롤을 멈췄습니다."); return; }
+    if (g_scr.smooth) { double e = g_scr.endAt; ScrStep(); if (g_scr.d <= 0) g_scr.endAt = e; }
+}
+static wstring ScrMsg() {
+    return L"자동 스크롤: 한 줄에 " + ScrSecText(g_scrMs) + L"초   잠시 멈춤: 클릭·Space   빠르기: ↑·↓   멈춤: 같은 단추 또는 Esc";
+}
+static void ScrPause() {
+    g_scr.paused = !g_scr.paused;
+    AutoAwake(!g_scr.paused);
+    g_scr.last = ScrNow();
+    SetStatus(g_scr.paused ? wstring(L"자동 스크롤을 잠시 멈췄습니다.   계속: 클릭·Space   끝내기: Esc") : ScrMsg());
+}
+static void ScrSpeed(int dir) {
+    int k = 0;
+    while (k + 1 < kScrN && kScrMs[k] < g_scrMs) ++k;
+    k -= dir;
+    if (k < 0 || k >= kScrN) return;
+    g_scrMs = kScrMs[k];
+    IniSet(L"autoline", g_scrMs);
+    SetStatus(ScrMsg());
+}
+static void ScrStart(int ms) {
+    if (!g_reading || g_text.empty()) { SetStatus(L"자동 스크롤은 글을 연 뒤 읽기 모드에서 쓸 수 있습니다."); return; }
+    if (g_readEdit) SetReadEdit(false);
+    AutoStop(nullptr);  // 둘 가운데 하나만
+    g_scr = ScrState();
+    g_scrMs = ms;
+    IniSet(L"autoline", ms);
+    TocHoverSet(-1);
+    SetFocus(g_dst);
+    SetStatus(ScrMsg());
+    for (HWND b : {g_btnScroll, g_btnScrSet}) InvalidateRect(b, nullptr, FALSE);
+    if (g_fullscreen) InvalidateRect(g_hwnd, &g_rcDstHead, FALSE);
+    AutoAwake(true);
+    ScrNote();
+    g_scr.last = ScrNow();
+    SetTimer(g_hwnd, TIMER_AUTO, 10, nullptr);
+}
 static void AutoTick() {
+    if (g_scrMs > 0) { ScrTick(); return; }
     if (!g_reading || g_text.empty() || g_busy) { AutoStop(nullptr); return; }
     if (IsIconic(g_hwnd) || !IsWindowEnabled(g_hwnd) || g_rpWnd) return;  // 최소화했거나 다른 창(정보·확인·찾기 창 등)을 띄운 동안은 쉼
     long before = TopChar(g_dst);
@@ -5386,6 +5723,39 @@ static void ShowAutoMenu(HWND anchor) {
     DestroyMenu(m);
     if (cmd >= ID_AUTO_BASE && cmd < ID_AUTO_BASE + (int)secs.size()) AutoStart(secs[cmd - ID_AUTO_BASE]);
     else SetFocus(g_dst);
+}
+// 자동 스크롤 단추: 마지막에 쓴 빠르기로 바로 시작, 켜져 있으면 끝
+static int ScrLastMs() {
+    int ms = IniGet(L"autoline", 2000);
+    return std::find(kScrMs, kScrMs + kScrN, ms) != kScrMs + kScrN ? ms : 2000;
+}
+static void ScrToggle() {
+    HideTip();
+    if (g_scrMs > 0) { AutoStop(L"자동 스크롤을 멈췄습니다."); SetFocus(g_dst); }
+    else ScrStart(ScrLastMs());
+}
+// 옆의 ▾: 빠르기 고르기. 스크롤 중이면 멈추지 않고 빠르기만 바꾸고, 꺼져 있으면 그 빠르기로 시작
+static void ShowScrMenu(HWND anchor, HWND btn) {
+    HideTip();
+    int last = ScrLastMs();
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"자동 스크롤 빠르기");
+    for (int k = 0; k < kScrN; ++k) {
+        wstring t = L"   한 줄에 " + ScrSecText(kScrMs[k]) + L"초";
+        AppendMenuW(m, MF_STRING | (kScrMs[k] == last ? MF_CHECKED : 0), ID_SCR_BASE + (UINT)k, t.c_str());
+    }
+    RECT r; GetWindowRect(anchor, &r);
+    int cmd = TrackBtnMenu(m, btn, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom);
+    DestroyMenu(m);
+    if (cmd >= ID_SCR_BASE && cmd < ID_SCR_BASE + kScrN) {
+        int ms = kScrMs[cmd - ID_SCR_BASE];
+        if (g_scrMs <= 0) { ScrStart(ms); return; }
+        g_scrMs = ms;
+        IniSet(L"autoline", ms);
+        if (g_scr.paused) ScrPause();
+        SetStatus(ScrMsg());
+    }
+    SetFocus(g_dst);
 }
 
 static void CreateUI() {
@@ -5472,6 +5842,8 @@ static void CreateUI() {
     g_btnFind = MkBtn(ID_RFIND, L"찾기");
     g_btnMark = MkBtn(ID_RMARK, L"책갈피");
     g_btnAuto = MkBtn(ID_RAUTO, L"자동 넘김");
+    g_btnScroll = MkBtn(ID_RSCROLL, L"자동 스크롤");
+    g_btnScrSet = MkBtn(ID_RSCRSET, L"");
     g_btnEdit = MkBtn(ID_REDIT, L"수정");
     g_btnFull = MkBtn(ID_RFULL, L"전체 화면");
 
@@ -5504,6 +5876,8 @@ static void CreateUI() {
         AddTip(g_btnFind, L"찾기 · 바꾸기", L"Ctrl+F");
         AddTip(g_btnMark, L"책갈피", L"추가 Ctrl+B");
         AddTip(g_btnAuto, L"자동 넘김", L"정한 시간마다 다음 쪽");
+        AddTip(g_btnScroll, L"자동 스크롤", L"글이 천천히 위로");
+        AddTip(g_btnScrSet, L"스크롤 빠르기");
         AddTip(g_btnEdit, L"수정 모드", L"켜면 글을 고칠 수 있음 · 끝내기 Esc");
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
@@ -5750,10 +6124,12 @@ static void Layout() {
         auto labW = [&](const wchar_t* t) { return MeasureW(g_uiFont, t) + S(8); };  // 이름표 글 + 간격
         const int sqW = S(30);             // 아이콘 단추 폭
         const int toolGap = S(2);          // 읽기 도구 단추 사이
+        const int arrowW = S(16);          // 자동 스크롤 옆 ▾
         const int sepW = S(10) + 1 + S(10);  // 묶음 사이 (구분선 양옆 같은 간격)
         int sizeW = combosW({g_cbVSize}), colorW = combosW({g_cbVColor}) + S(10), lineW = combosW({g_cbVLine}), marginW = combosW({g_cbVMargin});
         // 보기 설정 줄이 한 줄에 들어가는 폭 (정리 모드에서도 미리 재 둠: 읽기로 바꿨을 때 두 줄이 되지 않게)
-        g_viewNeedW = S(12) + sqW * 5 + toolGap * 4 + sepW + labW(L"글꼴") + fontW + S(6) + sizeW + S(6) + sqW + S(4) + sqW + sepW + colorW + S(6) + sqW + S(4) + sqW +
+        const int fontMin = std::min(fontW, S(100));  // 창이 좁으면 글꼴 칸만 이만큼까지 줄임
+        g_viewNeedW = S(12) + sqW * 6 + arrowW + toolGap * 5 + sepW + labW(L"글꼴") + fontMin + S(6) + sizeW + S(6) + sqW + S(4) + sqW + sepW + colorW + S(6) + sqW + S(4) + sqW +
                       sepW + labW(L"줄 간격") + lineW + S(14) + labW(L"여백") + marginW + S(8) + sqW + S(16) + sqW + S(10);
         if (!g_reading || g_fullscreen) {
             for (HWND hv : vc) put(hv, 0, 0, 0, 0, false);
@@ -5783,10 +6159,12 @@ static void Layout() {
             item(g_btnFind, sqW, false, toolGap);
             item(g_btnMark, sqW, false, toolGap);
             item(g_btnAuto, sqW, false, toolGap);
+            item(g_btnScroll, sqW, false, 0);
+            item(g_btnScrSet, arrowW, false, toolGap);
             item(g_btnEdit, sqW, false, 0);
             sep();
             label(L"글꼴");
-            item(g_cbVFont, fontW, true, S(6));
+            item(g_cbVFont, std::max(fontMin, std::min(fontW, fontMin + W - g_viewNeedW)), true, S(6));
             item(g_cbVSize, sizeW, true, S(6));
             item(g_btnVBold, sqW, false, S(4));
             item(g_btnVIndent, sqW, false, 0);
@@ -5829,16 +6207,17 @@ static void Layout() {
         g_rcSrcHead = {0, 0, 0, 0};
         g_rcDstHead = {m, top, W - m, top + headH};
         int rx = g_rcDstHead.left + S(12) + MeasureW(g_cardFont, L"읽기") + S(10);
-        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnEdit, g_btnFull}) {  // 목차 · 찾기 · 책갈피 · 자동 넘김 · 수정 · 전체 화면 (아이콘만)
-            put(hb, rx, by, S(30), bh);
-            rx += S(30) + S(2);
+        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnFull}) {  // 목차 · 찾기 · 책갈피 · 자동 넘김 · 자동 스크롤(▾) · 수정 · 전체 화면 (아이콘만)
+            int bw = hb == g_btnScrSet ? S(16) : S(30);
+            put(hb, rx, by, bw, bh);
+            rx += bw + (hb == g_btnScroll ? 0 : S(2));
         }
         g_dstMetaLeft = rx + S(8);
         for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkRestore, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
         put(g_src, 0, 0, 0, 0, false);
         put(g_dst, m + 1, top + headH, W - m * 2 - 2, bottom - top - headH - 1 - edBottomInset);
     } else {
-        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnEdit, g_btnFull}) put(hb, 0, 0, 0, 0, false);
+        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnFull}) put(hb, 0, 0, 0, 0, false);
         int cx = g_rcSrcHead.left + S(12) + MeasureW(g_cardFont, L"원본") + S(10);
         int w1 = headBtnW(g_btnPaste), w2 = headBtnW(g_btnClear);
         put(g_btnPaste, cx, by, w1, bh); cx += w1 + S(2);
@@ -6054,7 +6433,8 @@ static void Paint(HDC hdc) {
     // 읽기 모드 안내·파일 크기·읽은 %: 전체 화면은 칸 머리에, 아니면 상태줄 오른쪽에 옅게
     wstring readMeta;
     if (g_reading) {
-        readMeta = L"클릭·Space: 쪽 넘김   ·   Esc: " + wstring(g_fullscreen ? L"전체 화면 끝" : L"정리 모드");
+        if (g_scrMs > 0) readMeta = L"클릭·Space: 잠시 멈춤/계속   ·   Esc: 자동 스크롤 끝";
+        else readMeta = L"클릭·Space: 쪽 넘김   ·   Esc: " + wstring(g_fullscreen ? L"전체 화면 끝" : L"정리 모드");
         if (!g_sizeText.empty()) readMeta += L"   ·   " + g_sizeText;  // 파일 크기 (읽은 %는 맨 오른쪽)
         if (g_readPct >= 0) readMeta += L"   ·   " + std::to_wstring(g_readPct) + L"%";
     }
@@ -6101,6 +6481,9 @@ static void DrawToolIcon(Graphics& g, int id, REAL ox, REAL oy, REAL u, COLORREF
     pen.SetEndCap(LineCapRound);
     SolidBrush bgb(GC(bg)), fg(GC(c));
     auto P = [&](REAL x, REAL y) { return PointF(ox + x * u, oy + y * u); };
+    // 읽기 도구: 윤곽은 다른 아이콘과 같은 색, 한 군데만 묶음 아이콘 색(테마에 맞춘 Tint)으로. 켜진 단추(강조색)는 한 가지 색
+    auto tip = [&](int k) { return c == col::tbIcon ? Tint(k) : c; };
+    auto wash = [&](int k) { COLORREF t = tip(k); return Color(g_dark ? 90 : 70, GetRValue(t), GetGValue(t), GetBValue(t)); };  // 안쪽을 옅게 채움
     switch (id) {
     case ID_OPEN: {  // 폴더
         PointF pts[] = {P(1.5f, 4), P(6, 4), P(7.5f, 5.5f), P(14.5f, 5.5f), P(14.5f, 13), P(1.5f, 13)};
@@ -6169,26 +6552,31 @@ static void DrawToolIcon(Graphics& g, int id, REAL ox, REAL oy, REAL u, COLORREF
         break;
     }
     case ID_REPLACE: case ID_RFIND: {  // 돋보기
+        if (id == ID_RFIND) { SolidBrush in(wash(4)); g.FillEllipse(&in, ox + 2 * u, oy + 2 * u, 8.5f * u, 8.5f * u); }
         g.DrawEllipse(&pen, ox + 2 * u, oy + 2 * u, 8.5f * u, 8.5f * u);
         g.DrawLine(&pen, P(9.6f, 9.6f), P(14, 14));
         break;
     }
     case ID_RTOC: {  // 목록
+        SolidBrush dot(GC(tip(0)));
         for (int i = 0; i < 3; ++i) {
             REAL y = 3.5f + i * 4.5f;
-            g.FillEllipse(&fg, ox + 1.3f * u, oy + (y - 0.9f) * u, 1.8f * u, 1.8f * u);
+            g.FillEllipse(&dot, ox + 1.1f * u, oy + (y - 1.1f) * u, 2.2f * u, 2.2f * u);
             g.DrawLine(&pen, P(5.5f, y), P(14.5f, y));
         }
         break;
     }
     case ID_REDIT: {  // 연필
         PointF pc[] = {P(10.6f, 2.2f), P(13.8f, 5.4f), P(5.6f, 13.6f), P(2.2f, 13.8f), P(2.4f, 10.4f)};
+        SolidBrush in(wash(3)); g.FillPolygon(&in, pc, 5);
         g.DrawPolygon(&pen, pc, 5);
         g.DrawLine(&pen, P(9, 3.8f), P(12.2f, 7));
         break;
     }
     case ID_RMARK: {  // 책갈피
-        PointF bm[] = {P(4, 1.8f), P(12, 1.8f), P(12, 14.2f), P(8, 11), P(4, 14.2f)}; g.DrawPolygon(&pen, bm, 5);
+        PointF bm[] = {P(4, 1.8f), P(12, 1.8f), P(12, 14.2f), P(8, 11), P(4, 14.2f)};
+        SolidBrush in(wash(2)); g.FillPolygon(&in, bm, 5);
+        g.DrawPolygon(&pen, bm, 5);
         break;
     }
     case ID_RAUTO: {  // 자동 넘김: 꺼져 있으면 쪽 + 재생 삼각형, 켜져 있으면 쪽 + 멈춤 두 줄
@@ -6200,8 +6588,30 @@ static void DrawToolIcon(Graphics& g, int id, REAL ox, REAL oy, REAL u, COLORREF
             g.FillRectangle(&fg, ox + 13.8f * u, oy + 7 * u, 1.6f * u, 6.6f * u);
         } else {
             PointF tri[] = {P(11.2f, 6.6f), P(15.4f, 10.3f), P(11.2f, 14)};
-            g.FillPolygon(&fg, tri, 3);
+            SolidBrush play(GC(tip(1))); g.FillPolygon(&play, tri, 3);
         }
+        break;
+    }
+    case ID_RSCROLL: {  // 자동 스크롤: 글 줄 + 위쪽 화살표 (켜져 있으면 글 줄 + 멈춤 두 줄)
+        g.DrawLine(&pen, P(1.5f, 3), P(8, 3));
+        g.DrawLine(&pen, P(1.5f, 6.4f), P(6.5f, 6.4f));
+        g.DrawLine(&pen, P(1.5f, 9.8f), P(8, 9.8f));
+        g.DrawLine(&pen, P(1.5f, 13.2f), P(6.5f, 13.2f));
+        if (g_scrMs > 0) {
+            g.FillRectangle(&fg, ox + 10.4f * u, oy + 4 * u, 1.9f * u, 8.2f * u);
+            g.FillRectangle(&fg, ox + 13.4f * u, oy + 4 * u, 1.9f * u, 8.2f * u);
+        } else {
+            Pen up(GC(tip(0)), 1.8f * u);
+            up.SetLineJoin(LineJoinRound); up.SetStartCap(LineCapRound); up.SetEndCap(LineCapRound);
+            PointF head[] = {P(9.8f, 5.6f), P(12.4f, 2.8f), P(15, 5.6f)};
+            g.DrawLine(&up, P(12.4f, 3.2f), P(12.4f, 13.2f));
+            g.DrawLines(&up, head, 3);
+        }
+        break;
+    }
+    case ID_RSCRSET: {  // ▾ (작게)
+        PointF pts[] = {P(5, 6.8f), P(8, 9.8f), P(11, 6.8f)};
+        g.DrawLines(&pen, pts, 3);
         break;
     }
     case ID_VINDENT: {  // 들여쓰기: 첫 줄만 안으로 들어간 문단
@@ -6273,8 +6683,8 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
     RECT r = {0, 0, w, hh};
     int id = (int)d->CtlID;
     bool inPanel = (id >= ID_RP_FIND && id < ID_REPLACE);  // 찾기·바꾸기 창, 목록 창 (옅은 바탕)
-    bool headBtn = id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
-    bool headGhost = id == ID_PASTE || id == ID_CLEAR || id == ID_COPYALL || id == ID_REPLACE || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
+    bool headBtn = id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RSCROLL || id == ID_RSCRSET || id == ID_REDIT || id == ID_RFULL;
+    bool headGhost = id == ID_PASTE || id == ID_CLEAR || id == ID_COPYALL || id == ID_REPLACE || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RSCROLL || id == ID_RSCRSET || id == ID_REDIT || id == ID_RFULL;
     bool mini = id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS || id == ID_VRESET;  // 옵션·보기 줄의 작은 글자 단추
     bool topBar = id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT;  // 도구줄: 테두리 있는 단추
     // 단추가 놓인 자리의 바탕색
@@ -6381,8 +6791,8 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
         // 도구줄은 테두리 있는 단추([저장]만 색 채움), 칸 머리·작은 글자 단추는 테두리 없이 아이콘 + 글 (마우스를 올리면 옅은 바탕)
         bool primary = id == ID_SAVE && (!g_reading || g_savedFlash);  // 파란 강조는 정리 모드에서만 (읽기 모드는 다른 아이콘과 같게)
         bool iconOnly = id == ID_THEME || id == ID_ABOUT || id == ID_RECENT || id == ID_SAVE || id == ID_SAVEAS || id == ID_VRESET ||
-                        id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_REDIT || id == ID_RFULL;
-        bool L = id != ID_RECENT, R = id != ID_OPEN;  // [열기][▾]는 붙은 한 덩어리
+                        id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RSCROLL || id == ID_RSCRSET || id == ID_REDIT || id == ID_RFULL;
+        bool L = id != ID_RECENT && id != ID_RSCRSET, R = id != ID_OPEN && id != ID_RSCROLL;  // [열기][▾], [자동 스크롤][▾]는 붙은 한 덩어리
         COLORREF fill, tc, ic;
         if (primary && g_savedFlash) {
             fill = col::savedFill;   // 저장 완료: 초록
@@ -6395,7 +6805,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
             tc = disabled ? col::faint : mini ? col::sub : col::text;
             ic = disabled ? col::faint : (mini && !hover) ? col::sub : col::tbIcon;
             if (id == ID_OPEN && !disabled) ic = Tint(5);
-            if (id == ID_RAUTO && g_autoSec > 0) ic = col::accent;  // 자동 넘김 중
+            if ((id == ID_RAUTO && g_autoSec > 0) || (id == ID_RSCROLL && g_scrMs > 0)) ic = col::accent;  // 자동 넘김·자동 스크롤 중
             if (id == ID_REDIT && g_readEdit) { fill = col::segActive; ic = col::accent; }  // 수정 모드 중: 눌린 모양
         }
         {
@@ -8069,6 +8479,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_MOVE:
         if (g_busyShown) BusyPlace();
+        if (g_scrMs > 0) ScrPlace();
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mm = (MINMAXINFO*)lp;
@@ -8233,6 +8644,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (SwallowMenuReclick((HWND)lp)) return 0;
             if (g_readEdit) { SetStatus(L"수정 모드에서는 자동 넘김을 쓸 수 없습니다. [수정]을 끈 뒤 쓰세요."); SetFocus(g_dst); return 0; }
             if (g_reading) ShowAutoMenu(g_btnAuto);
+            return 0;
+        case ID_RSCROLL: case ID_RSCRSET:
+            if (id == ID_RSCRSET && SwallowMenuReclick((HWND)lp)) return 0;
+            if (g_readEdit) { SetStatus(L"수정 모드에서는 자동 스크롤을 쓸 수 없습니다. [수정]을 끈 뒤 쓰세요."); SetFocus(g_dst); return 0; }
+            if (!g_reading) return 0;
+            if (id == ID_RSCROLL) ScrToggle(); else ShowScrMenu(g_btnScroll, g_btnScrSet);
             return 0;
         case ID_REDIT: if (g_reading) SetReadEdit(!g_readEdit); return 0;
         case ID_VINDENT:
