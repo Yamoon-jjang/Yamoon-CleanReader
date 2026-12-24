@@ -3178,21 +3178,24 @@ COLORREF win, panel, panelLine, label, border, text, sub, faint, checkMark, chec
     accentDown, hover, hoverBorder, chipBg, chipText, selBg, boxBorder, paneHead, headSrc, headDst, status, segBg, segLine,
     field, fieldDis, comboHoverEdge, okText, segActive, segActiveEdge, segHover, segActiveText, swatchEdge, savedFill,
     accentDis, accentDisText, tbHover, tbDown, tbIcon, btnFill, btnDown, editText, editBg,
-    body, head, card, strip;  // body: 글 칸 바깥 바탕, head: 메뉴 영역 바탕, card: 옵션·보기 설정 상자, strip: 상자 제목 줄
+    body, head, card, cardHead[5], bar;  // body: 글 칸 바깥 바탕, head: 메뉴 영역 바탕, card: 옵션·보기 설정 상자, cardHead: 다섯 옵션 상자의 제목 줄(앞 아이콘 색을 옅게), bar: 모든 창의 제목 표시줄
 }
 // 화면 색 세 벌 (v2.9.3): 청회색 · 미색 · 어두운 색. 묶음 이름 앞 아이콘만 색을 달리하고, 누르는 단추의 아이콘은 한 가지 색으로 둠
 enum { SKIN_BLUE = 0, SKIN_IVORY = 1, SKIN_DARK = 2 };
-struct Skin { COLORREF bg, pane, paper, line, edge, ink, sub, faint, ac, acHover, acDown, on, sel, down, ok, strip, src, dst, dis, disText; };
+struct Skin { COLORREF bg, pane, paper, line, edge, ink, sub, faint, ac, acHover, acDown, on, sel, down, ok, strip, src, dst, dis, disText, cardHead[5], bar; };
 static const Skin kSkins[3] = {
     {RGB(236, 239, 248), RGB(247, 249, 253), RGB(255, 255, 255), RGB(203, 210, 224), RGB(140, 150, 169), RGB(27, 33, 48), RGB(86, 96, 118), RGB(94, 104, 124),
      RGB(46, 98, 196), RGB(38, 84, 172), RGB(30, 69, 146), RGB(255, 255, 255), RGB(220, 231, 250), RGB(202, 217, 243), RGB(30, 122, 82),
-     RGB(233, 237, 246), RGB(224, 233, 250), RGB(223, 242, 232), RGB(214, 221, 235), RGB(96, 108, 134)},
+     RGB(233, 237, 246), RGB(224, 233, 250), RGB(223, 242, 232), RGB(214, 221, 235), RGB(96, 108, 134),
+     {RGB(208, 224, 255), RGB(213, 238, 223), RGB(228, 219, 255), RGB(249, 230, 205), RGB(208, 235, 239)}, RGB(61, 84, 134)},
     {RGB(241, 235, 221), RGB(249, 245, 234), RGB(255, 253, 246), RGB(217, 207, 184), RGB(156, 143, 115), RGB(43, 36, 24), RGB(106, 94, 72), RGB(112, 100, 78),
      RGB(138, 90, 22), RGB(118, 76, 16), RGB(98, 62, 12), RGB(255, 255, 255), RGB(239, 226, 194), RGB(228, 211, 172), RGB(30, 122, 82),
-     RGB(239, 231, 211), RGB(230, 230, 224), RGB(226, 234, 211), RGB(226, 217, 196), RGB(118, 106, 84)},
+     RGB(239, 231, 211), RGB(230, 230, 224), RGB(226, 234, 211), RGB(226, 217, 196), RGB(118, 106, 84),
+     {RGB(211, 226, 245), RGB(216, 233, 208), RGB(230, 218, 245), RGB(244, 221, 184), RGB(207, 230, 228)}, RGB(107, 86, 56)},
     {RGB(29, 33, 43), RGB(36, 41, 53), RGB(42, 48, 61), RGB(59, 67, 84), RGB(120, 131, 154), RGB(230, 234, 242), RGB(167, 177, 196), RGB(152, 163, 184),
      RGB(141, 180, 255), RGB(165, 196, 255), RGB(118, 158, 236), RGB(17, 22, 34), RGB(52, 66, 94), RGB(64, 80, 112), RGB(127, 211, 168),
-     RGB(50, 58, 74), RGB(43, 58, 87), RGB(38, 63, 54), RGB(56, 64, 82), RGB(146, 157, 179)},
+     RGB(50, 58, 74), RGB(43, 58, 87), RGB(38, 63, 54), RGB(56, 64, 82), RGB(146, 157, 179),
+     {RGB(47, 76, 128), RGB(42, 74, 61), RGB(68, 58, 112), RGB(84, 66, 46), RGB(34, 74, 84)}, RGB(53, 71, 110)},
 };
 static bool g_dark = false;
 static int g_skin = SKIN_BLUE;
@@ -3203,8 +3206,8 @@ static void ApplyThemeColors(int skin) {
     g_dark = g_skin == SKIN_DARK;
     const Skin& k = kSkins[g_skin];
     head = body = status = k.bg;
-    win = field = btnFill = segBg = card = k.paper;
-    panel = paneHead = fieldDis = k.pane;
+    win = panel = field = btnFill = segBg = card = k.paper;  // 따로 뜨는 창의 몸통도 종이색
+    paneHead = fieldDis = k.pane;
     panelLine = segLine = k.line;
     border = boxBorder = checkBorder = swatchEdge = k.edge;
     text = label = editText = k.ink;
@@ -3217,7 +3220,8 @@ static void ApplyThemeColors(int skin) {
     chipBg = selBg = segActive = segActiveEdge = tbHover = k.sel;
     hover = segHover = k.strip;
     tbDown = btnDown = k.down;
-    headSrc = k.src; headDst = k.dst; strip = k.strip;
+    headSrc = k.src; headDst = k.dst; for (int i = 0; i < 5; ++i) cardHead[i] = k.cardHead[i];
+    bar = k.bar;
     okText = k.ok;
     savedFill = RGB(22, 140, 72);
     accentDis = k.dis; accentDisText = k.disText;
@@ -3244,12 +3248,21 @@ static void ApplyTitleBar(HWND h, bool accentEdge = false) {  // 제목 표시�
     typedef HRESULT(WINAPI * SetAttr)(HWND, DWORD, LPCVOID, DWORD);
     auto f = (SetAttr)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute");
     if (!f) return;
-    BOOL dk = g_dark;
+    // 모든 창이 같은 짙은 제목 줄 + 흰 글씨. 색을 받지 않는 Windows 10에서는 윈도우 기본색 (어두운 색일 때만 어둡게)
+    COLORREF cap = col::bar, brd = accentEdge ? col::accent : col::bar, tx = RGB(255, 255, 255);
+    BOOL dk = SUCCEEDED(f(h, 35, &cap, sizeof(cap))) || g_dark;
     if (FAILED(f(h, 20, &dk, sizeof(dk)))) f(h, 19, &dk, sizeof(dk));
-    COLORREF cap = accentEdge ? col::panel : (h == g_hwnd ? col::head : col::win), brd = accentEdge ? col::accent : col::border, tx = col::text;
-    f(h, 35, &cap, sizeof(cap));
     f(h, 36, &tx, sizeof(tx));
     f(h, 34, &brd, sizeof(brd));
+}
+// 우리 창이 알림·열기 같은 윈도우 창에 차례를 넘길 때(WM_ACTIVATE) 그 창의 제목 줄도 같은 색으로
+static void ApplyDialogTitle(WPARAM wp, LPARAM lp) {
+    HWND h = (HWND)lp;
+    if (LOWORD(wp) != WA_INACTIVE || !h) return;
+    DWORD pid = 0;
+    wchar_t cls[16] = {};
+    GetWindowThreadProcessId(h, &pid);
+    if (pid == GetCurrentProcessId() && GetClassNameW(h, cls, 16) && !wcscmp(cls, L"#32770")) ApplyTitleBar(h);
 }
 static void ApplyCtlTheme(HWND h, const wchar_t* darkName) {  // 선택목록 등도 어둡게 테마에 맞춤
     static HMODULE ux = LoadLibraryW(L"uxtheme.dll");
@@ -5893,7 +5906,7 @@ static COLORREF Tint(int k) {  // 묶음 이름 앞 아이콘 색: 파랑 · 초
 }
 static void DrawGroupIcon(Graphics& g, int k, REAL ox, REAL oy, REAL u) {  // 옵션 묶음: 줄 합치기 · 문단 · 모양 · 다듬기 · 파일
     COLORREF c = Tint(k);
-    if (k == 4) { DrawToolIcon(g, ID_OPEN, ox, oy, u, c, col::strip); return; }
+    if (k == 4) { DrawToolIcon(g, ID_OPEN, ox, oy, u, c, col::cardHead[4]); return; }
     Pen pen(GC(c), 1.6f * u);
     pen.SetLineJoin(LineJoinRound); pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound);
     auto P = [&](REAL x, REAL y) { return PointF(ox + x * u, oy + y * u); };
@@ -5931,7 +5944,7 @@ static void Paint(HDC hdc) {
     for (auto& c : g_cards) {  // 옵션 묶음 · 보기 설정 상자
         Graphics g(dc);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
-        FillRound(g, c.rc, S(6), c.strip ? col::strip : col::card, col::panelLine);
+        FillRound(g, c.rc, S(6), c.strip ? col::cardHead[std::min<size_t>(&c - g_cards.data(), 4)] : col::card, col::panelLine);
         if (!c.strip) continue;
         g.SetClip(Rect(c.rc.left, c.rc.top + c.strip, c.rc.right - c.rc.left, c.rc.bottom - c.rc.top - c.strip));  // 제목 줄 아래만 상자색
         FillRound(g, c.rc, S(6), col::card, col::panelLine);
@@ -6266,7 +6279,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
     bool topBar = id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT;  // 도구줄: 테두리 있는 단추
     // 단추가 놓인 자리의 바탕색
     COLORREF bg = topBar || id == ID_MODE_TIDY || id == ID_READ ? col::head
-                : id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS ? (g_fold ? col::head : col::strip)
+                : id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS ? (g_fold ? col::head : col::cardHead[4])
                 : id == ID_COLLAPSE || id == ID_JUNK || id == ID_HANJA || id == ID_VFG || id == ID_VBG || id == ID_VBOLD || id == ID_VINDENT || id == ID_VRESET ? col::card
                 : headBtn ? (g_fullscreen ? col::paneHead : col::card)
                 : id == ID_PASTE || id == ID_CLEAR || id == ID_SYNC || id == ID_RESTORE ? col::headSrc
@@ -6815,6 +6828,7 @@ static void BwLayout(HWND h) {
     MoveWindow(GetDlgItem(h, ID_BW_OPENDIR), pad, by, S(140), S(34), TRUE);
 }
 static LRESULT CALLBACK BwProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ACTIVATE) ApplyDialogTitle(wp, lp);
     switch (msg) {
     case WM_CREATE: {
         g_bwWnd = h;
@@ -7382,6 +7396,7 @@ static void RlPresetMenu(HWND h, HWND anchor) {
     SetWindowTextW(g_rlInfo, L"규칙을 추가했습니다. [저장하고 적용]을 누르면 쓰입니다.");
 }
 static LRESULT CALLBACK RulesProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ACTIVATE) ApplyDialogTitle(wp, lp);
     switch (msg) {
     case WM_CREATE: {
         auto btn = [&](int id, const wchar_t* t) {
@@ -7734,6 +7749,7 @@ static void RethemeSubWindows() {  // 열려 있는 보조 창도 새 테마로
     if (g_aboutWnd && IsWindow(g_aboutWnd)) { ApplyTitleBar(g_aboutWnd); RedrawWindow(g_aboutWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN); }
 }
 static LRESULT CALLBACK AboutProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ACTIVATE) ApplyDialogTitle(wp, lp);
     switch (msg) {
     case WM_CREATE: {
         HWND ok = CreateWindowExW(0, L"BUTTON", L"확인", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP, 0, 0, 10, 10, h,
@@ -7762,7 +7778,7 @@ static LRESULT CALLBACK AboutProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         FillRect2(dc, rc, col::win);
         // 위쪽 옅은 띠
         RECT band = {0, 0, W, S(118)};
-        FillRect2(dc, band, col::panel);
+        FillRect2(dc, band, col::paneHead);
         RECT bl = {0, S(118), W, S(119)};
         FillRect2(dc, bl, col::panelLine);
         HICON ico = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, S(64), S(64), 0);
@@ -8034,6 +8050,7 @@ static void ShowEditMenu(HWND ed, LPARAM lp) {
 
 // ---------------------------------------------------------------------------
 static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ACTIVATE) ApplyDialogTitle(wp, lp);
     switch (msg) {
     case WM_CREATE: {
         g_hwnd = h;

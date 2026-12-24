@@ -990,6 +990,7 @@ static LRESULT CALLBACK RpProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return (LRESULT)g_brField;
     }
     case WM_ACTIVATE:
+        ApplyDialogTitle(wp, lp);
         if (LOWORD(wp) != WA_INACTIVE) RpUpdateState();
         break;
     case WM_TIMER:

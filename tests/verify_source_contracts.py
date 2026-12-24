@@ -597,6 +597,9 @@ print("v2.9.2 narrow word-wrap spacing, particle matching and find window width:
 assert (root / ".github/release-notes/v2.9.3.md").exists()
 assert "static const Skin kSkins[3]" in main and "static int SkinOf(int mode)" in main and "static std::vector<Card> g_cards;" in main
 assert "mode == 2 ? SKIN_DARK : mode == 3 ? SKIN_IVORY : SKIN_BLUE" in main  # 예전 설정값(1 밝게, 2 어둡게)을 그대로 이어 씀
+# v2.9.3: 번역기와 같은 창 색 - 제목 줄은 한 곳에서만 칠하고, 윈도우 알림 창에도 적용
+assert main.count("static void ApplyDialogTitle(") == 1 and main.count("if (msg == WM_ACTIVATE) ApplyDialogTitle(wp, lp);") == 4
+assert "COLORREF cap = col::bar" in main and "cardHead[5], bar;" in main
 batch = main[main.index("static DWORD WINAPI BwThread("):main.index("static void BwStart()")]
 assert "t = NormalizeNL(t);" in batch and "t = NormalizeNL(Decode(bytes, enc));" in batch
 split = engine[engine.index("static std::u32string splitWideGapLines("):]
