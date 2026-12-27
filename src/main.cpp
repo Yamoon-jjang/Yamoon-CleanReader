@@ -3917,6 +3917,8 @@ static void AutoStop(const wchar_t* why);
 static void ScrPause();           // 자동 스크롤: 잠시 멈춤 ↔ 계속
 static void TtsPause(bool on);    // 소리 내어 읽기: 잠시 멈춤 ↔ 계속
 static bool TtsKey(WPARAM wp, LPARAM lp);
+static void TtsClick(int x, int y);   // 소리 내어 읽는 중의 클릭: 그 문장부터 / 잠시 멈춤
+static long TtsPick(int x, int y);
 static void ScrSpeed(int dir);    // 자동 스크롤: 빠르기 한 단계 (1 = 빠르게)
 // 글 앞 목차 클릭 (읽기 모드, 수정 모드가 아닐 때): 아래 TocInsert 뒤에 있음
 static int TocHitAt(int x, int y);     // 마우스 아래 목차 줄 번호 (없으면 -1)
@@ -3990,13 +3992,16 @@ static LRESULT CALLBACK DstProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR
                 break;
             }
         }
-        if (g_ttsOn) {  // 소리 내어 읽는 중: 클릭·Space = 잠시 멈춤/계속, ←·→ = 앞·뒤 문장, ↑·↓ = 빠르기
+        if (g_ttsOn) {  // 소리 내어 읽는 중: 다른 문장 클릭 = 거기부터, 지금 문장·빈 곳 클릭과 Space = 잠시 멈춤/계속, ←·→ = 앞·뒤 문장, ↑·↓ = 빠르기
             switch (msg) {
-            case WM_LBUTTONDOWN: SetFocus(h); TtsPause(g_ttsOn != 2); return 0;
+            case WM_LBUTTONDOWN: SetFocus(h); TtsClick((short)LOWORD(lp), (short)HIWORD(lp)); return 0;
             case WM_LBUTTONDBLCLK: return 0;
             case WM_MOUSEMOVE: return 0;
             case WM_SETCURSOR:
-                if (LOWORD(lp) == HTCLIENT) { SetCursor(LoadCursor(nullptr, IDC_ARROW)); return TRUE; }
+                if (LOWORD(lp) == HTCLIENT) {
+                    POINT p; GetCursorPos(&p); ScreenToClient(h, &p);
+                    SetCursor(LoadCursor(nullptr, TtsPick(p.x, p.y) >= 0 ? IDC_HAND : IDC_ARROW)); return TRUE;
+                }
                 break;
             case WM_KEYDOWN: if (TtsKey(wp, lp)) return 0; break;
             }
@@ -5925,7 +5930,7 @@ static void CreateUI() {
         AddTip(g_btnAuto, L"자동 넘김", L"정한 시간마다 다음 쪽");
         AddTip(g_btnScroll, L"자동 스크롤", L"글이 천천히 위로");
         AddTip(g_btnScrSet, L"스크롤 빠르기");
-        AddTip(g_btnTts, L"소리 내어 읽기", L"F5 · AI 음성");
+        AddTip(g_btnTts, L"소리 내어 읽기", L"F5 · 읽는 중 문장을 클릭하면 거기부터");
         AddTip(g_btnTtsSet, L"읽는 빠르기 · 목소리");
         AddTip(g_btnEdit, L"수정 모드", L"켜면 글을 고칠 수 있음 · 끝내기 Esc");
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
@@ -6485,7 +6490,7 @@ static void Paint(HDC hdc) {
     wstring readMeta;
     if (g_reading) {
         if (g_ttsDl >= 0 && g_fullscreen) readMeta = L"AI 음성 내려받는 중 " + std::to_wstring(g_ttsDl) + L"%";
-        else if (g_ttsOn) readMeta = L"클릭·Space: 잠시 멈춤/계속   ·   ←·→: 앞·뒤 문장   ·   Esc: 읽기 끝";
+        else if (g_ttsOn) readMeta = L"문장 클릭: 거기부터   ·   Space: 잠시 멈춤/계속   ·   ←·→: 앞·뒤 문장   ·   Esc: 읽기 끝";
         else if (g_scrMs > 0) readMeta = L"클릭·Space: 잠시 멈춤/계속   ·   Esc: 자동 스크롤 끝";
         else readMeta = L"클릭·Space: 쪽 넘김   ·   Esc: " + wstring(g_fullscreen ? L"전체 화면 끝" : L"정리 모드");
         if (!g_sizeText.empty()) readMeta += L"   ·   " + g_sizeText;  // 파일 크기 (읽은 %는 맨 오른쪽)

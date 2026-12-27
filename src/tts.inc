@@ -395,7 +395,7 @@ static void TtsFollow(long a, long b) {  // 읽는 문장이 화면 밖이면 �
     g_syncing = os;
 }
 static void TtsButtons() { for (HWND b : {g_btnTts, g_btnTtsSet}) if (b) InvalidateRect(b, nullptr, FALSE); if (g_fullscreen) InvalidateRect(g_hwnd, &g_rcDstHead, FALSE); else InvalidateRect(g_hwnd, &g_rcStatus, FALSE); }
-static wstring TtsMsgText() { return L"소리 내어 읽기: " + wstring(TtsMale() ? L"남성" : L"여성") + L" · " + TtsSpeedText(TtsSpeed()) + L"   잠시 멈춤: 클릭·Space   앞·뒤 문장: ←·→   빠르기: ↑·↓   끝: Esc"; }
+static wstring TtsMsgText() { return L"소리 내어 읽기: " + wstring(TtsMale() ? L"남성" : L"여성") + L" · " + TtsSpeedText(TtsSpeed()) + L"   문장 클릭: 거기부터   잠시 멈춤: Space   앞·뒤 문장: ←·→   빠르기: ↑·↓   끝: Esc"; }
 static void TtsSendReq(DWORD id, const TtsSeg* s) {
     TtsReq r = {kTtsMagic, id, TtsSpeed() / 100.0f, TtsSid(), s ? (DWORD)s->say.size() : 0, {}};
     if (s) { strncpy(r.lang, s->lang.c_str(), 3); }
@@ -534,21 +534,56 @@ static void TtsPause(bool on) {
     g_ttsOn = on ? 2 : g_ta.busy ? 1 : 3;
     AutoAwake(!on);
     TtsButtons();
-    SetStatus(on ? wstring(L"소리 내어 읽기를 잠시 멈췄습니다.   계속: 클릭·Space   끝내기: Esc") : TtsMsgText());
+    SetStatus(on ? wstring(L"소리 내어 읽기를 잠시 멈췄습니다.   계속: Space   다른 문장부터: 그 문장 클릭   끝내기: Esc") : TtsMsgText());
 }
 static bool TtsVisible(long c) {
     RECT rc; GetClientRect(g_dst, &rc);
     POINTL p = {}; SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&p, c);
     return p.y >= 0 && p.y < rc.bottom - S(10) && c >= TopChar(g_dst);
 }
+// 마우스가 놓인 문장의 글자 위치 (빈 곳과 지금 읽는 문장은 -1)
+static long TtsPick(int x, int y) {
+    if (!g_dst || g_text.empty()) return -1;
+    POINTL at = {x, y}, p = {};
+    long c = (long)SendMessageW(g_dst, EM_CHARFROMPOS, 0, (LPARAM)&at);
+    if (c < 0) return -1;
+    SendMessageW(g_dst, EM_POSFROMCHAR, (WPARAM)&p, c);
+    TEXTMETRICW tm = {}; HDC dc = GetDC(g_dst); HGDIOBJ o = SelectObject(dc, g_readFont); GetTextMetricsW(dc, &tm); SelectObject(dc, o); ReleaseDC(g_dst, dc);
+    if (y < p.y - tm.tmHeight / 2 || y > p.y + tm.tmHeight * 3 / 2 || x > p.x + tm.tmHeight * 2 || x < p.x - tm.tmHeight * 2) return -1;  // 줄 끝 빈 곳·빈 줄·글 아래
+    wstring w = TtsRange(std::max(0L, c - 1), c + 1);
+    if (std::all_of(w.begin(), w.end(), [](wchar_t k) { return k == L'\r' || k == L'\n' || k == L' ' || k == 0x3000 || k == 0xA0; })) return -1;
+    if (!g_tr.q.empty() && c >= g_tr.q.front().s.a && c < g_tr.q.front().s.b) return -1;
+    return c;
+}
+// 읽는 중의 클릭: 다른 문장이면 거기부터, 지금 문장이나 빈 곳이면 잠시 멈춤/계속. 글 앞 목차 줄이면 그 회차부터
+static void TtsClick(int x, int y) {
+    int ti = TocHitAt(x, y);
+    long c = -1;
+    if (ti >= 0) { TocClickJump(ti); c = TopChar(g_dst); }
+    else c = TtsPick(x, y);
+    if (c < 0) { TtsPause(g_ttsOn != 2); return; }
+    TtsMark(-1, -1);
+    TtsSeek(c, true);
+    if (g_ttsOn == 2) { g_ttsOn = 3; AutoAwake(true); TtsButtons(); }
+    SetStatus(TtsMsgText());
+}
 static void TtsAsk();
-// at < 0: 화면 맨 위부터 (마지막에 읽던 문장이 화면에 있으면 거기부터)
+// at < 0: 끌어서 선택한 곳이 보이면 거기부터, 아니면 화면 맨 위부터 (마지막에 읽던 문장이 화면에 있으면 거기부터)
 static void TtsStart(long at) {
     if (!g_reading || g_text.empty()) { SetStatus(L"소리 내어 읽기는 글을 연 뒤 읽기 모드에서 쓸 수 있습니다."); return; }
     if (g_busy) { SetStatus(L"정리가 끝난 뒤 읽을 수 있습니다."); return; }
     if (!TtsInstalled()) { TtsAsk(); return; }
     if (g_readEdit) SetReadEdit(false);
     AutoStop(nullptr);  // 자동 넘김·자동 스크롤과 함께 켜지지 않음
+    if (at < 0) {
+        CHARRANGE cr = {}; SendMessageW(g_dst, EM_EXGETSEL, 0, (LPARAM)&cr);
+        if (cr.cpMax > cr.cpMin && TtsVisible(cr.cpMin)) {
+            at = cr.cpMin;
+            bool os = g_syncing; g_syncing = true;
+            SendMessageW(g_dst, EM_SETSEL, at, at);  // 선택 표시가 읽는 문장 표시를 가리지 않게
+            g_syncing = os;
+        }
+    }
     KillTimer(g_hwnd, TIMER_TTSIDLE);
     if (!TtsWorkerStart()) { SetStatus(L"AI 음성을 켜지 못했습니다."); return; }
     tts_text::ParseDict(WToU32(g_adv.ttsDict.data(), g_adv.ttsDict.size()), g_ttsDict);

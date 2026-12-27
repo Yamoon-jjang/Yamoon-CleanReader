@@ -14,7 +14,9 @@
 #include <climits>
 #include <cstring>
 #include <string_view>
+#include <unordered_set>
 #include <optional>
+#include "tag_line.h"
 
 namespace {
 
@@ -2119,21 +2121,8 @@ bool isDashFramed(const S& t) {
     for (size_t k = l; k < r; ++k) if (isLetterDigit(v[k])) return true;
     return false;
 }
-// 태그 줄 (v2.11.0): "태그: 무협, 회귀" "태그 ： #성장 #모험" — 이름과 쌍점만 보고 값의 길이·모양은 따지지 않음.
-// 문장으로 끝나는 줄은 이미 본문과 붙어 있어 어디까지 태그인지 알 수 없으므로 태그 줄로 보지 않음
-bool isTagLine(const S& t) {
-    S v = visText(t);
-    size_t a = 0; while (a < v.size() && isWS(v[a])) ++a;
-    size_t n = v.compare(a, 4, U"해시태그") == 0 ? 4 : v.compare(a, 2, U"태그") == 0 ? 2 : 0;
-    if (!n) return false;
-    a += n;
-    while (a < v.size() && isWS(v[a])) ++a;
-    if (a >= v.size() || (v[a] != ':' && v[a] != 0xFF1A)) return false;
-    for (++a; a < v.size() && isWS(v[a]); ++a) {}
-    size_t b = v.size(); while (b > a && isWS(v[b - 1])) --b;
-    if (a == b) return true;
-    return !isOpenQuote(v[a]) && !isTermChar(v[b - 1]) && !isCloseQuote(v[b - 1]);
-}
+// 태그 줄 (v2.11.0): 판단은 tag_line.h (소리 내어 읽기와 함께 씀)
+bool isTagLine(const S& t) { return tag_line::is(visText(t)); }
 // 태그 값이 다음 줄로 이어진 것: 앞 줄이 쉼표로 끝났거나("…전쟁, 가족," / "먼치킨, 사이다"), 다음 줄도 짧은 낱말을 쉼표·#로 늘어놓은 줄
 bool isTagMore(const S& prev, const S& t) {
     S p = visText(prev), v = visText(t);
@@ -2153,6 +2142,7 @@ bool isTagMore(const S& prev, const S& t) {
     size_t e = p.size(); while (e && isWS(p[e - 1])) --e;
     return v[a] == '#' || items >= 2 || (e && comma(p[e - 1]));
 }
+bool tagNameOnly(const S& t) { S v = visText(t); auto f = tag_line::look(v); return f.tag && !f.hash && tag_line::trim(std::u32string_view(tag_line::trim(v)).substr(std::min(f.value, tag_line::trim(v).size()))).empty(); }
 // "이름: 값" 모양의 항목 줄(상태창·설정표 등): 성별: 여 / 레벨: LV.75 / 주요 스킬: 구두화사, 빙봉구
 // 쌍점 앞 이름이 짧고(1~10자) 문장부호·따옴표가 없으며, 쌍점 뒤는 공백이거나 줄 끝 (12:30 같은 시각은 제외)
 bool isFieldLine(const S& t) {
@@ -2341,6 +2331,9 @@ std::vector<TM> splitLongSpeech(const TM& x, int startQ) {
     return packed;
 }
 }  // namespace
+static bool adnominalVerb(const S& w);
+static bool clausePredicateWord(const S& word);
+static bool particleHere(const S& l,const S& r,const S& yv,bool strongGap,int nl);
 
 // Shared sentence layout; it never decides original paragraph spacing.
 struct SentencePiece {
@@ -2757,7 +2750,8 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     R.listLike = listLike;
     if (listLike) for (auto& L : lines) L.head = false;  // 목록의 "- 항목", "[항목]" 줄도 같은 항목으로
     for (int i = 0; i < n; ++i) {   // 태그 줄: 앞뒤 본문과 잇지 않고, 끊긴 태그 값만 이음 (v2.11.0)
-        if (isTagLine(lines[i].t)) lines[i].tag = 1;
+        if (isTagLine(lines[i].t)) lines[i].tag = 1;   // 이름만 있는 줄("[태그]") 아래의 값은 한 줄로 합치지 않고 따로 둠
+        else if (i && lines[i - 1].tag == 1 && lines[i].gap == 0 && tagNameOnly(lines[i - 1].t) && isTagMore(lines[i - 1].t, lines[i].t)) lines[i].tag = 1;
         else if (i && lines[i - 1].tag && lines[i].gap == 0 && isTagMore(lines[i - 1].t, lines[i].t)) lines[i].tag = 2;
     }
 
@@ -3558,9 +3552,12 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
         }
         // 끊긴 글에서 1~3음절 조각이 여러 줄 연속으로 나타나면 다음 조각까지 합쳐
         // 실제 어휘가 되는지 먼저 확인한다.
-        bool strict=repairStrictCross(l,r);
-        bool lexical=repairLexicalCross(l,r);
-        if(!lexical && plainShort(b) && i+1<n && !lines[i+1].head && !lines[i+1].sym && !lines[i+1].afterJunk) {
+        // 조사와 모양이 같은 새 문장의 첫머리("이 소설은 …")는 앞 낱말에 붙이지 않음 (v2.11.0)
+        const bool lead=repairParticle(r)&&!particleHere(l,r,visText(b.t),false,b.gap+1);
+        if(lead&&b.gap) return 0;
+        bool strict=!lead&&repairStrictCross(l,r);
+        bool lexical=!lead&&repairLexicalCross(l,r);
+        if(!lead && !lexical && plainShort(b) && i+1<n && !lines[i+1].head && !lines[i+1].sym && !lines[i+1].afterJunk) {
             S rr=repairFirst(lines[i+1].t);
             if(!rr.empty()&&rr.size()+r.size()<=12) {
                 strict = strict || repairStrictCross(l,r+rr);
@@ -3574,8 +3571,8 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             (b.w>=26 && b.t.find(U' ')!=S::npos && (plainShort(a)||a.w>=12));
         bool commonLead = b.lead==0 || (b.lead==1 && (a.lead==1 || leadOne*5>=n*4)) || plainShort(b);
         if(strict && proseContext && commonLead && (!b.gap || frag || !repairWordShape(l) || !repairWordShape(r))) return 2;
-        bool attach=repairConnective(l+r) || lexical;
-        if(!attach && (frag||proseWrap||open)) attach=repairBoundEnding(l,r,frag,proseWrap||open);
+        bool attach=!lead&&(repairConnective(l+r) || lexical);
+        if(!lead && !attach && (frag||proseWrap||open)) attach=repairBoundEnding(l,r,frag,proseWrap||open);
         // 원문에서 대사 안에 한 음절짜리 조각이 연속된 경우 기존 문자 결합을 존중.
         // "안\n했\n다"처럼 본래 붙여 썼던 표기는 일반 맞춤법 교정 대상으로 바꾸지 않음.
         if(!attach&&open&&l==U"안" && repairOneOf(r,{U"하",U"해",U"했",U"되",U"됐",U"했다",U"한다",U"됐다",U"된다"})) attach=true;
@@ -6283,6 +6280,53 @@ static bool cutWord(const S& l,const S& r){
 // "나 / (빈 줄) / 는 그날", "真帆 / (공백 줄) / は夕暮れ", "Evan check      /       ed", "showed 2 / (빈 줄) / :3"
 // 앞 줄이 문장 중간에서 끝나고 뒷 줄이 혼자 시작할 수 없는 말로 시작할 때만 이음. 모든 정리 방식에 같은 근거로 씀
 // (끊긴 줄: 합치지 않음 은 이 근거를 쓰지 않음). 깨끗한 빈 줄 사이의 띄어 쓰는 이음은 하지 않음(시·짧은 문단 보호).
+// 줄 첫 낱말 r이 앞 낱말 l에 붙는 조사인지 (v2.11.0). 이름씨와 모양이 같은 말은 뒷말을 보고 가림.
+// "시간 / 이 너무 늦었다"는 조사, "…어두움 / 이 소설은 …입니다"의 '이'는 가리키는 말이라 새 문장의 첫머리
+static bool particleHere(const S& l,const S& r,const S& yv,bool strongGap,int nl){
+    if(l.empty())return true;
+    const int jong=int(l.back()-0xAC00)%28;
+    if(l.size()>=2&&(repairLex(l)||repairStandaloneShape(l))){   // 온전한 낱말 뒤에서 받침과 맞지 않으면 조사가 아님 (기억 / 가 보자). "기꺼 / 이"는 낱말 중간
+        if(repairOneOf(r,{U"이",U"은",U"을",U"과",U"으로",U"이나",U"이라도",U"이라면",U"이라고"})&&!jong)return false;
+        if(repairOneOf(r,{U"가",U"를",U"와",U"나"})&&jong)return false;
+        if(r==U"로"&&jong&&jong!=8)return false;
+    }
+    size_t p=r.size();while(p<yv.size()&&isWS(yv[p]))++p;
+    if(p==r.size()||p>=yv.size())return true;
+    size_t q=p;while(q<yv.size()&&isHangulSyl(yv[q]))++q;
+    const S n=yv.substr(p,q-p);
+    if(r==U"가")return strongGap||nl<2||!(repairStarts(n,U"보")||repairStarts(n,U"본")||repairStarts(n,U"볼")||repairStarts(n,U"봐")||repairStarts(n,U"봤")||repairStarts(n,U"버"));
+    if(r==U"만")return !(p<yv.size()&&isDigit(yv[p]))&&!(repairStarts(n,U"하루")||repairStarts(n,U"이틀")||repairStarts(n,U"사흘"));
+    if(r!=U"이"||n.empty())return true;
+    if(q<yv.size()&&isTermChar(yv[q]))return true;                                  // "…이 빛났다."
+    auto noun=[](const S& w){
+        if(w.empty()||repairOneOf(w,{U"나",U"너",U"저",U"그",U"그녀",U"우리",U"자신",U"서로",U"모두",U"누구",U"아무"}))return false;
+        if(w.size()==1)return S(U"글책집산강방곳말일날때점땅칼검탑문길꽃몸꿈섬성밤놈년분자약병옷돈술법힘땐").find(w[0])!=S::npos;
+        return (repairLex(w)&1)||repairOneOf(w,{U"웹소설",U"웹툰",U"단편",U"장편",U"연재",U"세계관",U"작"});
+    };
+    const bool clean=nl>=2&&!strongGap;                                             // 멀쩡한 빈 줄을 사이에 둔 곳: 애매하면 원문 그대로
+    // '이'가 앞에 오면 대개 가리키는 말인 이름씨 ("이 세계", "이 마을에는"). 그 밖의 말("낙엽 / 이 발밑에서")은 조사로 봄
+    static const std::unordered_set<S> pointed={U"소설",U"작품",U"이야기",U"글",U"책",U"웹소설",U"웹툰",U"시리즈",U"세계",U"세상",U"세계관",U"마을",U"도시",U"나라",U"땅",U"집",U"방",U"곳",U"학교",U"섬",U"탑",U"게임",U"시대",
+        U"순간",U"시점",U"날",U"밤",U"성",U"왕국",U"제국",U"대륙",U"숲",U"병원",U"회사",U"방송",U"사이트",U"카페",U"장면",U"편",U"회차",U"부분",U"정도",U"사람",U"남자",U"여자",U"아이",U"녀석",U"자식",U"놈",U"일",U"말",U"점",U"사건"};
+    if(clean&&pointed.count(n)&&n!=U"말"&&n!=U"일"&&n!=U"성")return false;            // "이 세계 최강의", "이 정도 실력으로"
+    for(const C* e:{U"에서는",U"에서도",U"에서",U"에게는",U"에게",U"에는",U"으로",U"처럼",U"까지",U"부터",U"마다",U"들은",U"들이",U"들의",U"들을",U"은",U"는",U"이",U"가",U"의",U"에",U"로",U"과",U"와",U"도",U"만",U"을",U"를"}){
+        const S t(e);
+        if(n.size()<=t.size()||n.compare(n.size()-t.size(),t.size(),t)!=0)continue;
+        const S w=n.substr(0,n.size()-t.size());
+        const bool topic=t==U"은"||t==U"는"||t==U"들은";
+        if(noun(w)&&(t==U"을"||t==U"를")&&!repairOneOf(w,{U"소설",U"작품",U"글",U"책"})){   // "바람 / 이 문을 열었다."
+            size_t z=yv.size();while(z&&!isHangulSyl(yv[z-1]))--z;
+            if(z>=2&&yv[z-1]==U'다'&&int(yv[z-2]-0xAC00)%28==20)return true;
+        }
+        // "이 소설은"은 어디서나 새 문장. "바람 / 이 문을 열었다"일 수 있는 것은 멀쩡한 빈 줄 너머에서만 새 문장으로 봄
+        if(noun(w))return !(topic||(clean&&pointed.count(w))||repairOneOf(w,{U"소설",U"작품"})||(t==U"의"&&repairOneOf(w,{U"이야기",U"글",U"책"})));
+        // 사전에 없는 이름씨("이 웹소설은"): 풀이말의 꾸미는 꼴("있는", "깊은", "흘러내리는")이 아닐 때
+        if(topic&&w.size()>=2&&!adnominalVerb(n)&&!repairVerbStem(w)&&!clausePredicateWord(n)&&
+           S(U"있없않읽먹받걷듣놓믿앉입벗찾묻잊넘잡젊늙맑밝붉굵얇넓좁깊높낮얕짧많적싫옳좋같검희얼").find(w.back())==S::npos&&
+           repairStandaloneShape(w))return false;
+        break;
+    }
+    return true;
+}
 namespace fragment_bridge {
 static bool hira(C c){return c>=0x3041&&c<=0x309F;}
 static bool kata(C c){return c>=0x30A0&&c<=0x30FF;}
@@ -6343,7 +6387,7 @@ std::vector<mixed_break::Edit> find(const S& s){
         C xe=xv.back(),yf=yv.front();
         int sep=-1;   // -1 잇지 않음, 0 붙여 이음, 1 띄워 이음
         auto structuralRow=[&](const S& v){
-            return isTableRow(v)||isSymbolLine(v)||series.match(v)||chapseries::endMarker(v)||
+            return isTableRow(v)||isSymbolLine(v)||series.match(v)||chapseries::endMarker(v)||isTagLine(v)||
                    v.find_first_of(U"|=<>\\┃━│─┏┓┗┛")!=S::npos;
         };
         // 1) 여는 괄호·따옴표로 끝난 줄: 짝은 다음 줄에 있음
@@ -6370,7 +6414,7 @@ std::vector<mixed_break::Edit> find(const S& s){
             size_t a=X.y;while(a>X.x&&isHangulSyl(s[a-1]))--a;S l=s.substr(a,X.y-a);
             size_t b=Y.x;while(b<Y.y&&isHangulSyl(s[b]))++b;S r=s.substr(Y.x,b-Y.x);
             bool rWhole=b==Y.y||!isLetterDigit(s[b]);
-            if(rWhole&&repairParticle(r))sep=0;
+            if(rWhole&&repairParticle(r)){if(particleHere(l,r,yv,strongGap,nl))sep=0;}
             else if(cutWord(l,r)||(strongGap&&(repairStrictCross(l,r)||repairLexicalCross(l,r))))sep=0;
             else if((wsLine||padded)&&!mixed_break::finished(xv)&&xv.size()>=2)sep=1;
             else if(joinedInto==i&&xv.size()<=5&&!mixed_break::finished(xv)&&
@@ -7164,6 +7208,27 @@ struct RenderEvidence {
 template<class T,class F> const T& evidenceValue(std::optional<T>& slot,F compute){
     if(!slot)slot.emplace(compute());return *slot;
 }
+// 태그 줄과 앞뒤 줄 사이의 자리 (끊긴 태그 값끼리 이어지는 곳은 뺌)
+static std::vector<std::pair<size_t,size_t>> tagGaps(const S& s){
+    std::vector<std::pair<size_t,size_t>> r;
+    if(s.find(U'#')==S::npos&&s.find(0xFF03)==S::npos&&s.find(U"태그")==S::npos&&s.find(U"키워드")==S::npos&&s.find_first_of(U"タキ标標关關")==S::npos&&
+       s.find(U"ag")==S::npos&&s.find(U"AG")==S::npos&&s.find(U"ey")==S::npos&&s.find(U"EY")==S::npos)return r;
+    size_t pe=0;S pv;bool pt=false,have=false;int blanks=0;
+    for(size_t a=0;a<s.size();){
+        size_t n=s.find(U'\n',a);if(n==S::npos)n=s.size();
+        size_t x=a,y=n;auto gap=[&](size_t i){return isWS(s[i])||s[i]==U'\r'||isInvisible(s[i]);};
+        while(x<y&&gap(x))++x;while(y>x&&gap(y-1))--y;
+        if(x==y)++blanks;
+        else{
+            S v=visText(std::u32string_view(s).substr(x,y-x));
+            const bool t=isTagLine(v),more=!t&&pt&&!blanks&&isTagMore(pv,v);
+            if(have&&!more&&(t||pt))r.push_back({pe,x});
+            pe=y;pt=t||more;pv=std::move(v);have=true;blanks=0;
+        }
+        a=n==s.size()?n:n+1;
+    }
+    return r;
+}
 static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap,const BoundaryEdits& referenceEdges,RenderEvidence* shared=nullptr) {
     if(opt.joinMode!=0||opt.spaceMode!=0||!opt.collapseSp||
        !opt.deleteLines.empty()||!opt.regexDeleteLines.empty())
@@ -7360,6 +7425,13 @@ static S renderBoundaryPlan(const S& inRaw,const TidyOptions& opt,TidyReport* re
     auto foreign=opt.shortProgressiveRepair&&(opt.blankMode==0||opt.splitMode==2)
         ?evidenceValue(ev.foreign,[&]{return documentForeignLineGaps(inRaw);}):std::vector<mixed_break::Edit>{};
     if(!establishedSource&&perm.empty()&&layout.empty()&&progressive.empty()&&foreign.empty()&&physicalFinal.empty())return TidyProcessBase(inRaw,opt,rep,outMap);
+    if(auto walls=tagGaps(inRaw);!walls.empty()){   // 태그 줄 앞뒤는 어떤 근거로도 잇지 않음
+        for(auto* edges:{&layout,&progressive,&foreign,&physicalFinal})
+            edges->erase(std::remove_if(edges->begin(),edges->end(),[&](const auto& e){
+                auto it=std::partition_point(walls.begin(),walls.end(),[&](const auto& w){return w.second<=e.a;});
+                return it!=walls.end()&&it->first<e.b;
+            }),edges->end());
+    }
     std::vector<int> localMap;
     auto* m=outMap?outMap:(layout.empty()&&progressive.empty()&&foreign.empty()&&physicalFinal.empty())?nullptr:&localMap;
     TidyReport localReport;
@@ -8846,8 +8918,7 @@ static std::u32string tidyProcessCore(const std::u32string& inRaw,const TidyOpti
 }
 // 태그 줄과 이어지는 본문 사이에 빈 줄 하나 (v2.11.0). [작품 소개] 칸 안팎, [문단 사이: 줄바꿈만]에서도 같음.
 // 이미 빈 줄이 있으면 그대로, 다음 줄이 다른 항목("작가 : …")·정보 줄("원문 정보 · …")·표지([소개 끝])·기호 줄이면 넣지 않음
-void TidyTagGaps(std::u32string& text,std::vector<int>* map){
-    if(text.find(U"태그")==S::npos)return;
+void TidyTagGaps(std::u32string& text,std::vector<int>* map,bool blank){
     if(map&&map->size()!=text.size())return;
     auto bodyLine=[](const S& t){
         S v=visText(t);
@@ -8865,6 +8936,21 @@ void TidyTagGaps(std::u32string& text,std::vector<int>* map){
         return true;
     };
     std::vector<size_t> at;
+    // 예전에 태그와 본문이 한 줄로 붙어 버린 곳을 다시 나눔 ("#성장 #어두움이 소설은 …")
+    for(size_t a=0;a<text.size();){
+        size_t b=text.find(U'\n',a);if(b==S::npos)b=text.size();
+        S v;std::vector<size_t> at;
+        for(size_t i=a;i<b;++i)if(!isInvisible(text[i])&&text[i]!=U'\r'){v+=text[i];at.push_back(i);}
+        if(size_t c=tag_line::glued(v)){
+            size_t e=at[c],p=e;while(p>a&&isWS(text[p-1]))--p;
+            const int from=map?(*map)[p<e?p:p-1]:0;
+            text.replace(p,e-p,U"\n\n");
+            if(map){map->erase(map->begin()+long(p),map->begin()+long(e));map->insert(map->begin()+long(p),2,from);}
+            b=p+1;
+        }
+        a=b+1;
+    }
+    if(!blank)return;
     size_t a=0;
     S prev;bool tag=false;
     while(a<=text.size()){
@@ -8882,7 +8968,7 @@ void TidyTagGaps(std::u32string& text,std::vector<int>* map){
 }
 std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
     S out=tidyProcessCore(inRaw,opt,rep,outMap);
-    // 원문의 줄 간격을 지키는 두 옵션에서는 합쳐지는 것만 막고 빈 줄은 넣지 않음
-    if(opt.joinMode!=1&&opt.splitMode!=2)TidyTagGaps(out,outMap);
+    // 원문의 줄 간격을 지키는 두 옵션에서는 합쳐지는 것만 막고 빈 줄은 넣지 않음. [원문 문단 유지]는 이미 붙은 줄만 나눔
+    if(opt.joinMode!=1)TidyTagGaps(out,outMap,opt.splitMode!=2);
     return out;
 }

@@ -226,7 +226,7 @@ before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32str
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 # Reviewed core also protects distinct vertical box-drawing rows.
 # The local source-layout and symbol-row tests verify these changes.
-assert actual == "931f0e8132f50f64c75d1d4e2b56a12c3a61dee2", actual  # v2.11.0: 태그 줄 판별과 연결 막기 (v2.9.3: 따옴표 세는 방법만 바꿈(결과 같음) (v2.9.2: 낱말 단위로 넘긴 좁은 글 판별 (v2.9.1: 들여쓰기 문단 판단을 줄 둘레로 (v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔)))
+assert actual == "f107eeae8b403526b68fd4bb2f3b65d984280a31", actual  # v2.11.0: 태그 줄 판별과 연결 막기 (v2.9.3: 따옴표 세는 방법만 바꿈(결과 같음) (v2.9.2: 낱말 단위로 넘긴 좁은 글 판별 (v2.9.1: 들여쓰기 문단 판단을 줄 둘레로 (v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔)))
 assert b"std::vector<char> localSentenceLine(n,0)" in before
 assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
@@ -569,8 +569,8 @@ assert 'MkCheck(ID_RESTORE, L"파괴된 문단 복구", false)' in main
 assert "put(g_chkRestore,cx," in main
 assert adapter.count("finalizeParagraphAuthority(part,")==2
 assert "preserveIndependentParagraphWitnesses(part,r," in adapter
-for path,expected in (("src/engine.cpp","778ba638db3c4fd6fa05bb99417bdb4321c79ef3"),
-                      ("src/engine.h","4706a49c250213b09b0f7ae2eabc9bef1e410af1")):
+for path,expected in (("src/engine.cpp","7266d16dae3f8140f48a093c4b1479ee1ed91fbc"),
+                      ("src/engine.h","9bfb11f891fd4870736713440d4d78c1fa47ad73")):
     assert subprocess.check_output(["git","hash-object",path],cwd=root,text=True).strip()==expected, path
 print("v2.8.2 unified recovery routing, ordinary-engine identity and final paragraph authority: PASS")
 
@@ -618,7 +618,7 @@ print("v2.10.0 auto scroll: PASS")
 # v2.11.0: 태그 줄, 소리 내어 읽기
 assert (root / ".github/release-notes/v2.11.0.md").exists() and "[2.11.0 — 소리 내어 읽기와 태그 줄 정리]" in manual
 assert "bool isTagLine(const S& t)" in engine and "tagWall=!tagMore&&(lines[i].tag||lines[i-1].tag)" in engine
-assert "if(opt.joinMode!=1&&opt.splitMode!=2)TidyTagGaps(out,outMap);" in engine and "TidyTagGaps(r.text" in adapter
+assert "if(opt.joinMode!=1)TidyTagGaps(out,outMap,opt.splitMode!=2);" in engine and "TidyTagGaps(r.text" in adapter
 tts = (root / "src/tts.inc").read_text(encoding="utf-8")
 assert main.index('#include "search_replace.inc"') < main.index('#include "tts.inc"') and "tts" not in engine.lower()  # 정리 엔진은 음성을 모름
 assert main.index("return TtsWorkerMain();") < main.index("if (HandOffToRunning()) return 0;")

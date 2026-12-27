@@ -78,4 +78,5 @@ size_t TidyMixedBreaks(const std::u32string& s);  // 불규칙하게 끊긴 문�
 std::u32string TidyProcess(const std::u32string& in, const TidyOptions& opt, TidyReport* rep,
                            std::vector<int>* outMap = nullptr);
 // 태그 줄("태그 : …") 아래에 본문이 바로 이어지면 빈 줄 하나를 넣음 (정리와 복구가 함께 씀)
-void TidyTagGaps(std::u32string& text, std::vector<int>* map);
+// 태그와 본문이 이미 한 줄로 붙은 곳도 자리가 확실하면 나눔. blank가 거짓이면 나누기만 함
+void TidyTagGaps(std::u32string& text, std::vector<int>* map, bool blank = true);

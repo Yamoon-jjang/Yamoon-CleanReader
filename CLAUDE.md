@@ -3,7 +3,7 @@
 흐트러진 txt·EPUB의 문단을 정리하고 읽기 모드로 보여 주는 Windows 프로그램입니다.
 정리 엔진은 `src/engine.cpp`(플랫폼 독립), 화면은 `src/main.cpp`(Win32)입니다.
 찾기·바꾸기 창은 `src/search_replace.inc`, 조사 맞춤·목차 회차 번호 확인·바뀐 곳 표시의 계산은 `src/reader_tools.h`(헤더만, 플랫폼 독립)입니다.
-소리 내어 읽기(AI 음성)는 `src/tts.inc`(내려받기·재생·화면 연동, 음성은 이 exe를 `--tts-worker`로 다시 켠 별도 프로세스가 만듦), 읽는 규칙은 `src/tts_text.h`, 압축 풀기는 `src/tts_pack.h`입니다. 정리 엔진은 음성을 모릅니다. 읽는 규칙을 고치면 `tests/check_tts_text.py`에 사례를 더하고, 내려받는 주소를 바꾸면 크기·SHA-256과 `kTtsPack` 이름을 함께 바꿉니다.
+소리 내어 읽기(AI 음성)는 `src/tts.inc`(내려받기·재생·화면 연동, 음성은 이 exe를 `--tts-worker`로 다시 켠 별도 프로세스가 만듦), 읽는 규칙은 `src/tts_text.h`, 태그 줄 판별은 `src/tag_line.h`(정리 엔진과 함께 씀), 압축 풀기는 `src/tts_pack.h`입니다. 정리 엔진은 음성을 모릅니다. 읽는 규칙을 고치면 `tests/check_tts_text.py`에 사례를 더하고, 내려받는 주소를 바꾸면 크기·SHA-256과 `kTtsPack` 이름을 함께 바꿉니다.
 사용자는 자기 PC에서 빌드하지 않습니다. 빌드·릴리스는 GitHub Actions(`.github/workflows/build.yml`)가 합니다.
 
 ## "이 글이 이렇게 정리된다"는 신고를 받으면
