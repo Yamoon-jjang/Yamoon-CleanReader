@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "tag_line.h"
 
 namespace tts_text {
 typedef std::u32string U;
@@ -310,8 +311,7 @@ inline bool SkipLine(const U& v) {
     for (auto& w : whole) if (v == w) return true;
     static const U head[] = {U"파일 이름 · ", U"원문 정보 · ", U"번역 결과 · "};
     for (auto& w : head) if (At(v, 0, w)) return true;
-    size_t n = At(v, 0, U"해시태그") ? 4 : At(v, 0, U"태그") ? 2 : 0;
-    if (n) { while (n < v.size() && Ws(v[n])) ++n; if (n < v.size() && Half(v[n]) == ':') return true; }
+    if (tag_line::is(v)) return true;
     return !v.empty() && UrlEnd(v, 0) == v.size();
 }
 // 한 줄 [a,b)를 문장으로

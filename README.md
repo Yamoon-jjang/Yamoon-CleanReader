@@ -129,7 +129,7 @@
 - **수정 모드** — 읽기 화면에서 연필 아이콘을 켜면 바로 글을 고칠 수 있습니다. 켜진 동안은 클릭·키가 쪽 넘김이 아니라 커서 놓기·선택·입력으로 바뀌고, Esc로 끝냅니다.
 - **자동 넘김** — 5~60초 가운데 고른 간격으로 다음 쪽. 직접 넘기면 다시 세고, 글 끝에서 멈춥니다. 마우스 휠 단추 · 옆 단추로도 쪽을 넘깁니다.
 - **자동 스크롤** — 아이콘을 누르면 글이 천천히 위로 올라갑니다. 빠르기는 옆의 ▾에서 한 줄에 1~5초, 클릭 · Space로 잠시 멈춤.
-- **소리 내어 읽기 (AI 음성)** — 스피커 아이콘이나 F5를 누르면 여성 · 남성 목소리로 소설을 읽어 줍니다. 읽는 문장을 표시하며 따라가고, 빠르기는 0.75~2배. 말줄임표 · 장면 구분에서는 쉬고, `12:30` · `20살` · `HP 1,200/3,000` · `흑탑(黑塔)` 같은 표현도 소설에 맞게 읽습니다. 음성은 내 컴퓨터 안에서만 만들며, 음성 파일(약 147MB)은 처음 쓸 때 물어본 뒤 따로 받습니다. (Windows 10 이상)
+- **소리 내어 읽기 (AI 음성)** — 스피커 아이콘이나 F5를 누르면 여성 · 남성 목소리로 소설을 읽어 줍니다. 읽는 문장을 표시하며 따라가고, 듣고 싶은 문장을 클릭하면 거기부터 읽습니다. 빠르기는 0.75~2배. 말줄임표 · 장면 구분에서는 쉬고, `12:30` · `20살` · `HP 1,200/3,000` · `흑탑(黑塔)` 같은 표현도 소설에 맞게 읽습니다. 음성은 내 컴퓨터 안에서만 만들며, 음성 파일(약 147MB)은 처음 쓸 때 물어본 뒤 따로 받습니다. (Windows 10 이상)
 - **눈이 편한 화면** — 배색 9가지(아이보리 · 세피아 · 보호 녹색 · 저녁 앰버 · 어두운 화면 · 전자잉크 …)를 색 견본으로 보고 고르기, 사용자 지정 색, 글꼴 · 크기 · 굵게 · 문단 들여쓰기 · 줄 간격(좁게~아주 넓게) · 여백 조절, Ctrl+휠로 글자 크기. 아이콘 버튼에 마우스를 올리면 이름이 나옵니다.
 - **전체 화면(F11)** — 도구줄을 모두 숨기고 글만 화면 가득. 큰 글도 처음부터 끝까지 이어서 읽습니다.
 
@@ -143,7 +143,7 @@
 - 글자 단위로 잘린 줄(`익 / 숙한`)은 붙이고, 단어 단위로 잘린 줄은 띄어서 합치기
 - 서술 중간에 박힌 대사를 새 줄로 떼기, 대사 뒤 같은 줄의 서술은 붙여 두기
 - 회차 · 장 제목 인식 — `제1화`, `[2화]`, `【3장】`, `<외전>`, `《프롤로그》` — 수량 표현(`2장 분량의`)과는 구별. 단위 없이 번호만 붙은 회차(`【古代修真】01`, `01｜제목`)도 같은 꼴이 글 전체에서 번호 차례대로 되풀이되면 알아봄 (번호 목록 · 쪽 번호 · 안내 줄은 제외)
-- 태그 줄(`태그 : 무협, 회귀`)은 본문과 합치지 않고, 본문과의 사이에 빈 줄 하나를 둠
+- 태그 줄(`태그 : 무협, 회귀` · `태그 · #무협 #회귀`)은 구분 문자와 상관없이 본문과 합치지 않고 빈 줄 하나로 구분. 이미 한 줄로 붙은 것도 자리가 분명하면 다시 나눔
 - 회차 제목 정리 — 다음 줄로 떨어진 부제는 제목에 합치고(`제2장` / `두번째 이야기` → `제2장 두번째 이야기`), 제목과 본문 사이는 늘 빈 줄로. 한 소설 안에서 제목 쓰는 방식이 섞여 있어도 같은 모양으로. 경계가 애매하면 부제를 자르지 않고 원문 그대로
 - 회차 제목 옵션 — **번호 통일**(`1화` · `[제2화]` · `Chapter 4` → `제N화` · `제N장`, 중국어 · 일본어 · 영어 글은 `第N章` · `第N話` · `Chapter N`으로, 층이 다른 단위는 섞지 않음), 제목 위아래 점선(`┈┈┈┈┈┈┈┈┈┈┈┈`, 휴대폰에서도 한 줄에 들어가는 고정 길이), `【 】`로 감싸기
 - 꾸밈 제목(`──────` / 제목 / `──────`), 장면 구분선, 가운데 정렬 머리말 보존
@@ -222,7 +222,7 @@ Instead of blindly removing line breaks, it first analyzes how the whole file br
 - **Multilingual** — the script of each paragraph is detected first, then the matching rules are applied: Chinese and Japanese sentences without spaces (`。！？`), abbreviations in English and European languages (`Mr.`, `p. m.`, `Np.`, `т.е.`), quotes such as `« »`, `„ “`, `»…«` and dash dialogue (`— Да! — сказал он.`), plus Greek `;`, Arabic `؟`, Hindi `।` and Burmese `။`; Thai line breaks are kept. Mixed-language files work, and Korean results are unaffected
 - **Encoding auto-detection** — UTF-8, UTF-16, CP949/EUC-KR, Johab, Shift-JIS, EUC-JP, GBK/GB18030, Big5, Windows-1250 to 1258, KOI8-R, Windows-874
 - **Reading mode** — click, Space or the mouse wheel/side buttons to turn pages, timed auto page turning or smooth auto-scroll (1–5 seconds per line, click or Space to pause), remembers your reading position and the window position and size, bookmarks, a table of contents that flags missing or duplicated chapter numbers and can be copied or inserted at the top of the text (volumes and chapters indented by level), an edit mode for fixing text right in the reader, 9 color schemes (including an e-ink style), paragraph indent, adjustable font, size, line spacing and margins, full-screen mode, three interface color sets (blue-gray, ivory, dark; can follow the Windows setting)
-- **Read aloud (AI voice)** — a speaker button (or F5) reads the novel with a female or male voice at 0.75–2× speed, highlighting and following the current sentence. Ellipses, scene breaks, numbers, status windows and Hanja glosses are read the way a novel needs. Speech is generated on your own PC and the text never leaves it; the voice files (about 147 MB) are downloaded once, only after you agree (Windows 10 or later)
+- **Read aloud (AI voice)** — a speaker button (or F5) reads the novel with a female or male voice at 0.75–2× speed, highlighting and following the current sentence; click any sentence to continue from there. Ellipses, scene breaks, numbers, status windows and Hanja glosses are read the way a novel needs. Speech is generated on your own PC and the text never leaves it; the voice files (about 147 MB) are downloaded once, only after you agree (Windows 10 or later)
 - **Find and replace** — a hit list with position, chapter and context; a Korean particle-aware rename option (changing a name also fixes the attached particles such as 은/는 and 이/가 to match the new name); a view that highlights what the cleanup removed or changed
 - **Files** — EPUB support (DRM-free), batch conversion (optionally into another folder under the original file names), files up to 100 MB, saved in the original encoding; originals are never modified. A recent-files list (20 files, with reading progress) and an option to reopen the last file where you left off
 - **Advanced settings** — rarely changed settings (long-paragraph threshold, title rule length, scene-break mark such as `~~~` or `◇ ◇ ◇`, full-width to half-width, recent-file count, remembered reading positions, an extra auto page-turn interval) live in `YamoonCleanReader_고급설정.ini`, opened with the **Settings** button; every item is explained in the file and applies on the next start. Reset can restore the on-screen options only, or the advanced settings too
