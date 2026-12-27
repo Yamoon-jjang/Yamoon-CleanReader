@@ -444,3 +444,22 @@ third_party/.
    See the License for the specific language governing permissions and
    limitations under the License.
 
+----------------------------------------------------------------
+소리 내어 읽기 (선택 기능) — 배포 파일에 들어 있지 않고, 사용자가 동의하면
+각 제작자의 공개 배포처에서 그대로 내려받는 구성요소
+----------------------------------------------------------------
+- Supertonic 3 음성 모델 (ONNX INT8 변환본)
+  Copyright (c) 2025-2026 Supertone Inc.
+  모델: BigScience Open RAIL-M License (사용 제한 조건 포함), 예제 코드: MIT License
+  라이선스 전문: https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE
+  주요 사용 제한: 법을 어기는 일, 남을 해치거나 속이려는 일, 동의 없이 남을 사칭하는 일,
+  AI가 만든 음성임을 밝히지 않고 퍼뜨리는 일 등에 쓸 수 없습니다. (전체 조건은 위 전문)
+  내려받는 곳: https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models
+- sherpa-onnx 2.0.4
+  Copyright (c) Xiaomi Corporation and the sherpa-onnx contributors
+  Apache License, Version 2.0 (전문: http://www.apache.org/licenses/LICENSE-2.0)
+  내려받는 곳: https://pypi.org/project/sherpa-onnx-core/2.0.4/
+  이 프로그램은 sherpa-onnx의 C API 선언(c-api.h)을 써서 빌드되었습니다.
+- ONNX Runtime
+  Copyright (c) Microsoft Corporation. MIT License
+  https://github.com/microsoft/onnxruntime

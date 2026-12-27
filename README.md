@@ -121,7 +121,7 @@
 
 <img src="docs/screenshots/05-reading-night.png" alt="읽기 모드, 저녁 앰버 배색과 어두운 색" width="100%">
 
-<sub>읽기 모드 · 저녁(앰버) 배색 · 어두운 색</sub>
+<sub>읽기 모드 · 저녁(앰버) 배색 · 어두운 색 — 소리 내어 읽는 중에는 읽는 문장이 표시됩니다</sub>
 
 - **쪽 넘김** — 글의 아래쪽·오른쪽 끝을 클릭하면 다음 쪽, 위쪽·왼쪽 끝을 클릭하면 앞쪽. 화면 맨 아래 줄이 다음 쪽의 맨 위 줄이 되어 읽던 줄을 놓치지 않습니다. Space · Page Down · → 키도 됩니다.
 - **읽던 곳 기억** — 파일마다 읽던 위치를 기억해, 다시 열면 그곳으로 돌아갑니다. 지금까지 읽은 양은 %로 표시됩니다.
@@ -129,6 +129,7 @@
 - **수정 모드** — 읽기 화면에서 연필 아이콘을 켜면 바로 글을 고칠 수 있습니다. 켜진 동안은 클릭·키가 쪽 넘김이 아니라 커서 놓기·선택·입력으로 바뀌고, Esc로 끝냅니다.
 - **자동 넘김** — 5~60초 가운데 고른 간격으로 다음 쪽. 직접 넘기면 다시 세고, 글 끝에서 멈춥니다. 마우스 휠 단추 · 옆 단추로도 쪽을 넘깁니다.
 - **자동 스크롤** — 아이콘을 누르면 글이 천천히 위로 올라갑니다. 빠르기는 옆의 ▾에서 한 줄에 1~5초, 클릭 · Space로 잠시 멈춤.
+- **소리 내어 읽기 (AI 음성)** — 스피커 아이콘이나 F5를 누르면 여성 · 남성 목소리로 소설을 읽어 줍니다. 읽는 문장을 표시하며 따라가고, 빠르기는 0.75~2배. 말줄임표 · 장면 구분에서는 쉬고, `12:30` · `20살` · `HP 1,200/3,000` · `흑탑(黑塔)` 같은 표현도 소설에 맞게 읽습니다. 음성은 내 컴퓨터 안에서만 만들며, 음성 파일(약 147MB)은 처음 쓸 때 물어본 뒤 따로 받습니다. (Windows 10 이상)
 - **눈이 편한 화면** — 배색 9가지(아이보리 · 세피아 · 보호 녹색 · 저녁 앰버 · 어두운 화면 · 전자잉크 …)를 색 견본으로 보고 고르기, 사용자 지정 색, 글꼴 · 크기 · 굵게 · 문단 들여쓰기 · 줄 간격(좁게~아주 넓게) · 여백 조절, Ctrl+휠로 글자 크기. 아이콘 버튼에 마우스를 올리면 이름이 나옵니다.
 - **전체 화면(F11)** — 도구줄을 모두 숨기고 글만 화면 가득. 큰 글도 처음부터 끝까지 이어서 읽습니다.
 
@@ -142,6 +143,7 @@
 - 글자 단위로 잘린 줄(`익 / 숙한`)은 붙이고, 단어 단위로 잘린 줄은 띄어서 합치기
 - 서술 중간에 박힌 대사를 새 줄로 떼기, 대사 뒤 같은 줄의 서술은 붙여 두기
 - 회차 · 장 제목 인식 — `제1화`, `[2화]`, `【3장】`, `<외전>`, `《프롤로그》` — 수량 표현(`2장 분량의`)과는 구별. 단위 없이 번호만 붙은 회차(`【古代修真】01`, `01｜제목`)도 같은 꼴이 글 전체에서 번호 차례대로 되풀이되면 알아봄 (번호 목록 · 쪽 번호 · 안내 줄은 제외)
+- 태그 줄(`태그 : 무협, 회귀`)은 본문과 합치지 않고, 본문과의 사이에 빈 줄 하나를 둠
 - 회차 제목 정리 — 다음 줄로 떨어진 부제는 제목에 합치고(`제2장` / `두번째 이야기` → `제2장 두번째 이야기`), 제목과 본문 사이는 늘 빈 줄로. 한 소설 안에서 제목 쓰는 방식이 섞여 있어도 같은 모양으로. 경계가 애매하면 부제를 자르지 않고 원문 그대로
 - 회차 제목 옵션 — **번호 통일**(`1화` · `[제2화]` · `Chapter 4` → `제N화` · `제N장`, 중국어 · 일본어 · 영어 글은 `第N章` · `第N話` · `Chapter N`으로, 층이 다른 단위는 섞지 않음), 제목 위아래 점선(`┈┈┈┈┈┈┈┈┈┈┈┈`, 휴대폰에서도 한 줄에 들어가는 고정 길이), `【 】`로 감싸기
 - 꾸밈 제목(`──────` / 제목 / `──────`), 장면 구분선, 가운데 정렬 머리말 보존
@@ -163,7 +165,7 @@
 - 최대 100MB, 여러 파일 한꺼번에 변환, 원본은 그대로 두고 `_정리.txt`로 따로 저장 (여러 파일 정리는 다른 폴더에 원래 이름 그대로 저장도 가능)
 - 원본 칸에서 클릭한 곳이 결과 칸의 같은 위치로 따라가는 연동 보기, 두 칸 머리에 글자 수(띄어쓰기 제외) 표시
 - 찾기 · 바꾸기 — **조사 맞춤**(이름을 바꾸면 은/는 · 이/가 · 을/를 · 과/와 · 아/야 · (으)로 · 이라고 · 이었다 …를 새 이름의 받침에 맞춤), **찾은 곳 목록**(번호 · 위치 % · 회차 · 앞뒤 글, 고르면 이동), 여러 줄 칸으로 빈 줄 개수까지 바꾸기. 같은 조건의 반복 검색 결과 재사용으로 지연을 줄임. **큰 파일의 정리 미리보기에서는 바꾸기 버튼을 누르면 먼저 동의를 받고, 승인 시 검색 조건을 유지한 채 읽기 모드로 전환해 작업을 수행**
-- **고급 설정** — 화면에 두지 않은 설정(긴 문단 기준 글자 수, 제목 점선 길이, 장면 전환 표시 `* * *` → `~~~` · `◇ ◇ ◇` 등, 전각 → 반각, 최근 파일 수, 읽던 곳 기억 수, 자동 넘김 간격 추가)은 옵션 칸의 **[설정]** 단추로 여는 `YamoonCleanReader_고급설정.ini`에서 바꿈. 항목마다 설명이 붙어 있고, 다시 켜면 적용. [초기화]에서 옵션만 또는 고급 설정까지 되돌리기
+- **고급 설정** — 화면에 두지 않은 설정(긴 문단 기준 글자 수, 제목 점선 길이, 장면 전환 표시 `* * *` → `~~~` · `◇ ◇ ◇` 등, 전각 → 반각, 최근 파일 수, 읽던 곳 기억 수, 자동 넘김 간격 추가, 소리 내어 읽을 때 바꿔 읽을 말)은 옵션 칸의 **[설정]** 단추로 여는 `YamoonCleanReader_고급설정.ini`에서 바꿈. 항목마다 설명이 붙어 있고, 다시 켜면 적용. [초기화]에서 옵션만 또는 고급 설정까지 되돌리기
 - 최근 파일 20개 — 몇 %까지 읽었는지 함께 표시. 옮겨지거나 지워진 파일은 회색으로 표시(목록에는 남아 있어 드라이브를 다시 연결하면 바로 열림). 켜 두면 프로그램을 켤 때 마지막 글을 읽던 곳에서 이어서 엶
 
 **읽기**
@@ -177,12 +179,12 @@
 | | |
 |---|---|
 | 구현 | C++17, Win32 API 직접 사용 (프레임워크 없음) |
-| 실행 파일 | exe 하나, 약 3MB, **설치 불필요** |
+| 실행 파일 | exe 하나, 약 4MB, **설치 불필요** (소리 내어 읽기의 음성 파일은 쓸 때만 따로 받음) |
 | 의존성 | 런타임 정적 링크 — Windows 기본 DLL 외에 아무것도 필요 없음 |
-| 네트워크 | **인터넷 연결 기능 없음** — 고른 파일을 열고 저장하는 일만 함 |
+| 네트워크 | **글을 밖으로 보내지 않음** — 소리 내어 읽기의 음성 파일을 받을 때(물어본 뒤 한 번)만 접속하고, 그 밖에는 고른 파일을 열고 저장하는 일만 함 |
 | 보안 | DEP · ASLR(High-Entropy) 적용, 관리자 권한 요청 안 함, 실행 파일 압축(패킹) 없음 |
 | 빌드 | MinGW-w64 GCC 13 — GitHub Actions가 빌드할 때마다 가져오는 DLL · 보안 플래그 · 버전 정보를 자동 검사 |
-| 지원 | Windows 7 이상 (64비트) |
+| 지원 | Windows 7 이상 (64비트), 소리 내어 읽기는 Windows 10 이상 |
 
 ## 내려받기와 실행
 
@@ -192,7 +194,7 @@
 
 자세한 사용법은 함께 들어 있는 `README.txt`, 바로 시험해 볼 수 있는 예제는 `samples` 폴더에 있습니다.
 
-> **새 버전으로 바꿀 때** — 설정(창 위치 · 크기, 옵션, 보기 설정, 최근 파일, 읽던 곳)은 exe 옆 `YamoonCleanReader.ini`에 저장됩니다. 새 버전을 다른 폴더에 풀었다면 예전 폴더의 이 파일(고급 설정을 바꿔 썼다면 `YamoonCleanReader_고급설정.ini`도)을 새 폴더로 복사해 두세요. 예전 폴더를 그냥 지우면 설정이 처음 상태로 돌아갑니다.
+> **새 버전으로 바꿀 때** — 설정(창 위치 · 크기, 옵션, 보기 설정, 최근 파일, 읽던 곳)은 exe 옆 `YamoonCleanReader.ini`에 저장됩니다. 새 버전을 다른 폴더에 풀었다면 예전 폴더의 이 파일(고급 설정을 바꿔 썼다면 `YamoonCleanReader_고급설정.ini`도)을 새 폴더로 복사해 두세요. 소리 내어 읽기를 쓴다면 `tts` 폴더도 함께 옮기면 다시 받지 않아도 됩니다. 예전 폴더를 그냥 지우면 설정이 처음 상태로 돌아갑니다.
 
 ## 소스에서 빌드하기
 
@@ -220,11 +222,12 @@ Instead of blindly removing line breaks, it first analyzes how the whole file br
 - **Multilingual** — the script of each paragraph is detected first, then the matching rules are applied: Chinese and Japanese sentences without spaces (`。！？`), abbreviations in English and European languages (`Mr.`, `p. m.`, `Np.`, `т.е.`), quotes such as `« »`, `„ “`, `»…«` and dash dialogue (`— Да! — сказал он.`), plus Greek `;`, Arabic `؟`, Hindi `।` and Burmese `။`; Thai line breaks are kept. Mixed-language files work, and Korean results are unaffected
 - **Encoding auto-detection** — UTF-8, UTF-16, CP949/EUC-KR, Johab, Shift-JIS, EUC-JP, GBK/GB18030, Big5, Windows-1250 to 1258, KOI8-R, Windows-874
 - **Reading mode** — click, Space or the mouse wheel/side buttons to turn pages, timed auto page turning or smooth auto-scroll (1–5 seconds per line, click or Space to pause), remembers your reading position and the window position and size, bookmarks, a table of contents that flags missing or duplicated chapter numbers and can be copied or inserted at the top of the text (volumes and chapters indented by level), an edit mode for fixing text right in the reader, 9 color schemes (including an e-ink style), paragraph indent, adjustable font, size, line spacing and margins, full-screen mode, three interface color sets (blue-gray, ivory, dark; can follow the Windows setting)
+- **Read aloud (AI voice)** — a speaker button (or F5) reads the novel with a female or male voice at 0.75–2× speed, highlighting and following the current sentence. Ellipses, scene breaks, numbers, status windows and Hanja glosses are read the way a novel needs. Speech is generated on your own PC and the text never leaves it; the voice files (about 147 MB) are downloaded once, only after you agree (Windows 10 or later)
 - **Find and replace** — a hit list with position, chapter and context; a Korean particle-aware rename option (changing a name also fixes the attached particles such as 은/는 and 이/가 to match the new name); a view that highlights what the cleanup removed or changed
 - **Files** — EPUB support (DRM-free), batch conversion (optionally into another folder under the original file names), files up to 100 MB, saved in the original encoding; originals are never modified. A recent-files list (20 files, with reading progress) and an option to reopen the last file where you left off
 - **Advanced settings** — rarely changed settings (long-paragraph threshold, title rule length, scene-break mark such as `~~~` or `◇ ◇ ◇`, full-width to half-width, recent-file count, remembered reading positions, an extra auto page-turn interval) live in `YamoonCleanReader_고급설정.ini`, opened with the **Settings** button; every item is explained in the file and applies on the next start. Reset can restore the on-screen options only, or the advanced settings too
 
-Native C++17 / Win32, a single ~3 MB exe — no installation, no runtime dependencies, no network access. Windows 7 or later (64-bit). Download from [Releases](https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest).
+Native C++17 / Win32, a single ~4 MB exe — no installation, no runtime dependencies; the only network access is the optional one-time voice download for reading aloud. Windows 7 or later (64-bit). Download from [Releases](https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest).
 
 Companion app: **[Yamoon Novel Translator](https://github.com/Yamoon-jjang/Yamoon-Novel-Translator)** translates Chinese, Japanese and English novels into Korean.
 

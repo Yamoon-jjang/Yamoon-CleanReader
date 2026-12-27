@@ -11,3 +11,5 @@ bool EpubExtract(const std::string& bytes, std::u32string& out, std::wstring& wh
 
 // 압축(deflate) 풀기 — 시험용으로도 씀. 성공하면 true
 bool InflateRaw(const unsigned char* in, size_t inLen, std::string& out, size_t expect);
+// 압축(ZIP) 안의 파일 하나를 꺼냄 (소리 내어 읽기의 음성 엔진 설치에 씀)
+bool ZipReadFile(const std::string& zip, const std::string& name, std::string& out);

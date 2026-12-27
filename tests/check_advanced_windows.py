@@ -97,18 +97,18 @@ int wmain() {
 
     // 3) user edits in Notepad saved as UTF-8 without BOM; posmax line deleted; spaces collapsed in scenemark
     {
-        wstring w = L"; my notes\r\n[advanced]\r\nlonglen = 600\r\nrulelen=8\r\nscenemark=◇   ◇  ◇\r\nfullhalf=0\r\nrecentmax=30\r\nautoextra=12\r\n";
+        wstring w = L"; my notes\r\n[advanced]\r\nlonglen = 600\r\nrulelen=8\r\nscenemark=◇   ◇  ◇\r\nfullhalf=0\r\nrecentmax=30\r\nautoextra=12\r\nttsdict=HP=체력|S급=에스급\r\n";
         WriteRaw(g_advPath, U8(w));
         AdvLoad();
         assert(g_advWarn.empty());
         assert(g_adv.longLen == 600 && g_adv.ruleLen == 8 && g_adv.sceneMark == L"◇ ◇ ◇" && g_adv.fullHalf == 0);
-        assert(g_adv.recentMax == 30 && g_adv.autoExtra == 12 && g_adv.posMax == 150);
+        assert(g_adv.recentMax == 30 && g_adv.autoExtra == 12 && g_adv.posMax == 150 && g_adv.ttsDict == L"HP=체력|S급=에스급");
         wstring t2 = FileText(g_advPath);  // refilled: explanations back, posmax default added, edited values kept as written
         assert(t2.find(L"posmax=150\r\n") != wstring::npos && t2.find(L"longlen=600\r\n") != wstring::npos);
         assert(t2.find(L"scenemark=◇   ◇  ◇\r\n") != wstring::npos);  // the user's text is kept; only the value used is tidied
         for (auto& it : kAdvItems) assert(t2.find(it.help) != wstring::npos);
         auto ch = AdvChanged(true);
-        assert(ch.size() == 5);
+        assert(ch.size() == 6);
     }
     // 4) UTF-8 with BOM and UTF-16 written by Notepad are read too
     {
@@ -122,10 +122,10 @@ int wmain() {
     }
     // 5) bad values fall back to defaults and are named
     {
-        WriteRaw(g_advPath, U8(L"[advanced]\r\nlonglen=abc\r\nrulelen=99\r\nscenemark=(x)\r\nfullhalf=2\r\nrecentmax=0\r\nposmax=5000\r\nautoextra=1\r\n"));
+        WriteRaw(g_advPath, U8(L"[advanced]\r\nlonglen=abc\r\nrulelen=99\r\nscenemark=(x)\r\nfullhalf=2\r\nrecentmax=0\r\nposmax=5000\r\nautoextra=1\r\nttsdict=체력\r\n"));
         AdvLoad();
         assert(g_adv.longLen == 400 && g_adv.ruleLen == 12 && g_adv.sceneMark == L"* * *" && g_adv.fullHalf == 0);
-        assert(g_adv.recentMax == 20 && g_adv.posMax == 150 && g_adv.autoExtra == 0);
+        assert(g_adv.recentMax == 20 && g_adv.posMax == 150 && g_adv.autoExtra == 0 && g_adv.ttsDict.empty());
         for (auto& it : kAdvItems) assert(g_advWarn.find(it.name) != wstring::npos);
         assert(AdvChanged(false).empty());
         WriteRaw(g_advPath, U8(L"[advanced]\r\nautoextra=0\r\nlonglen=30\r\nposmax=1000\r\n"));

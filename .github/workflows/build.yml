@@ -40,6 +40,7 @@ jobs:
           python3 tests/check_reader_tools.py
           python3 tests/check_edit_source.py
           python3 tests/check_long_line.py
+          python3 tests/check_tts_text.py
       - name: Paragraph recovery layout and isolation
         run: |
           g++ -O2 -std=c++17 tests/restore_layout_test.cpp -o /tmp/restore_layout_test
@@ -72,6 +73,19 @@ jobs:
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           python tests/check_encoding_windows.py
 
+  # 소리 내어 읽기: 실제 Windows에서 한글 폴더에 음성 파일을 받아 설치하고 문장을 합성해 봄 (병합하기 전에만)
+  tts-windows:
+    if: github.event_name != 'push'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the voice files and synthesize speech in a Korean-named folder
+        shell: cmd
+        run: python tests/check_tts_windows.py
+
   build:
     needs: [search-regression, recent-windows]
     runs-on: ubuntu-24.04
@@ -98,6 +112,7 @@ jobs:
           python3 tests/check_reader_tools.py
           python3 tests/check_edit_source.py
           python3 tests/check_long_line.py
+          python3 tests/check_tts_text.py
       - name: Build YamoonCleanReader.exe
         working-directory: src
         run: |
