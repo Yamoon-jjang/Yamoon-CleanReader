@@ -546,6 +546,12 @@ std::string JoinPath(const std::string& dir, std::string href) {
 
 }  // namespace
 
+bool ZipReadFile(const std::string& z, const std::string& name, std::string& out) {
+    std::vector<ZEntry> es;
+    if (!ReadZipDir(z, es)) return false;
+    for (const auto& e : es) if (e.name == name) return ReadEntry(z, e, out) && out.size() == e.usize;
+    return false;
+}
 bool EpubExtract(const std::string& z, std::u32string& out, std::wstring& why, EpubDecodeFn decodeOther) {
     out.clear();
     std::vector<ZEntry> es;

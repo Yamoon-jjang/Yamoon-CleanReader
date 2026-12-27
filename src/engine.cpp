@@ -265,6 +265,7 @@ struct Line {
     int  run = 0;       // 빈 줄 없이 이어진 줄 묶음의 줄 수
     bool subT = false;  // 바로 앞 회차 번호 줄("제2장")의 부제 줄 — 번호 줄과 한 줄로 합침 (v2.5.8)
     bool chapLong = false;  // 문장으로 쓴 긴 회차 제목 줄 ("제1장. …했다.") (v2.5.8)
+    char tag = 0;       // 태그 줄: 1 = "태그 : …"의 첫 줄, 2 = 다음 줄로 이어진 태그 값 (v2.11.0)
 };
 
 // ---------- 문장 나누기 ----------
@@ -2118,9 +2119,44 @@ bool isDashFramed(const S& t) {
     for (size_t k = l; k < r; ++k) if (isLetterDigit(v[k])) return true;
     return false;
 }
+// 태그 줄 (v2.11.0): "태그: 무협, 회귀" "태그 ： #성장 #모험" — 이름과 쌍점만 보고 값의 길이·모양은 따지지 않음.
+// 문장으로 끝나는 줄은 이미 본문과 붙어 있어 어디까지 태그인지 알 수 없으므로 태그 줄로 보지 않음
+bool isTagLine(const S& t) {
+    S v = visText(t);
+    size_t a = 0; while (a < v.size() && isWS(v[a])) ++a;
+    size_t n = v.compare(a, 4, U"해시태그") == 0 ? 4 : v.compare(a, 2, U"태그") == 0 ? 2 : 0;
+    if (!n) return false;
+    a += n;
+    while (a < v.size() && isWS(v[a])) ++a;
+    if (a >= v.size() || (v[a] != ':' && v[a] != 0xFF1A)) return false;
+    for (++a; a < v.size() && isWS(v[a]); ++a) {}
+    size_t b = v.size(); while (b > a && isWS(v[b - 1])) --b;
+    if (a == b) return true;
+    return !isOpenQuote(v[a]) && !isTermChar(v[b - 1]) && !isCloseQuote(v[b - 1]);
+}
+// 태그 값이 다음 줄로 이어진 것: 앞 줄이 쉼표로 끝났거나("…전쟁, 가족," / "먼치킨, 사이다"), 다음 줄도 짧은 낱말을 쉼표·#로 늘어놓은 줄
+bool isTagMore(const S& prev, const S& t) {
+    S p = visText(prev), v = visText(t);
+    size_t a = 0, b = v.size();
+    while (a < b && isWS(v[a])) ++a;
+    while (b > a && isWS(v[b - 1])) --b;
+    if (a == b || isOpenQuote(v[a]) || isBrOpen(v[a])) return false;
+    for (size_t k = a; k < b; ++k) if (isTermChar(v[k]) || isOpenQuote(v[k]) || isCloseQuote(v[k]) || v[k] == ':' || v[k] == 0xFF1A) return false;
+    auto comma = [](C c) { return c == ',' || c == 0xFF0C || c == 0x3001; };
+    int items = 1, words = 1; size_t run = 0;
+    for (size_t k = a; k < b; ++k) {
+        if (comma(v[k])) { ++items; words = 1; run = 0; continue; }
+        if (isWS(v[k])) { if (run) ++words; continue; }
+        if (v[k] == '#') { if (run) ++items; words = 1; run = 0; continue; }
+        if (++run > 14 || words > 3) return false;   // 낱말이 아니라 문장
+    }
+    size_t e = p.size(); while (e && isWS(p[e - 1])) --e;
+    return v[a] == '#' || items >= 2 || (e && comma(p[e - 1]));
+}
 // "이름: 값" 모양의 항목 줄(상태창·설정표 등): 성별: 여 / 레벨: LV.75 / 주요 스킬: 구두화사, 빙봉구
 // 쌍점 앞 이름이 짧고(1~10자) 문장부호·따옴표가 없으며, 쌍점 뒤는 공백이거나 줄 끝 (12:30 같은 시각은 제외)
 bool isFieldLine(const S& t) {
+    if (isTagLine(t)) return true;
     S v = visText(t);
     size_t a = 0; while (a < v.size() && isWS(v[a])) ++a;
     size_t c = a;
@@ -2720,6 +2756,10 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
     }
     R.listLike = listLike;
     if (listLike) for (auto& L : lines) L.head = false;  // 목록의 "- 항목", "[항목]" 줄도 같은 항목으로
+    for (int i = 0; i < n; ++i) {   // 태그 줄: 앞뒤 본문과 잇지 않고, 끊긴 태그 값만 이음 (v2.11.0)
+        if (isTagLine(lines[i].t)) lines[i].tag = 1;
+        else if (i && lines[i - 1].tag && lines[i].gap == 0 && isTagMore(lines[i - 1].t, lines[i].t)) lines[i].tag = 2;
+    }
 
     // Completed, unpadded prose with heterogeneous lengths and existing
     // paragraph gaps is not a double-spaced physical wrap. Require positive
@@ -3606,8 +3646,9 @@ static std::u32string TidyCore(const std::u32string& in, const TidyOptions& opt,
             bool attach = preserve && !brk[i] && strongAttach(lines[i - 1], lines[i], parts > 1);
             int repair = repairBoundary(i, cur.x, parts);
             if (!repair) repair = foreignRepair(i);
-            const bool ordinaryJoin=repair||(!brk[i]&&(preserve?preserveJoin(lines[i-1],lines[i],attach):shouldJoin(lines[i-1],lines[i])));
-            const auto* hint=context?context->match(lines[i-1],lines[i]):nullptr;
+            const bool tagMore=lines[i].tag==2,tagWall=!tagMore&&(lines[i].tag||lines[i-1].tag);
+            const bool ordinaryJoin=tagMore?opt.joinMode!=1:!tagWall&&(repair||(!brk[i]&&(preserve?preserveJoin(lines[i-1],lines[i],attach):shouldJoin(lines[i-1],lines[i]))));
+            const auto* hint=context&&!tagWall&&!tagMore?context->match(lines[i-1],lines[i]):nullptr;
             if (ordinaryJoin||(hint&&(hint->exact||preserve))) {
                 S sep = repair == 2 ? S() : repair == 1 ? S(U" ") : joinSep(lines[i - 1], lines[i]);
                 if (preserve && opt.spaceMode == 0 && lines[i].sym && visText(lines[i].t) == U"\"") sep.clear();
@@ -8755,7 +8796,7 @@ static std::u32string tidyKeepLines(const std::u32string& in,const TidyOptions& 
     if(outMap)*outMap=std::move(map);
     return out;
 }
-std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
+static std::u32string tidyProcessCore(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
     if(keepLinesOnly(opt))return tidyKeepLines(inRaw,opt,rep,outMap);
     TidyMemoScope scope;
     // Do not cut iterative reconstruction for highly damaged documents or
@@ -8802,4 +8843,46 @@ std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,Ti
     if(rep)*rep=first.report;
     if(outMap)*outMap=std::move(first.map);
     return std::move(first.text);
+}
+// 태그 줄과 이어지는 본문 사이에 빈 줄 하나 (v2.11.0). [작품 소개] 칸 안팎, [문단 사이: 줄바꿈만]에서도 같음.
+// 이미 빈 줄이 있으면 그대로, 다음 줄이 다른 항목("작가 : …")·정보 줄("원문 정보 · …")·표지([소개 끝])·기호 줄이면 넣지 않음
+void TidyTagGaps(std::u32string& text,std::vector<int>* map){
+    if(text.find(U"태그")==S::npos)return;
+    if(map&&map->size()!=text.size())return;
+    auto bodyLine=[](const S& t){
+        S v=visText(t);
+        size_t a=0,b=v.size();
+        while(a<b&&isWS(v[a]))++a;
+        while(b>a&&isWS(v[b-1]))--b;
+        if(a==b)return false;
+        v=v.substr(a,b-a);
+        if(isTagLine(v)||isSymbolLine(v)||isDashFramed(v)||isTableRow(v)||isListItemStart(v)||(isBrOpen(v[0])&&isBrClose(v.back())))return false;
+        for(size_t k=1;k<v.size()&&k<=12;++k){   // "작가 : 홍길동" "원문 정보 · …"
+            if(isOpenQuote(v[k])||isTermChar(v[k])||v[k]==U',')break;
+            if((v[k]==U':'||v[k]==0xFF1A)&&!(k+1<v.size()&&isDigit(v[k-1])&&isDigit(v[k+1])))return isTermChar(v.back());
+            if(v[k]==0xB7&&isWS(v[k-1])&&k+1<v.size()&&isWS(v[k+1]))return false;
+        }
+        return true;
+    };
+    std::vector<size_t> at;
+    size_t a=0;
+    S prev;bool tag=false;
+    while(a<=text.size()){
+        size_t b=text.find(U'\n',a);if(b==S::npos)b=text.size();
+        S line=text.substr(a,b-a);
+        const bool now=isTagLine(line),more=tag&&!now&&isTagMore(prev,line);
+        if(tag&&!now&&!more&&bodyLine(line))at.push_back(a);
+        tag=now||more;prev=std::move(line);
+        a=b+1;
+    }
+    for(size_t k=at.size();k--;){
+        text.insert(at[k],1,U'\n');
+        if(map)map->insert(map->begin()+long(at[k]),(*map)[at[k]-1]);
+    }
+}
+std::u32string TidyProcess(const std::u32string& inRaw,const TidyOptions& opt,TidyReport* rep,std::vector<int>* outMap){
+    S out=tidyProcessCore(inRaw,opt,rep,outMap);
+    // 원문의 줄 간격을 지키는 두 옵션에서는 합쳐지는 것만 막고 빈 줄은 넣지 않음
+    if(opt.joinMode!=1&&opt.splitMode!=2)TidyTagGaps(out,outMap);
+    return out;
 }

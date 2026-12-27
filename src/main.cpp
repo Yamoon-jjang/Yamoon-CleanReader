@@ -78,11 +78,12 @@ enum {
     ID_READ, ID_MODE_TIDY, ID_VRESET, ID_RTOC, ID_RFIND, ID_RMARK, ID_RFULL,
     ID_MARK_ADD, ID_MARK_CLEAR, ID_THEME, ID_RECENT, ID_RECENT_CLEAR, ID_THEME_SYS, ID_THEME_LIGHT, ID_THEME_DARK, ID_SIZE_UP, ID_SIZE_DOWN, ID_VFONT, ID_VSIZE, ID_VCOLOR, ID_VFG, ID_VBG, ID_VLINE, ID_VMARGIN, ID_VBOLD,
     ID_CHG, ID_RAUTO, ID_VINDENT, ID_RESUME, ID_ABOUT_UPDATE, ID_AUTO_OFF, ID_RSCROLL, ID_RSCRSET,
+    ID_TTS, ID_TTSSET,  // 소리 내어 읽기 · 그 옆의 빠르기·목소리(▾) (v2.11.0)
     ID_REDIT, ID_TOC_COPY, ID_TOC_INSERT, ID_TOC_SHOW,  // 읽기 모드 수정 · 목차 복사·삽입·글 앞 목차 보기
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
     ID_RESTORE, // 문단 복구
-    TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8,
+    TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8, TIMER_TTS = 9, TIMER_TTSDL = 10, TIMER_TTSIDLE = 11,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_SCR_BASE = 29600,   // 자동 스크롤 빠르기 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -113,8 +114,8 @@ static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g
 static HWND g_chkRestore;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.10.0";
-static const wchar_t* kDate = L"2026년 12월 24일";
+static const wchar_t* kVersion = L"2.11.0";
+static const wchar_t* kDate = L"2026년 12월 26일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -236,6 +237,9 @@ static bool flipPending = false;
 static bool g_reading = false;                 // 읽기 모드: 결과 창만 크게
 static HWND g_btnToc, g_btnFind, g_btnMark, g_btnFull;          // 읽기 칸 머리: 목차·찾기·책갈피·전체 화면
 static HWND g_btnEdit = nullptr;                                  // 읽기 모드: 수정 모드 켜기·끄기
+static HWND g_btnTts, g_btnTtsSet;                              // 소리 내어 읽기 · 그 옆의 빠르기·목소리(▾) (도구줄, 전체 화면은 칸 머리)
+static int g_ttsOn = 0;                                         // 소리 내어 읽기: 0 꺼짐, 1 읽는 중, 2 잠시 멈춤, 3 준비 중
+static int g_ttsDl = -1;                                        // 음성 파일 내려받는 중 % (-1: 아님)
 static HWND g_btnScroll, g_btnScrSet;                           // 자동 스크롤 · 그 옆의 빠르기 고르기(▾)
 static HWND g_btnAuto, g_btnVIndent, g_chkChg;                  // 자동 넘김 · 들여쓰기(보기) · 바뀐 곳 표시(정리 모드 원본 칸 머리)
 static int g_autoSec = 0;                                       // 자동 넘김 간격(초), 0 = 꺼짐
@@ -1305,12 +1309,28 @@ struct AdvSettings {
     int autoExtra = 0;        // 자동 넘김 메뉴에 더할 간격(초), 0 = 없음
     int posMax = 150;         // 읽던 곳을 기억할 파일 수
     int fullHalf = 0;         // 전각→반각 (1 켬)
+    wstring ttsDict;          // 소리 내어 읽기: "원래 글=읽을 말|…"
 };
 static AdvSettings g_adv;
 static wstring g_advPath;
 static wstring g_advWarn;     // 켤 때 잘못된 값·모르는 항목이 있었으면 창이 뜬 뒤 알릴 글 (없으면 빈 글)
 static const wchar_t* const kAdvFileName = L"YamoonCleanReader_고급설정.ini";
 
+// 읽는 말 목록: "원래 글=읽을 말"을 |로 나눔 (비어 있으면 없음)
+static bool AdvDictOk(const wstring& v) {
+    if (v.size() > 4000) return false;
+    for (size_t a = 0; a < v.size();) {
+        size_t b = v.find(L'|', a);
+        if (b == wstring::npos) b = v.size();
+        wstring it = v.substr(a, b - a);
+        a = b + 1;
+        size_t k = it.find_first_not_of(L" \t");
+        if (k == wstring::npos) continue;
+        size_t e = it.find(L'=');
+        if (e == wstring::npos || e <= k) return false;
+    }
+    return true;
+}
 // 장면 전환 표시로 쓸 수 있는 글자인지: 글자·숫자가 없는 기호 줄이어야 다시 정리해도 구분선으로 남음.
 // 따옴표·괄호(대사·괄호 판단), 마침표·말줄임표(문장 끝·말줄임표 옵션)는 뺌. 여러 칸 띄움은 한 칸으로.
 static bool AdvSceneMarkOk(wstring& v) {
@@ -1365,6 +1385,11 @@ static const AdvItem kAdvItems[] = {
      L"; ■ 자동 넘김 메뉴에 더할 간격(초)   (기본 0 · 0 또는 3~300)\r\n"
      L";   읽기 모드 [자동 넘김] 메뉴(5·8·10·15·20·30·45·60초)에 없는 간격을 하나 더합니다.\r\n"
      L";   예) 12 로 적으면 메뉴에 \"12초마다\"가 생깁니다. 0이면 더하지 않습니다.\r\n"},
+    {L"ttsdict", L"소리 내어 읽는 말", L"원래 글=읽을 말 (여럿이면 | 로 나눔)",
+     L"; ■ 소리 내어 읽을 때 바꿔 읽는 말   (기본 비어 있음)\r\n"
+     L";   [소리 내어 읽기]가 이름이나 낱말을 잘못 읽을 때, 원래 글=읽을 말 로 적습니다. 여럿이면 | 로 나눕니다.\r\n"
+     L";   예) ttsdict=黑塔=흑탑|HP=체력|S급=에스급\r\n"
+     L";   = 오른쪽을 비우면 그 말을 읽지 않습니다. 화면의 글과 저장하는 파일은 바뀌지 않습니다.\r\n"},
 };
 static wstring AdvValueOf(const AdvSettings& a, const wchar_t* key) {
     wstring k = key;
@@ -1375,6 +1400,7 @@ static wstring AdvValueOf(const AdvSettings& a, const wchar_t* key) {
     if (k == L"recentmax") return std::to_wstring(a.recentMax);
     if (k == L"posmax") return std::to_wstring(a.posMax);
     if (k == L"autoextra") return std::to_wstring(a.autoExtra);
+    if (k == L"ttsdict") return a.ttsDict;
     return L"";
 }
 static wstring AdvDefault(const wchar_t* key) { return AdvValueOf(AdvSettings(), key); }
@@ -1517,6 +1543,7 @@ static void AdvLoad() {
         else if (k == L"recentmax") ok = AdvInt(s, 5, 50, g_adv.recentMax);
         else if (k == L"posmax") ok = AdvInt(s, 50, 1000, g_adv.posMax);
         else if (k == L"autoextra") ok = AdvInt(s, 3, 300, g_adv.autoExtra, true);
+        else if (k == L"ttsdict") { ok = AdvDictOk(s); if (ok) g_adv.ttsDict = s; }
         if (!ok) bad.push_back(L"  · " + wstring(it.name) + L" (" + it.key + L"=" + *v + L")  →  기본값(" + AdvDefault(it.key) +
                                L")으로 씁니다.  쓸 수 있는 값: " + it.range);
     }
@@ -1538,6 +1565,7 @@ static std::vector<wstring> AdvChanged(bool withValues) {
         if (now == def) continue;
         if (it.key == wstring(L"fullhalf")) { now = g_adv.fullHalf ? L"켬" : L"끔"; def = L"끔"; }
         if (it.key == wstring(L"autoextra")) { now += L"초"; def = L"없음"; }
+        if (it.key == wstring(L"ttsdict")) { now = L"적어 둠"; def = L"없음"; }
         r.push_back(withValues ? wstring(it.name) + L": " + now + L"  (기본 " + def + L")" : wstring(it.name));
     }
     return r;
@@ -2368,6 +2396,7 @@ static int g_gen = 0;
 #define WM_APP_PROCDONE (WM_APP + 20)
 #define WM_APP_ENDSAVE (WM_APP + 21)    // Windows 종료를 멈춘 뒤 저장할지 묻기
 #define WM_APP_OPENFILES (WM_APP + 22)  // 다시 실행해 넘어온 파일 열기
+#define WM_APP_TTS (WM_APP + 24)        // 음성을 만드는 프로세스의 답 (v2.11.0)
 #define WM_APP_ADVWARN (WM_APP + 23)    // 켤 때 고급 설정에 잘못된 값이 있었음: 창이 뜬 뒤 알림
 static const ULONG_PTR kOpenFilesMagic = 0x59435231;  // "YCR1"
 static const wchar_t* kWndClass = L"TextTidyWnd";
@@ -3886,6 +3915,8 @@ static void StepFontSize(int dir);
 static void AutoArm();
 static void AutoStop(const wchar_t* why);
 static void ScrPause();           // 자동 스크롤: 잠시 멈춤 ↔ 계속
+static void TtsPause(bool on);    // 소리 내어 읽기: 잠시 멈춤 ↔ 계속
+static bool TtsKey(WPARAM wp, LPARAM lp);
 static void ScrSpeed(int dir);    // 자동 스크롤: 빠르기 한 단계 (1 = 빠르게)
 // 글 앞 목차 클릭 (읽기 모드, 수정 모드가 아닐 때): 아래 TocInsert 뒤에 있음
 static int TocHitAt(int x, int y);     // 마우스 아래 목차 줄 번호 (없으면 -1)
@@ -3959,6 +3990,17 @@ static LRESULT CALLBACK DstProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR
                 break;
             }
         }
+        if (g_ttsOn) {  // 소리 내어 읽는 중: 클릭·Space = 잠시 멈춤/계속, ←·→ = 앞·뒤 문장, ↑·↓ = 빠르기
+            switch (msg) {
+            case WM_LBUTTONDOWN: SetFocus(h); TtsPause(g_ttsOn != 2); return 0;
+            case WM_LBUTTONDBLCLK: return 0;
+            case WM_MOUSEMOVE: return 0;
+            case WM_SETCURSOR:
+                if (LOWORD(lp) == HTCLIENT) { SetCursor(LoadCursor(nullptr, IDC_ARROW)); return TRUE; }
+                break;
+            case WM_KEYDOWN: if (TtsKey(wp, lp)) return 0; break;
+            }
+        }
         switch (msg) {
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
             int ti = TocHitAt((short)LOWORD(lp), (short)HIWORD(lp));  // 글 앞 목차 줄: 그 회차로 (줄 끝 빈 곳 포함)
@@ -4003,7 +4045,8 @@ static LRESULT CALLBACK DstProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR
                 PageFlip(wp == VK_RIGHT ? 1 : -1); AutoArm(); return 0;
             }
             if (wp == VK_ESCAPE) {  // 자동 넘김 → 전체 화면 → 읽기 모드 순서로 닫음
-                if (g_scrMs > 0) AutoStop(L"자동 스크롤을 멈췄습니다.");
+                if (g_ttsOn) AutoStop(L"소리 내어 읽기를 끝냈습니다.");
+                else if (g_scrMs > 0) AutoStop(L"자동 스크롤을 멈췄습니다.");
                 else if (g_autoSec > 0) AutoStop(L"자동 넘김을 멈췄습니다.");
                 else if (g_fullscreen) SetFullscreen(false);
                 else SetReading(false);
@@ -4134,7 +4177,7 @@ static void SetReading(bool on) {
     SendMessageW(g_dst, EM_SETREADONLY, (on || g_preview) ? TRUE : FALSE, 0);
     ReloadDst(top);  // 글꼴·모양을 바꾸고 (큰 글은 알맞은 부분을) 다시 넣음
     g_pendingTop = (g_preview && !on && top >= RichLen(g_dst) - 1) ? top : -1;  // 정리 모드의 앞부분 밖에서 읽던 자리는 기억
-    for (HWND b : {g_btnRead, g_btnTidy, g_btnSave, g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 모드에 따라 모양이 다른 단추
+    for (HWND b : {g_btnRead, g_btnTidy, g_btnSave, g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnTts, g_btnTtsSet, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 모드에 따라 모양이 다른 단추
     {   // 커서를 보이는 첫 줄로 (예전 자리에 남지 않게)
         bool os = g_syncing; g_syncing = true;
         long c = TopChar(g_dst);
@@ -5341,7 +5384,7 @@ static void SetFullscreen(bool on) {
     FullTip();
     Layout();
     InvalidateRect(g_hwnd, nullptr, TRUE);
-    for (HWND b : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 놓인 곳에 따라 바탕색이 다름
+    for (HWND b : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnTts, g_btnTtsSet, g_btnFull}) InvalidateRect(b, nullptr, FALSE);  // 놓인 곳에 따라 바탕색이 다름
     if (g_rpWnd) RpPlaceCenter(g_rpWnd);  // 찾기·바꾸기 창이 열려 있으면 바뀐 화면의 가운데로
     SetFocus(g_dst);
 }
@@ -5363,7 +5406,9 @@ static void AutoArm() { if (g_autoSec > 0) SetTimer(g_hwnd, TIMER_AUTO, (UINT)g_
 // 읽는 동안 화면이 저절로 꺼지지 않게 (자동 넘김·자동 스크롤 중에만)
 static void AutoAwake(bool on) { SetThreadExecutionState(on ? (ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS); }
 static void ScrEnd(bool ease);
+static void TtsStop(const wchar_t* why);
 static void AutoStop(const wchar_t* why) {
+    if (g_ttsOn) { TtsStop(why); return; }  // 셋 가운데 하나만 켜짐
     if (g_autoSec <= 0 && g_scrMs <= 0) return;
     if (g_scrMs > 0) {
         ScrEnd(why != nullptr);
@@ -5379,7 +5424,7 @@ static void AutoStop(const wchar_t* why) {
 }
 static void AutoStart(int sec) {
     if (!g_reading || g_text.empty()) { SetStatus(L"자동 넘김은 글을 연 뒤 읽기 모드에서 쓸 수 있습니다."); return; }
-    if (g_scrMs > 0) AutoStop(nullptr);  // 둘 가운데 하나만
+    if (g_scrMs > 0 || g_ttsOn) AutoStop(nullptr);  // 셋 가운데 하나만
     g_autoSec = sec;
     IniSet(L"autosec", sec);
     AutoArm();
@@ -5844,6 +5889,8 @@ static void CreateUI() {
     g_btnAuto = MkBtn(ID_RAUTO, L"자동 넘김");
     g_btnScroll = MkBtn(ID_RSCROLL, L"자동 스크롤");
     g_btnScrSet = MkBtn(ID_RSCRSET, L"");
+    g_btnTts = MkBtn(ID_TTS, L"소리 내어 읽기");
+    g_btnTtsSet = MkBtn(ID_TTSSET, L"");
     g_btnEdit = MkBtn(ID_REDIT, L"수정");
     g_btnFull = MkBtn(ID_RFULL, L"전체 화면");
 
@@ -5878,6 +5925,8 @@ static void CreateUI() {
         AddTip(g_btnAuto, L"자동 넘김", L"정한 시간마다 다음 쪽");
         AddTip(g_btnScroll, L"자동 스크롤", L"글이 천천히 위로");
         AddTip(g_btnScrSet, L"스크롤 빠르기");
+        AddTip(g_btnTts, L"소리 내어 읽기", L"F5 · AI 음성");
+        AddTip(g_btnTtsSet, L"읽는 빠르기 · 목소리");
         AddTip(g_btnEdit, L"수정 모드", L"켜면 글을 고칠 수 있음 · 끝내기 Esc");
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
@@ -5923,6 +5972,8 @@ static void Layout() {
         // 오른쪽부터 배치. gap: 이 단추 왼쪽 간격 (묶음 사이는 조금 더 넓게)
         struct TB { HWND h; int gap; };
         std::vector<TB> order = {{g_btnAbout, S(5)}, {g_btnTheme, S(12)}, {g_btnSave, S(5)}, {g_btnSaveAs, S(12)}};
+        if (g_reading) { order.push_back({g_btnTtsSet, 0}); order.push_back({g_btnTts, S(12)}); }  // 읽기 모드: [소리 내어 읽기][▾] ([여러 파일 변환] 자리)
+        else { put(g_btnTtsSet, 0, 0, 0, 0, false); put(g_btnTts, 0, 0, 0, 0, false); }
         if (!g_reading) order.push_back({g_btnBatch, S(5)});
         order.push_back({g_btnRecent, 0});  // [열기]와 붙은 한 덩어리
         order.push_back({g_btnOpen, 0});
@@ -5931,8 +5982,8 @@ static void Layout() {
             HFONT f = t.h == g_btnSave ? g_btnBold : g_btnFont;
             int w = MeasureW(f, WinText(t.h)) + S(16) + S(7) + S(22);  // 아이콘 + 간격 + 좌우 여백
             if (t.h == g_btnSave) w += S(10);
-            if (t.h == g_btnTheme || t.h == g_btnAbout || t.h == g_btnSave || t.h == g_btnSaveAs) w = S(32);  // 아이콘만
-            if (t.h == g_btnRecent) w = S(22);
+            if (t.h == g_btnTheme || t.h == g_btnAbout || t.h == g_btnSave || t.h == g_btnSaveAs || t.h == g_btnTts) w = S(32);  // 아이콘만
+            if (t.h == g_btnRecent || t.h == g_btnTtsSet) w = S(22);
             if (t.h == g_btnOpen) w -= S(4);  // ▾와 붙여 한 덩어리로 보이게
             bx -= w;
             put(t.h, bx, by, w, bh);
@@ -6207,10 +6258,10 @@ static void Layout() {
         g_rcSrcHead = {0, 0, 0, 0};
         g_rcDstHead = {m, top, W - m, top + headH};
         int rx = g_rcDstHead.left + S(12) + MeasureW(g_cardFont, L"읽기") + S(10);
-        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnEdit, g_btnFull}) {  // 목차 · 찾기 · 책갈피 · 자동 넘김 · 자동 스크롤(▾) · 수정 · 전체 화면 (아이콘만)
-            int bw = hb == g_btnScrSet ? S(16) : S(30);
+        for (HWND hb : {g_btnToc, g_btnFind, g_btnMark, g_btnAuto, g_btnScroll, g_btnScrSet, g_btnTts, g_btnTtsSet, g_btnEdit, g_btnFull}) {  // 목차 · 찾기 · 책갈피 · 자동 넘김 · 자동 스크롤(▾) · 수정 · 전체 화면 (아이콘만)
+            int bw = hb == g_btnScrSet || hb == g_btnTtsSet ? S(16) : S(30);
             put(hb, rx, by, bw, bh);
-            rx += bw + (hb == g_btnScroll ? 0 : S(2));
+            rx += bw + (hb == g_btnScroll || hb == g_btnTts ? 0 : S(2));
         }
         g_dstMetaLeft = rx + S(8);
         for (HWND hh : {g_btnPaste, g_btnClear, g_chkSync, g_chkRestore, g_chkChg, g_btnCopyAll, g_btnReplace}) put(hh, 0, 0, 0, 0, false);
@@ -6433,7 +6484,9 @@ static void Paint(HDC hdc) {
     // 읽기 모드 안내·파일 크기·읽은 %: 전체 화면은 칸 머리에, 아니면 상태줄 오른쪽에 옅게
     wstring readMeta;
     if (g_reading) {
-        if (g_scrMs > 0) readMeta = L"클릭·Space: 잠시 멈춤/계속   ·   Esc: 자동 스크롤 끝";
+        if (g_ttsDl >= 0 && g_fullscreen) readMeta = L"AI 음성 내려받는 중 " + std::to_wstring(g_ttsDl) + L"%";
+        else if (g_ttsOn) readMeta = L"클릭·Space: 잠시 멈춤/계속   ·   ←·→: 앞·뒤 문장   ·   Esc: 읽기 끝";
+        else if (g_scrMs > 0) readMeta = L"클릭·Space: 잠시 멈춤/계속   ·   Esc: 자동 스크롤 끝";
         else readMeta = L"클릭·Space: 쪽 넘김   ·   Esc: " + wstring(g_fullscreen ? L"전체 화면 끝" : L"정리 모드");
         if (!g_sizeText.empty()) readMeta += L"   ·   " + g_sizeText;  // 파일 크기 (읽은 %는 맨 오른쪽)
         if (g_readPct >= 0) readMeta += L"   ·   " + std::to_wstring(g_readPct) + L"%";
@@ -6609,7 +6662,29 @@ static void DrawToolIcon(Graphics& g, int id, REAL ox, REAL oy, REAL u, COLORREF
         }
         break;
     }
-    case ID_RSCRSET: {  // ▾ (작게)
+    case ID_TTS: {  // 스피커: 꺼짐 = 소리 물결, 읽는 중 = 멈춤 두 줄, 잠시 멈춤 = 재생 삼각형, 내려받는 중 = 아래쪽 막대
+        PointF sp[] = {P(1.5f, 5.8f), P(4, 5.8f), P(7.6f, 2.6f), P(7.6f, 13.4f), P(4, 10.2f), P(1.5f, 10.2f)};
+        if (g_ttsDl >= 0) for (auto& q : sp) q.Y -= 1.6f * u;
+        g.DrawPolygon(&pen, sp, 6);
+        if (g_ttsDl >= 0) {
+            SolidBrush back(GC(col::border));
+            g.FillRectangle(&back, ox + 1 * u, oy + 14 * u, 14 * u, 2 * u);
+            SolidBrush bar(GC(col::accent));
+            g.FillRectangle(&bar, ox + 1 * u, oy + 14 * u, 14 * u * g_ttsDl / 100, 2 * u);
+        } else if (g_ttsOn == 1 || g_ttsOn == 3) {
+            g.FillRectangle(&fg, ox + 10.2f * u, oy + 4 * u, 1.9f * u, 8 * u);
+            g.FillRectangle(&fg, ox + 13.4f * u, oy + 4 * u, 1.9f * u, 8 * u);
+        } else if (g_ttsOn == 2) {
+            PointF tri[] = {P(10.4f, 4), P(15.4f, 8), P(10.4f, 12)};
+            g.FillPolygon(&fg, tri, 3);
+        } else {
+            Pen wv(GC(tip(4)), 1.5f * u); wv.SetStartCap(LineCapRound); wv.SetEndCap(LineCapRound);
+            g.DrawArc(&wv, ox + 6.6f * u, oy + 5.2f * u, 5.6f * u, 5.6f * u, -50, 100);
+            g.DrawArc(&wv, ox + 4.6f * u, oy + 2.4f * u, 11 * u, 11.2f * u, -50, 100);
+        }
+        break;
+    }
+    case ID_RSCRSET: case ID_TTSSET: {  // ▾ (작게)
         PointF pts[] = {P(5, 6.8f), P(8, 9.8f), P(11, 6.8f)};
         g.DrawLines(&pen, pts, 3);
         break;
@@ -6683,10 +6758,11 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
     RECT r = {0, 0, w, hh};
     int id = (int)d->CtlID;
     bool inPanel = (id >= ID_RP_FIND && id < ID_REPLACE);  // 찾기·바꾸기 창, 목록 창 (옅은 바탕)
-    bool headBtn = id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RSCROLL || id == ID_RSCRSET || id == ID_REDIT || id == ID_RFULL;
-    bool headGhost = id == ID_PASTE || id == ID_CLEAR || id == ID_COPYALL || id == ID_REPLACE || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RSCROLL || id == ID_RSCRSET || id == ID_REDIT || id == ID_RFULL;
+    const bool ttsBtn = id == ID_TTS || id == ID_TTSSET;  // 도구줄에서는 테두리 있는 단추, 전체 화면에서는 읽기 도구와 같은 모양
+    bool headBtn = (ttsBtn && g_fullscreen) || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RSCROLL || id == ID_RSCRSET || id == ID_REDIT || id == ID_RFULL;
+    bool headGhost = (ttsBtn && g_fullscreen) || id == ID_PASTE || id == ID_CLEAR || id == ID_COPYALL || id == ID_REPLACE || id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RSCROLL || id == ID_RSCRSET || id == ID_REDIT || id == ID_RFULL;
     bool mini = id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS || id == ID_VRESET;  // 옵션·보기 줄의 작은 글자 단추
-    bool topBar = id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT;  // 도구줄: 테두리 있는 단추
+    bool topBar = (ttsBtn && !g_fullscreen) || id == ID_OPEN || id == ID_RECENT || id == ID_BATCH || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_ABOUT;  // 도구줄: 테두리 있는 단추
     // 단추가 놓인 자리의 바탕색
     COLORREF bg = topBar || id == ID_MODE_TIDY || id == ID_READ ? col::head
                 : id == ID_FOLD || id == ID_RESET || id == ID_SETTINGS ? (g_fold ? col::head : col::cardHead[4])
@@ -6787,12 +6863,12 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
         else FillRound(g, r, S(5), fill, hover ? col::hoverBorder : col::border);
         int iw = S(15);
         DrawToolIcon(g, ID_VINDENT, (REAL)(w - iw) / 2, (REAL)(hh - iw) / 2, (REAL)iw / 16.0f, g_vIndent ? col::accent : col::tbIcon, fill);
-    } else if (id == ID_OPEN || id == ID_BATCH || id == ID_ABOUT || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_RECENT || mini || headGhost) {
+    } else if (id == ID_OPEN || id == ID_BATCH || id == ID_ABOUT || id == ID_SAVEAS || id == ID_SAVE || id == ID_THEME || id == ID_RECENT || ttsBtn || mini || headGhost) {
         // 도구줄은 테두리 있는 단추([저장]만 색 채움), 칸 머리·작은 글자 단추는 테두리 없이 아이콘 + 글 (마우스를 올리면 옅은 바탕)
         bool primary = id == ID_SAVE && (!g_reading || g_savedFlash);  // 파란 강조는 정리 모드에서만 (읽기 모드는 다른 아이콘과 같게)
-        bool iconOnly = id == ID_THEME || id == ID_ABOUT || id == ID_RECENT || id == ID_SAVE || id == ID_SAVEAS || id == ID_VRESET ||
+        bool iconOnly = ttsBtn || id == ID_THEME || id == ID_ABOUT || id == ID_RECENT || id == ID_SAVE || id == ID_SAVEAS || id == ID_VRESET ||
                         id == ID_RTOC || id == ID_RFIND || id == ID_RMARK || id == ID_RAUTO || id == ID_RSCROLL || id == ID_RSCRSET || id == ID_REDIT || id == ID_RFULL;
-        bool L = id != ID_RECENT && id != ID_RSCRSET, R = id != ID_OPEN && id != ID_RSCROLL;  // [열기][▾], [자동 스크롤][▾]는 붙은 한 덩어리
+        bool L = id != ID_RECENT && id != ID_RSCRSET && id != ID_TTSSET, R = id != ID_OPEN && id != ID_RSCROLL && id != ID_TTS;  // [열기][▾], [자동 스크롤][▾]는 붙은 한 덩어리
         COLORREF fill, tc, ic;
         if (primary && g_savedFlash) {
             fill = col::savedFill;   // 저장 완료: 초록
@@ -6805,7 +6881,7 @@ static void DrawButton(const DRAWITEMSTRUCT* d) {
             tc = disabled ? col::faint : mini ? col::sub : col::text;
             ic = disabled ? col::faint : (mini && !hover) ? col::sub : col::tbIcon;
             if (id == ID_OPEN && !disabled) ic = Tint(5);
-            if ((id == ID_RAUTO && g_autoSec > 0) || (id == ID_RSCROLL && g_scrMs > 0)) ic = col::accent;  // 자동 넘김·자동 스크롤 중
+            if ((id == ID_RAUTO && g_autoSec > 0) || (id == ID_RSCROLL && g_scrMs > 0) || (id == ID_TTS && g_ttsOn)) ic = col::accent;  // 자동 넘김·자동 스크롤 중
             if (id == ID_REDIT && g_readEdit) { fill = col::segActive; ic = col::accent; }  // 수정 모드 중: 눌린 모양
         }
         {
@@ -8017,6 +8093,7 @@ static void OpenRules(const wstring& prefill = L"") {
 // Search/replace is kept in the same C++ translation unit to preserve the
 // existing Win32 state and callback linkage without changing behavior.
 #include "search_replace.inc"
+#include "tts.inc"  // 소리 내어 읽기 (v2.11.0)
 
 // ---------------------------------------------------------------------------
 // 정리 모드: 바뀐 곳 표시 (원본 칸 머리의 [바뀐 곳 표시])
@@ -8437,6 +8514,7 @@ static void ShowEditMenu(HWND ed, LPARAM lp) {
     AppendMenuW(m, MF_STRING | ((clip && !ro) ? 0 : MF_GRAYED), ID_M_PASTE, L"붙여넣기\tCtrl+V");
     AppendMenuW(m, MF_STRING, ID_M_SELALL, L"모두 선택\tCtrl+A");
     if (!src) AppendMenuW(m, MF_STRING | (g_text.empty() ? MF_GRAYED : 0), ID_REPLACE, L"찾기·바꾸기…\tCtrl+H");
+    if (!src && g_reading) AppendMenuW(m, MF_STRING | (g_text.empty() || g_readEdit || g_ttsDl >= 0 ? MF_GRAYED : 0), ID_TTS, L"여기부터 소리 내어 읽기");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     if (src) AppendMenuW(m, MF_STRING | (clip ? 0 : MF_GRAYED), ID_PASTE, L"클립보드 글로 바꿔서 정리");
     else AppendMenuW(m, MF_STRING | (g_text.empty() ? MF_GRAYED : 0), ID_COPYALL, L"정리 결과 모두 복사");
@@ -8454,6 +8532,12 @@ static void ShowEditMenu(HWND ed, LPARAM lp) {
         case ID_PASTE: PasteAsSourceAsk(); break;
         case ID_COPYALL: CopyResult(); break;
         case ID_REPLACE: OpenReplace(); break;
+        case ID_TTS: {
+            POINT cp = pt; ScreenToClient(ed, &cp);
+            POINTL pl = {cp.x, cp.y};
+            TtsStart((long)SendMessageW(ed, EM_CHARFROMPOS, 0, (LPARAM)&pl));
+            break;
+        }
         case ID_CLEAR: ClearAll(); break;
     }
 }
@@ -8567,6 +8651,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         meas::Finish();
         return 0;
 #endif
+    case WM_APP_TTS:
+        TtsOnMsg((TtsMsg*)lp);
+        return 0;
     case WM_APP_PROCDONE:
         OnProcDone((ProcJob*)lp);
         return 0;
@@ -8588,8 +8675,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == TIMER_CHG) { ChgTick(); return 0; }    // 바뀐 곳 표시 (정리 모드)
         if (wp == TIMER_BUSY) { BusyTick(); return 0; }  // 큰 글 정리 중 안내
+        if (wp == TIMER_TTS) { TtsTick(); return 0; }    // 소리 내어 읽기
+        if (wp == TIMER_TTSDL) { TtsDownTick(); return 0; }
         if (wp == TIMER_AUTO) { AutoTick(); return 0; }  // 자동 넘김 (읽기 모드)
         KillTimer(h, wp);
+        if (wp == TIMER_TTSIDLE) { if (!g_ttsOn) TtsWorkerStop(); return 0; }  // 읽지 않은 지 2분: 음성 프로세스를 끔
         if (wp == TIMER_SAVED) { g_savedFlash = false; InvalidateRect(g_btnSave, nullptr, FALSE); return 0; }
         if (wp == TIMER_SRC) {
             if (g_srcStale) { g_srcPending = false; return 0; }  // 원본 칸을 새 원본으로 다시 채울 참 (지금 칸 글은 쓰지 않음)
@@ -8650,6 +8740,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_readEdit) { SetStatus(L"수정 모드에서는 자동 스크롤을 쓸 수 없습니다. [수정]을 끈 뒤 쓰세요."); SetFocus(g_dst); return 0; }
             if (!g_reading) return 0;
             if (id == ID_RSCROLL) ScrToggle(); else ShowScrMenu(g_btnScroll, g_btnScrSet);
+            return 0;
+        case ID_TTS: case ID_TTSSET:
+            if (id == ID_TTSSET && SwallowMenuReclick((HWND)lp)) return 0;
+            if (g_readEdit) { SetStatus(L"수정 모드에서는 소리 내어 읽기를 쓸 수 없습니다. [수정]을 끈 뒤 쓰세요."); SetFocus(g_dst); return 0; }
+            if (!g_reading) { SetStatus(L"소리 내어 읽기는 읽기 모드에서 쓸 수 있습니다."); return 0; }
+            if (id == ID_TTS) TtsToggle(); else ShowTtsMenu(g_btnTts, g_btnTtsSet);
             return 0;
         case ID_REDIT: if (g_reading) SetReadEdit(!g_readEdit); return 0;
         case ID_VINDENT:
@@ -8849,6 +8945,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_DESTROY:
+        TtsShutdown();
         PostQuitMessage(0);
         return 0;
     }
@@ -8984,6 +9081,14 @@ static bool HandOffToRunning() {
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
     g_hInst = hi;
+    if (wcsstr(GetCommandLineW(), L"\" --tts-worker") && GetStdHandle(STD_INPUT_HANDLE)) return TtsWorkerMain();  // 소리 내어 읽기의 음성 프로세스 (창 없음)
+#ifdef TTS_TEST
+    if (wcsstr(GetCommandLineW(), L"\" --tts-setup")) {  // 시험용 빌드: 창 없이 음성 파일을 받아 설치만 함
+        wchar_t me[MAX_PATH * 2]; g_ini.assign(me, GetModuleFileNameW(nullptr, me, MAX_PATH * 2));
+        TtsSetupThread(nullptr);
+        return g_td.state == 3 && TtsInstalled() ? 0 : 10 + g_td.state;
+    }
+#endif
     if (HandOffToRunning()) return 0;
     INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&icc);
@@ -9120,6 +9225,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
         {FCONTROL | FVIRTKEY, 'S', ID_SAVE},
         {FCONTROL | FSHIFT | FVIRTKEY, 'S', ID_SAVEAS},
         {FVIRTKEY, VK_F1, ID_ABOUT},
+        {FVIRTKEY, VK_F5, ID_TTS},
         {FVIRTKEY, VK_F11, ID_RFULL},
         {FCONTROL | FVIRTKEY, 'F', ID_RFIND},
         {FCONTROL | FVIRTKEY, 'H', ID_REPLACE},

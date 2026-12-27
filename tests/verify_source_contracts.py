@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.10.0).
+"""Build-time checks for the current release (v2.11.0).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.10.0"' in main
-assert "FILEVERSION 2,10,0,0" in rc and "PRODUCTVERSION 2,10,0,0" in rc and 'VALUE "ProductVersion", "2.10.0"' in rc
-assert "야문 클린리더 v2.10.0" in manual
+assert 'kVersion = L"2.11.0"' in main
+assert "FILEVERSION 2,11,0,0" in rc and "PRODUCTVERSION 2,11,0,0" in rc and 'VALUE "ProductVersion", "2.11.0"' in rc
+assert "야문 클린리더 v2.11.0" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -105,7 +105,7 @@ assert "if (lossy) ob = Encode(rw, E_UTF8BOM, nullptr);" in bt
 ho = body("static bool HandOffToRunning()")
 assert "CreateMutexW" in ho and "ERROR_ALREADY_EXISTS" in ho and "WM_COPYDATA" in ho and "GetFullPathNameW" in ho
 assert body("int WINAPI wWinMain(").index("if (HandOffToRunning()) return 0;") < body("int WINAPI wWinMain(").index("RegisterClassExW")
-op = main[main.index("    case WM_APP_OPENFILES: {"):main.index("    case WM_DESTROY:\n        PostQuitMessage(0);")]
+op = main[main.index("    case WM_APP_OPENFILES: {"):main.index("    case WM_DESTROY:\n        TtsShutdown();\n        PostQuitMessage(0);")]
 assert "g_bwWnd || g_rulesWnd || g_aboutWnd || g_busy" in op and 'ConfirmLeave(L"다른 파일을 엶")' in op
 # records
 assert "PruneMarks();" in body("static void SaveMarks(")
@@ -119,7 +119,7 @@ assert "[위치 확인]" not in main and "위치 확인]" not in manual.split(" 
 assert "missing[k] ? MF_GRAYED" in main                      # 옮겨지거나 지워진 최근 파일은 회색
 assert "if (c == L'&') o += L\"&&\";" in main               # 메뉴 제목의 & 를 그대로 표시
 assert "ch = L'+'" not in main
-assert main.count("SwallowMenuReclick((HWND)lp)") == 6       # 목차·책갈피·자동 넘김·스크롤 빠르기·최근·테마 단추 다시 누르면 닫힘
+assert main.count("SwallowMenuReclick((HWND)lp)") == 7       # 목차·책갈피·자동 넘김·스크롤 빠르기·읽는 빠르기·최근·테마 단추 다시 누르면 닫힘
 assert "TrackPopupMenu(m, flags | TPM_RETURNCMD" in main
 assert "RpPlaceCenter(rw)" in search and "if (g_rpWnd) RpPlaceCenter(g_rpWnd)" in main
 assert "id == ID_RP_NEXT || id == ID_RL_OK" not in main      # [찾기] 단추는 색 채움 없음
@@ -226,7 +226,7 @@ before = before.replace(b"static std::u32string TidyProcessBase(", b"std::u32str
 actual = hashlib.sha1(b"blob " + str(len(before)).encode() + b"\0" + before).hexdigest()
 # Reviewed core also protects distinct vertical box-drawing rows.
 # The local source-layout and symbol-row tests verify these changes.
-assert actual == "9b7f57f04074b9cef45b985310e0e725f6c1bed3", actual  # v2.9.3: 따옴표 세는 방법만 바꿈(결과 같음) (v2.9.2: 낱말 단위로 넘긴 좁은 글 판별 (v2.9.1: 들여쓰기 문단 판단을 줄 둘레로 (v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔)))
+assert actual == "931f0e8132f50f64c75d1d4e2b56a12c3a61dee2", actual  # v2.11.0: 태그 줄 판별과 연결 막기 (v2.9.3: 따옴표 세는 방법만 바꿈(결과 같음) (v2.9.2: 낱말 단위로 넘긴 좁은 글 판별 (v2.9.1: 들여쓰기 문단 판단을 줄 둘레로 (v2.8.3: 빠른 글자 판별·글자 종류 경계 문장 나눔)))
 assert b"std::vector<char> localSentenceLine(n,0)" in before
 assert b"(blockStyle && !longBlock[i]) || localSentenceLine[i]" in before
 assert b"fixDetachedWrappers(inRaw,perm)" in extra
@@ -559,7 +559,7 @@ assert (root / ".github/release-notes/v2.8.1.md").exists()
 # v2.8.2 production mode: one checkbox, no selectable Smart path. The old
 # key in an existing INI is ignored; normal options and engine are untouched.
 assert (root / ".github/release-notes/v2.8.2.md").exists()
-assert 'VALUE "FileVersion", "2.10.0"' in rc
+assert 'VALUE "FileVersion", "2.11.0"' in rc
 assert '[2.8.2 — 파괴된 문단 복구' in manual
 routing=main[main.index("static paragraph_restore::Mode ReadRestoreMode()"):main.index("static void UpdateRestoreControls()")]
 assert "Mode::Off" in routing and "return paragraph_restore::Mode::Full;" in routing
@@ -569,8 +569,8 @@ assert 'MkCheck(ID_RESTORE, L"파괴된 문단 복구", false)' in main
 assert "put(g_chkRestore,cx," in main
 assert adapter.count("finalizeParagraphAuthority(part,")==2
 assert "preserveIndependentParagraphWitnesses(part,r," in adapter
-for path,expected in (("src/engine.cpp","4b5c843a68d4d7120576faa09c2a19a77077c83b"),
-                      ("src/engine.h","ede16196150f9f95b0675c98366d81922ea2edf8")):
+for path,expected in (("src/engine.cpp","778ba638db3c4fd6fa05bb99417bdb4321c79ef3"),
+                      ("src/engine.h","4706a49c250213b09b0f7ae2eabc9bef1e410af1")):
     assert subprocess.check_output(["git","hash-object",path],cwd=root,text=True).strip()==expected, path
 print("v2.8.2 unified recovery routing, ordinary-engine identity and final paragraph authority: PASS")
 
@@ -614,3 +614,14 @@ print("v2.9.3 colour sets, option cards, linear long lines and batch newline han
 # v2.10.0: 자동 스크롤 (읽기 모드)
 assert (root / ".github/release-notes/v2.10.0.md").exists() and "[2.10.0 — 자동 스크롤]" in manual
 print("v2.10.0 auto scroll: PASS")
+
+# v2.11.0: 태그 줄, 소리 내어 읽기
+assert (root / ".github/release-notes/v2.11.0.md").exists() and "[2.11.0 — 소리 내어 읽기와 태그 줄 정리]" in manual
+assert "bool isTagLine(const S& t)" in engine and "tagWall=!tagMore&&(lines[i].tag||lines[i-1].tag)" in engine
+assert "if(opt.joinMode!=1&&opt.splitMode!=2)TidyTagGaps(out,outMap);" in engine and "TidyTagGaps(r.text" in adapter
+tts = (root / "src/tts.inc").read_text(encoding="utf-8")
+assert main.index('#include "search_replace.inc"') < main.index('#include "tts.inc"') and "tts" not in engine.lower()  # 정리 엔진은 음성을 모름
+assert main.index("return TtsWorkerMain();") < main.index("if (HandOffToRunning()) return 0;")
+assert all(len(h) == 64 for h in re.findall(r'"([0-9a-f]{64})"', tts)) and len(re.findall(r'"([0-9a-f]{64})"', tts)) == 4  # 받는 파일 2개·DLL 2개 확인값
+assert "L\"http://" not in tts and tts.count("L\"https://") == 2 and "WINHTTP_FLAG_SECURE" in tts
+print("v2.11.0 tag lines and reading aloud: PASS")

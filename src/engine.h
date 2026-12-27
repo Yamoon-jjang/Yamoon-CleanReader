@@ -77,3 +77,5 @@ TidyBoundaryEvidence TidyCollectBoundaryEvidence(const std::u32string& s);
 size_t TidyMixedBreaks(const std::u32string& s);  // 불규칙하게 끊긴 문장의 이음 자리 수 (복구 모드의 판단용)
 std::u32string TidyProcess(const std::u32string& in, const TidyOptions& opt, TidyReport* rep,
                            std::vector<int>* outMap = nullptr);
+// 태그 줄("태그 : …") 아래에 본문이 바로 이어지면 빈 줄 하나를 넣음 (정리와 복구가 함께 씀)
+void TidyTagGaps(std::u32string& text, std::vector<int>* map);

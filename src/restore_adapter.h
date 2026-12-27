@@ -285,6 +285,7 @@ inline std::u32string RestoreDocument(const std::u32string& text, const std::vec
         const U part=text.substr(a,b-a);
         auto r=RestoreSection(part,restore?mode:Mode::Off,map!=nullptr);
         bool seen=false;int gap=0;for(auto c:r.text){if(c==U'\n'){++gap;continue;}if(ws(c))continue;if(!seen||gap)++sum.paragraphs;seen=true;gap=0;}
+        if(restore&&!r.stats.rejected&&mode!=Mode::Off)TidyTagGaps(r.text,map?&r.map:nullptr);
         out+=r.text;
         if(map)for(int i:r.map)map->push_back(i+int(a));
         sum.edits+=r.stats.edits;sum.joined+=r.stats.joined;
