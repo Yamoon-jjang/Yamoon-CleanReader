@@ -8298,7 +8298,7 @@ static LRESULT CALLBACK AboutProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         };
         para(L"흐트러진 텍스트 파일(EPUB 전자책 포함)의 문단을 읽기 좋게 정리하는 프로그램입니다. "
              L"옛 모바일용 고정폭 글, 한 줄로 이어진 글, 쓸데없이 많은 줄바꿈, "
-             L"공백·문장부호·특수문자 문제를 자동으로 찾아 정리하고, 정리한 글은 읽기 모드에서 편하게 읽을 수 있습니다.", g_uiFont, col::text, S(16));
+             L"공백·문장부호·특수문자 문제를 자동으로 찾아 정리하고, 정리한 글은 읽기 모드에서 편하게 읽거나 AI 음성으로 듣고, mp3로 저장할 수 있습니다.", g_uiFont, col::text, S(16));
         // 제작 정보 (라벨 / 값)
         auto kv = [&](const wchar_t* k, const wstring& v) {
             RECT kr = {lx, y, lx + S(72), y + S(22)};
