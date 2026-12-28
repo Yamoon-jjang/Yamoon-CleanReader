@@ -139,19 +139,50 @@ static struct TsvJob {
     int speed = 100, sid = 0; bool mp3 = true;
     wstring err, last; DWORD t0 = 0;
     HANDLE th = nullptr;
-    CRITICAL_SECTION cs; bool csOk = false; HANDLE job = nullptr;  // 취소할 때 바로 끝낼 음성 프로세스
+    CRITICAL_SECTION cs; bool csOk = false; HANDLE job[4] = {};  // 취소할 때 바로 끝낼 음성 프로세스들
 } g_ts;
-static void TsvProcEnd(TtsProc& p) {
-    EnterCriticalSection(&g_ts.cs); g_ts.job = nullptr; LeaveCriticalSection(&g_ts.cs);
+// 문장을 몇 개씩 동시에 만들지: 이 PC의 코어 수와 남은 메모리로 정함 (한 개에 메모리 약 400MB)
+struct TsvPlan { int jobs = 1, threads = 1; double power = 1; };  // power: 한 스레드로 한 문장씩 만들 때를 1로 본 속도 어림
+static TsvPlan TsvPlanFor(int cores, long long freeMb) {
+    static const double gain[5] = {0, 1, 1.7, 2.2, 2.6};  // 한 문장에 스레드를 늘려 얻는 속도 (늘릴수록 효과가 줄어듦)
+    TsvPlan best;
+    const long long room = std::max(1LL, std::min(4LL, (freeMb - 800) / 450));
+    for (int j = 1; j <= room && j <= std::max(1, cores); ++j) {
+        const int t = std::max(1, std::min(4, cores / j));
+        if (j * gain[t] > best.power + 0.01) { best.jobs = j; best.threads = t; best.power = j * gain[t]; }
+    }
+    return best;
+}
+static TsvPlan TsvPlanNow() {
+    int cores = 0;
+    DWORD len = 0;
+    GetLogicalProcessorInformation(nullptr, &len);
+    std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> v(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) + 1);
+    len = (DWORD)(v.size() * sizeof(v[0]));
+    if (GetLogicalProcessorInformation(v.data(), &len)) for (size_t i = 0; i < len / sizeof(v[0]); ++i) if (v[i].Relationship == RelationProcessorCore) ++cores;
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    if (cores <= 0) cores = std::max(1, (int)si.dwNumberOfProcessors / 2);
+    MEMORYSTATUSEX m = {sizeof(m)};
+    const long long mb = GlobalMemoryStatusEx(&m) ? (long long)(m.ullAvailPhys >> 20) : 0;
+#ifdef TTS_TEST
+    wchar_t e[16]; if (GetEnvironmentVariableW(L"YCR_JOBS", e, 16)) { TsvPlan p; p.jobs = std::max(1, std::min(4, _wtoi(e))); p.threads = std::max(1, std::min(4, cores / p.jobs)); return p; }
+#endif
+    return TsvPlanFor(cores, mb);
+}
+static void TsvProcEnd(TtsProc& p, int k) {
+    EnterCriticalSection(&g_ts.cs); g_ts.job[k] = nullptr; LeaveCriticalSection(&g_ts.cs);
     if (p.in) CloseHandle(p.in);
     if (p.out) CloseHandle(p.out);
     if (p.job) CloseHandle(p.job);
     if (p.proc) { if (!p.job) TerminateProcess(p.proc, 0); CloseHandle(p.proc); }
     p = TtsProc();
 }
-static int TsvProcStart(TtsProc& p) {  // 0 됨, 2 음성 파일이 달라짐, 그 밖 실패
-    if (!TtsSpawn(p)) return 9;
-    EnterCriticalSection(&g_ts.cs); g_ts.job = p.job; LeaveCriticalSection(&g_ts.cs);
+static int TsvProcStart(TtsProc& p, int k, int threads) {  // 0 됨, 2 음성 파일이 달라짐, 그 밖 실패
+    EnterCriticalSection(&g_ts.cs);  // 한 번에 하나씩 켬: 물려주는 통로가 다른 음성 프로세스로 새지 않게
+    const bool ok = !g_ts.cancel && TtsSpawn(p, threads);
+    if (ok) g_ts.job[k] = p.job;
+    LeaveCriticalSection(&g_ts.cs);
+    if (!ok) return 9;
     TtsAns r;
     if (!TtsReadAll(p.out, &r, sizeof(r)) || r.magic != kTtsMagic) return 9;
     return r.samples < 0 ? (r.rate ? r.rate : 9) : 0;
@@ -168,68 +199,151 @@ static bool TsvSay(TtsProc& p, DWORD id, const tts_text::Seg& s, std::vector<sho
     if (r.samples > 0) { pcm.resize((size_t)r.samples); if (!TtsReadAll(p.out, pcm.data(), (DWORD)r.samples * 2)) return false; }
     return true;
 }
+// 여러 문장을 동시에 만들고, 파일에는 글 차례대로 씀
+struct TsvItem { tts_text::Seg s; size_t file = 0, done = 0; std::vector<short> pcm; int rate = 0; bool ok = false; };
+struct TsvPool {
+    CRITICAL_SECTION cs; CONDITION_VARIABLE cv;
+    std::deque<std::shared_ptr<TsvItem>> todo;
+    int alive = 0, threads = 1, why = 9; bool quit = false; std::atomic<DWORD> id{0};
+};
+struct TsvHand { TsvPool* pool; int k; };
+static DWORD WINAPI TsvMaker(LPVOID arg) {  // 음성 프로세스 하나를 맡아 문장을 만듦
+    const TsvHand h = *(TsvHand*)arg;
+    TsvPool& P = *h.pool;
+    TtsProc p;
+    int st = TsvProcStart(p, h.k, P.threads), bad = 0;
+    while (!st) {
+        std::shared_ptr<TsvItem> it;
+        EnterCriticalSection(&P.cs);
+        while (P.todo.empty() && !P.quit) SleepConditionVariableCS(&P.cv, &P.cs, INFINITE);
+        if (!P.quit) { it = P.todo.front(); P.todo.pop_front(); }
+        LeaveCriticalSection(&P.cs);
+        if (!it) break;
+        std::vector<short> pcm; int rate = 0;
+        bool ok = TsvSay(p, ++P.id, it->s, pcm, rate);
+        while (!ok && !g_ts.cancel && !st) {  // 갑자기 끝나면 다시 켜서 그 문장부터
+            TsvProcEnd(p, h.k);
+            st = ++bad > 3 ? 8 : TsvProcStart(p, h.k, P.threads);
+            if (!st) ok = TsvSay(p, ++P.id, it->s, pcm, rate);
+        }
+        EnterCriticalSection(&P.cs);
+        if (ok) { it->pcm = std::move(pcm); it->rate = rate; it->ok = true; }
+        else P.todo.push_front(it);  // 이 프로세스를 못 쓰게 됨: 남은 쪽이 맡음
+        LeaveCriticalSection(&P.cs);
+        WakeAllConditionVariable(&P.cv);
+        if (!ok) break;
+    }
+    TsvProcEnd(p, h.k);
+    EnterCriticalSection(&P.cs);
+    --P.alive; if (st) P.why = st;
+    LeaveCriticalSection(&P.cs);
+    WakeAllConditionVariable(&P.cv);
+    return 0;
+}
 static DWORD WINAPI TsvThread(LPVOID) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);  // 만드는 동안 절전으로 멈추지 않게 (화면은 꺼져도 됨)
-    TtsProc p;
     wstring err;
-    auto why = [](int w) { return wstring(w == 2 ? L"내려받아 둔 AI 음성 파일이 없거나 달라졌습니다. 스피커 옆 ▾에서 [음성 파일 지우기]를 한 뒤 다시 받아 주세요." : L"AI 음성을 켜지 못했습니다. 남은 메모리가 1GB 이상인지 확인해 주세요."); };
-    int st = TsvProcStart(p);
-    if (st) err = why(st);
     const wchar_t* diskMsg = L"음성 파일을 쓰지 못했습니다. 디스크에 남은 자리와 저장할 폴더를 확인해 주세요.";
-    DWORD id = 0; int bad = 0;
-    size_t passed = 0;
-    for (size_t k = 0; k < g_ts.files.size() && err.empty() && !g_ts.cancel; ++k) {
-        g_ts.file = (int)k;
-        const TsvFile& F = g_ts.files[k];
-        const wstring ext = F.path.substr(F.path.size() - 4), tmp = F.path.substr(0, F.path.size() - 4) + L".저장중" + ext;
-        TsvOut o; bool open = false;
-        for (size_t a = F.a; a < F.b && err.empty() && !g_ts.cancel;) {
-            // 줄이 끝나는 곳까지 6000자 안팎씩 (문장 나누기는 줄 단위라 어디서 끊어도 결과가 같음)
+    TsvPool P;
+    InitializeCriticalSection(&P.cs); InitializeConditionVariable(&P.cv);
+    const TsvPlan plan = TsvPlanNow();
+    P.threads = plan.threads;
+    HANDLE th[4] = {}; TsvHand hand[4]; int made = 0;
+    for (int k = 0; k < plan.jobs; ++k) {
+        hand[k] = {&P, k};
+        EnterCriticalSection(&P.cs); ++P.alive; LeaveCriticalSection(&P.cs);
+        th[made] = CreateThread(nullptr, 0, TsvMaker, &hand[k], 0, nullptr);
+        if (th[made]) ++made; else { EnterCriticalSection(&P.cs); --P.alive; LeaveCriticalSection(&P.cs); }
+    }
+    // 다음 문장: 줄이 끝나는 곳까지 6000자 안팎씩 나눔 (문장 나누기는 줄 단위라 어디서 끊어도 결과가 같음)
+    size_t fi = 0, at = g_ts.files.empty() ? 0 : g_ts.files[0].a, passed = 0;
+    std::deque<std::shared_ptr<TsvItem>> ready;
+    auto next = [&]() -> std::shared_ptr<TsvItem> {
+        while (ready.empty() && fi < g_ts.files.size() && !g_ts.cancel) {
+            const TsvFile& F = g_ts.files[fi];
+            if (at >= F.b) { passed += F.b - F.a; if (++fi < g_ts.files.size()) at = g_ts.files[fi].a; continue; }
+            const size_t a = at;
             size_t e = std::min(F.b, a + 6000);
             if (e < F.b) { size_t q = g_ts.t.rfind(U'\n', e); if (q != U32::npos && q >= a) e = q + 1; else { q = g_ts.t.find(U'\n', e); e = q == U32::npos ? F.b : std::min(F.b, q + 1); } }
-            U32 part(g_ts.t, a, e - a);
             std::vector<size_t> sk;
             for (auto i = std::lower_bound(g_ts.skip.begin(), g_ts.skip.end(), a); i != g_ts.skip.end() && *i < e; ++i) sk.push_back(*i - a);
-            for (auto& s : tts_text::Segments(part, g_ts.dict, sk)) {
-                std::vector<short> pcm; int rate = 0;
-                while (!g_ts.cancel && !TsvSay(p, ++id, s, pcm, rate)) {  // 갑자기 끝나면 다시 켜서 그 문장부터
-                    if (g_ts.cancel) break;
-                    TsvProcEnd(p);
-                    if (++bad > 3) { err = L"AI 음성이 자꾸 멈춰 저장을 끝내지 못했습니다."; break; }
-                    if ((st = TsvProcStart(p)) != 0) { err = why(st); break; }
-                }
-                if (g_ts.cancel || !err.empty()) break;
-                g_ts.done = passed + (a - F.a) + s.b;
-                if (pcm.empty()) continue;  // 만들지 못한 문장은 건너뜀 (듣기와 같음)
-                if (rate != kTsvRate) { err = L"이 음성은 저장할 수 없는 형식입니다."; break; }
-                TtsFinish(pcm, rate, s.pause, g_ts.speed);
-                if (!open) { if (!o.Open(tmp, g_ts.mp3)) { err = diskMsg; break; } open = true; }
-                if (!o.Write(pcm)) { err = diskMsg; break; }
-                g_ts.ms = g_ts.ms + (long long)pcm.size() * 1000 / rate;
+            for (auto& s : tts_text::Segments(U32(g_ts.t, a, e - a), g_ts.dict, sk)) {
+                auto it = std::make_shared<TsvItem>();
+                it->file = fi; it->done = passed + (a - F.a) + s.b; it->s = std::move(s);
+                ready.push_back(std::move(it));
             }
-            a = e;
+            at = e;
         }
-        const bool whole = err.empty() && !g_ts.cancel;
-        if (open) {
-            bool ok = o.Close(whole);
-            if (whole && ok) {
-                bool moved = false;
-                for (int q = 0; q < 12 && !(moved = MoveFileExW(tmp.c_str(), F.path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0); ++q) Sleep(250);  // 백신이 잠깐 잡고 있을 수 있음
-                if (moved) { ++g_ts.saved; g_ts.last = F.path; }
-                else err = L"파일을 마무리하지 못했습니다. 같은 이름의 파일이 재생 중이면 닫고 다시 해 주세요.\n" + F.path;
-            } else if (whole) err = diskMsg;
-        }
+        if (ready.empty()) return nullptr;
+        auto r = ready.front(); ready.pop_front();
+        return r;
+    };
+    TsvOut o; bool open = false; size_t cur = 0; wstring tmp;
+    auto finish = [&](bool whole) {  // 쓰던 파일을 마무리 (whole이 거짓이면 지움)
+        if (!open) return;
+        open = false;
+        const wstring& path = g_ts.files[cur].path;
+        const bool ok = o.Close(whole);
+        if (whole && ok) {
+            bool moved = false;
+            for (int q = 0; q < 12 && !(moved = MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0); ++q) Sleep(250);  // 백신이 잠깐 잡고 있을 수 있음
+            if (moved) { ++g_ts.saved; g_ts.last = path; }
+            else err = L"파일을 마무리하지 못했습니다. 같은 이름의 파일이 재생 중이면 닫고 다시 해 주세요.\n" + path;
+        } else if (whole) err = diskMsg;
         DeleteFileW(tmp.c_str());
-        passed += F.b - F.a;
-        if (whole) g_ts.done = passed;
+    };
+    std::deque<std::shared_ptr<TsvItem>> line;  // 차례를 기다리는 문장
+    for (bool end = false; err.empty() && !g_ts.cancel;) {
+        while (!end && line.size() < (size_t)plan.jobs * 3) {
+            auto it = next();
+            if (!it) { end = true; break; }
+            line.push_back(it);
+            EnterCriticalSection(&P.cs); P.todo.push_back(it); LeaveCriticalSection(&P.cs);
+            WakeConditionVariable(&P.cv);
+        }
+        if (line.empty()) break;
+        auto it = line.front(); line.pop_front();
+        EnterCriticalSection(&P.cs);
+        while (!it->ok && P.alive > 0 && !g_ts.cancel) SleepConditionVariableCS(&P.cv, &P.cs, 500);
+        const bool ok = it->ok; const int why = P.why;
+        LeaveCriticalSection(&P.cs);
+        if (g_ts.cancel) break;
+        if (!ok) {
+            err = why == 2 ? L"내려받아 둔 AI 음성 파일이 없거나 달라졌습니다. 스피커 옆 ▾에서 [음성 파일 지우기]를 한 뒤 다시 받아 주세요."
+                : why == 8 ? L"AI 음성이 자꾸 멈춰 저장을 끝내지 못했습니다." : L"AI 음성을 켜지 못했습니다. 남은 메모리가 1GB 이상인지 확인해 주세요.";
+            break;
+        }
+        if (it->file != cur) { finish(true); if (!err.empty()) break; cur = it->file; }
+        g_ts.file = (int)cur;
+        g_ts.done = it->done;
+        if (it->pcm.empty()) continue;  // 만들지 못한 문장은 건너뜀 (듣기와 같음)
+        if (it->rate != kTsvRate) { err = L"이 음성은 저장할 수 없는 형식입니다."; break; }
+        TtsFinish(it->pcm, it->rate, it->s.pause, g_ts.speed);
+        if (!open) {
+            const wstring& path = g_ts.files[cur].path;
+            tmp = path.substr(0, path.size() - 4) + L".저장중" + path.substr(path.size() - 4);
+            if (!o.Open(tmp, g_ts.mp3)) { o.Close(false); DeleteFileW(tmp.c_str()); err = diskMsg; break; }
+            open = true;
+        }
+        if (!o.Write(it->pcm)) { err = diskMsg; break; }
+        g_ts.ms = g_ts.ms + (long long)it->pcm.size() * 1000 / it->rate;
     }
-    TsvProcEnd(p);
-    if (err.empty() && !g_ts.cancel && !g_ts.saved) err = L"고른 부분에 이 음성이 읽을 수 있는 글이 없습니다. (중국어는 읽지 못합니다)";
+    finish(err.empty() && !g_ts.cancel);
+    EnterCriticalSection(&P.cs); P.quit = true; P.todo.clear(); LeaveCriticalSection(&P.cs);
+    WakeAllConditionVariable(&P.cv);
+    if (!err.empty()) {  // 만들던 문장을 기다리지 않음
+        EnterCriticalSection(&g_ts.cs); for (HANDLE j : g_ts.job) if (j) TerminateJobObject(j, 0); g_ts.cancel = 2; LeaveCriticalSection(&g_ts.cs);
+    }
+    if (made) WaitForMultipleObjects((DWORD)made, th, TRUE, INFINITE);
+    for (int k = 0; k < made; ++k) CloseHandle(th[k]);
+    DeleteCriticalSection(&P.cs);
+    const bool cancelled = g_ts.cancel == 1;
+    if (err.empty() && !cancelled && !g_ts.saved) err = L"고른 부분에 이 음성이 읽을 수 있는 글이 없습니다. (중국어는 읽지 못합니다)";
     g_ts.err = err;
     SetThreadExecutionState(ES_CONTINUOUS);
     CoUninitialize();
-    g_ts.state = g_ts.cancel ? 5 : err.empty() ? 3 : 4;
+    g_ts.state = cancelled ? 5 : err.empty() ? 3 : 4;
     return 0;
 }
 static bool TsvBegin() {  // g_ts의 글·파일·설정을 채운 뒤에 부름
@@ -245,7 +359,7 @@ static bool TsvBegin() {  // g_ts의 글·파일·설정을 채운 뒤에 부름
 static void TsvCancel() {
     g_ts.cancel = 1;
     EnterCriticalSection(&g_ts.cs);
-    if (g_ts.job) TerminateJobObject(g_ts.job, 0);
+    for (HANDLE j : g_ts.job) if (j) TerminateJobObject(j, 0);
     LeaveCriticalSection(&g_ts.cs);
 }
 static void TsvAbort() {  // 프로그램을 닫을 때: 덜 된 파일을 지우고 끝날 때까지 잠깐 기다림
@@ -355,10 +469,11 @@ static void TsvAsk(TsvText& v, size_t a, size_t b, const wstring& what, bool can
         byChap = cut.size() > 1;
         if (!byChap) { cut.clear(); if (sec > 5400) cut = tts_parts::ByLength(v.t, a, b, (size_t)(3600 * 5.0 * speed / 100)); }
     }
-    const int made = std::max(50, std::min(5000, IniGet(L"ttsmake", 400)));  // 이 PC에서 1초에 만드는 소리 길이(1/100초). 저장할 때마다 재어 둠
+    const TsvPlan plan = TsvPlanNow();
+    const int made = std::max(50, std::min(9000, IniGet(L"ttsmake2", (int)(180 * plan.power))));  // 이 PC에서 1초에 만드는 소리 길이(1/100초). 저장할 때마다 재어 둠
     wstring body = L"  · 범위: " + what + L"\n  · 목소리: " + (TtsMale() ? L"남성" : L"여성") + L",  빠르기 " + TtsSpeedText(speed) + L"   (스피커 옆 ▾에서 바꿀 수 있습니다)\n"
                    L"  · 소리 길이: " + TsvDur(sec) + L"   (" + TsvSizeText(sec * (mp3 ? kTsvBytes : kTsvRate * 2)) + L")\n"
-                   L"  · 만드는 시간: " + TsvDur(sec * 100 / made) + L"   (PC에 따라 다릅니다)\n\n"
+                   L"  · 만드는 시간: " + TsvDur(sec * 100 / made) + (plan.jobs > 1 ? L"   (이 PC에 맞춰 " + std::to_wstring(plan.jobs) + L"문장씩 동시에 만듭니다)" : wstring(L"   (PC에 따라 다릅니다)")) + L"\n\n"
                    L"저장하는 동안에도 글을 읽거나 정리할 수 있습니다. 소리 내어 읽기는 저장이 끝난 뒤에 쓸 수 있습니다.";
     if (!mp3) body += L"\n\n이 PC의 Windows에는 mp3를 만드는 기능이 없어 wav 파일로 저장합니다. 크기가 mp3의 약 11배입니다.";
     wstring r1 = byChap ? L"회차마다 파일을 나누어 저장 (" + std::to_wstring(cut.size()) + L"개)" : L"약 1시간 길이로 나누어 저장 (" + std::to_wstring(cut.size()) + L"개)";
@@ -462,7 +577,7 @@ static void TsvTick() {
     g_ttsSv = -1; g_ts.state = 0;
     mine.clear(); other.clear();
     const DWORD el = now - g_ts.t0; const long long ms = g_ts.ms;
-    if (st == 3 && ms > 20000 && el > 5000) IniSet(L"ttsmake", (int)std::max<long long>(50, std::min<long long>(5000, ms * 100 / el)));
+    if (st == 3 && ms > 20000 && el > 5000) IniSet(L"ttsmake2", (int)std::max<long long>(50, std::min<long long>(9000, ms * 100 / el)));
     U32().swap(g_ts.t); g_ts.skip.clear();
     TtsButtons();
     const int n = g_ts.saved;
@@ -488,7 +603,9 @@ static int TsvSelfTest() {  // 창 없이: 두 회차를 나누어, 그리고 �
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const bool mp3 = TsvMp3Ok();
     const wstring ext = mp3 ? L".mp3" : L".wav";
-    const U32 t = U"제1화 검은 탑\n\n그는 낡은 문을 열고 천천히 안으로 걸어 들어갔다. 대답은 돌아오지 않았다.\n\n제2화 하얀 밤\n\n\"그게…… 사실은…….\"\n그녀는 말끝을 흐렸다. 오후 12:30이었다.\n";
+    U32 one = U"그는 낡은 문을 열고 천천히 안으로 걸어 들어갔다. 대답은 돌아오지 않았다.\n\n", two = U"\"그게…… 사실은…….\"\n그녀는 말끝을 흐렸다. 오후 12:30이었다.\n";
+    U32 t = U"제1화 검은 탑\n\n"; for (int i = 0; i < 6; ++i) t += one;
+    t += U"제2화 하얀 밤\n\n"; for (int i = 0; i < 6; ++i) t += two;
     auto parts = tts_parts::Chapters(t, {0, t.find(U"제2화")});
     for (int round = 0; round < 2; ++round) {
         g_ts.t = t; g_ts.speed = 100; g_ts.sid = round ? 8 : 0; g_ts.mp3 = mp3; g_ts.files.clear();

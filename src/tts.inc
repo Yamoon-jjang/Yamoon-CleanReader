@@ -119,7 +119,9 @@ static int TtsWorkerMain() {
     c.model.supertonic.tts_json = "tts.json";
     c.model.supertonic.unicode_indexer = "unicode_indexer.bin";
     c.model.supertonic.voice_style = "voice.bin";
-    c.model.num_threads = std::max(1, std::min(4, (int)si.dwNumberOfProcessors / 2));
+    const wchar_t* na = wcsstr(GetCommandLineW(), L" --tts-worker ");
+    const int nt = na ? _wtoi(na + 14) : 0;
+    c.model.num_threads = nt > 0 ? std::min(nt, 8) : std::max(1, std::min(4, (int)si.dwNumberOfProcessors / 2));
     c.model.provider = "cpu";
     const SherpaOnnxOfflineTts* tts = create(&c);
     if (!tts) return fail(4);
@@ -176,7 +178,7 @@ static DWORD WINAPI TtsReadThread(LPVOID p) {
     return 0;
 }
 struct TtsProc { HANDLE proc = nullptr, in = nullptr, out = nullptr, job = nullptr; };
-static bool TtsSpawn(TtsProc& p);
+static bool TtsSpawn(TtsProc& p, int threads = 0);
 static void TtsWorkerStop() {
     if (g_tw.in) CloseHandle(g_tw.in);          // 입력이 닫히면 스스로 끝남
     if (g_tw.job) CloseHandle(g_tw.job);        // 만드는 중이어도 바로 끝나게
@@ -197,7 +199,7 @@ static bool TtsWorkerStart() {
     return true;
 }
 // 음성 프로세스를 켬 (듣기와 음성 파일 저장이 함께 씀)
-static bool TtsSpawn(TtsProc& p) {
+static bool TtsSpawn(TtsProc& p, int threads) {  // threads: 쓸 CPU 스레드 수 (0 = 알아서)
     SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
     HANDLE ir = nullptr, iw = nullptr, or_ = nullptr, ow = nullptr;
     if (!CreatePipe(&ir, &iw, &sa, 1 << 16)) return false;
@@ -207,6 +209,7 @@ static bool TtsSpawn(TtsProc& p) {
     wchar_t exe[MAX_PATH * 2];
     DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH * 2);
     wstring cmd = L"\"" + wstring(exe, n) + L"\" --tts-worker";
+    if (threads > 0) cmd += L" " + std::to_wstring(threads);
     STARTUPINFOW si = {sizeof(si)};
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = ir; si.hStdOutput = ow; si.hStdError = nullptr;
