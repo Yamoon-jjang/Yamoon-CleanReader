@@ -538,7 +538,7 @@ static void TtsOnMsg(TtsMsg* raw) {
         AutoStop(why == 2 ? L"음성 파일이 없거나 달라졌습니다. 스피커 단추를 눌러 다시 받아 주세요." : L"AI 음성을 켜지 못했습니다.");
         if (why == 2) TtsRemoveDir(TtsDir());
         else MessageBoxW(g_hwnd, L"AI 음성을 켜지 못했습니다.\n\nWindows 10 이상(64비트)이고 남은 메모리가 1GB 이상인지 확인해 주세요.\n"
-                         L"백신이 막았을 수도 있습니다. 계속 안 되면 스피커 옆 ▾에서 [음성 파일 지우기]를 한 뒤 다시 받아 보세요.\n\n다른 기능은 그대로 쓸 수 있습니다.", L"소리 내어 읽기", MB_ICONINFORMATION);
+                         L"백신이 막았을 수도 있습니다. 계속 안 되면 스피커 옆 ▾에서 [AI 음성 지우기]를 한 뒤 다시 받아 보세요.\n\n다른 기능은 그대로 쓸 수 있습니다.", L"소리 내어 읽기", MB_ICONINFORMATION);
         return;
     }
     if (m->id == 0) { g_tw.ready = true; return; }
@@ -887,8 +887,8 @@ static void ShowTtsMenu(HWND anchor, HWND btn) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     }
     if (g_ttsOn) AppendMenuW(m, MF_STRING, mStop, L"읽기 끝내기\tEsc");
-    if (inst) { AppendMenuW(m, MF_STRING, mFolder, L"음성 폴더 열기"); AppendMenuW(m, MF_STRING | (g_ttsSv >= 0 ? MF_GRAYED : 0), mRemove, L"음성 파일 지우기…"); }
-    else AppendMenuW(m, MF_STRING | (g_ttsDl >= 0 ? MF_GRAYED : 0), mGet, g_ttsDl >= 0 ? L"음성 파일 내려받는 중…" : L"음성 파일 내려받기…");
+    if (inst) { AppendMenuW(m, MF_STRING, mFolder, L"AI 음성 폴더 열기"); AppendMenuW(m, MF_STRING | (g_ttsSv >= 0 ? MF_GRAYED : 0), mRemove, L"AI 음성 지우기…"); }
+    else AppendMenuW(m, MF_STRING | (g_ttsDl >= 0 ? MF_GRAYED : 0), mGet, g_ttsDl >= 0 ? L"AI 음성 내려받는 중…" : L"AI 음성 내려받기…");
     RECT r; GetWindowRect(anchor, &r);
     int cmd = TrackBtnMenu(m, btn, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom);
     DestroyMenu(m);
@@ -905,7 +905,7 @@ static void ShowTtsMenu(HWND anchor, HWND btn) {
     else if (cmd == mSaveStop) TsvAskCancel();
     else if (cmd >= mSaveSel && cmd <= mSaveAll) TsvMenu(cmd - mSaveSel);
     else if (cmd == mFolder) ShellExecuteW(g_hwnd, L"open", TtsDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    else if (cmd == mRemove && MessageBoxW(g_hwnd, L"AI 음성 파일(약 170MB)을 지울까요?\n소리 내어 읽기를 다시 쓰려면 새로 받아야 합니다.", L"소리 내어 읽기", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+    else if (cmd == mRemove && MessageBoxW(g_hwnd, L"AI 음성 파일(약 170MB)을 지울까요?\n소리 내어 읽기를 다시 쓰려면 새로 받아야 합니다.\n저장해 둔 mp3 파일은 지우지 않습니다.", L"소리 내어 읽기", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
         AutoStop(nullptr);
         HANDLE p = nullptr;
         if (g_tw.proc) DuplicateHandle(GetCurrentProcess(), g_tw.proc, GetCurrentProcess(), &p, SYNCHRONIZE, FALSE, 0);
