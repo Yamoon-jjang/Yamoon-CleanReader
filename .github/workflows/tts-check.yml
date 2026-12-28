@@ -1,0 +1,16 @@
+name: tts check (temporary)
+on: { push: { branches: [tmp-mp3-check] } }
+permissions: { contents: read }
+jobs:
+  t:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - shell: cmd
+        run: python tests/check_tts_windows.py
+      - if: always()
+        shell: pwsh
+        run: |
+          foreach ($n in 1,2) { $f = Get-ChildItem $env:TEMP -Recurse -Filter "*_$n.mp3" -ErrorAction SilentlyContinue | Select-Object -First 1
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { "B$n`:$_" } }
