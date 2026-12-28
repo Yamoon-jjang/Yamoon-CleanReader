@@ -83,7 +83,7 @@ enum {
     ID_TITLE,  // 회차 제목 (v2.5.8)
     ID_SETTINGS,  // 고급 설정 파일 열기 (v2.6.0)
     ID_RESTORE, // 문단 복구
-    TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8, TIMER_TTS = 9, TIMER_TTSDL = 10, TIMER_TTSIDLE = 11,
+    TIMER_SRC = 2, TIMER_SAVED = 3, TIMER_READ = 4, TIMER_CHG = 5, TIMER_AUTO = 6, TIMER_BUSY = 8, TIMER_TTS = 9, TIMER_TTSDL = 10, TIMER_TTSIDLE = 11, TIMER_TTSSAVE = 12,
     ID_AUTO_BASE = 29500,  // 자동 넘김 간격 메뉴 항목
     ID_SCR_BASE = 29600,   // 자동 스크롤 빠르기 메뉴 항목
     ID_TOC_BASE = 20000, ID_MARK_BASE = 24000, ID_RECENT_BASE = 28000  // 목차·책갈피 메뉴 항목
@@ -114,7 +114,7 @@ static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g
 static HWND g_chkRestore;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.11.0";
+static const wchar_t* kVersion = L"2.12.0";
 static const wchar_t* kDate = L"2026년 12월 26일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
@@ -240,6 +240,7 @@ static HWND g_btnEdit = nullptr;                                  // 읽기 모�
 static HWND g_btnTts, g_btnTtsSet;                              // 소리 내어 읽기 · 그 옆의 빠르기·목소리(▾) (도구줄, 전체 화면은 칸 머리)
 static int g_ttsOn = 0;                                         // 소리 내어 읽기: 0 꺼짐, 1 읽는 중, 2 잠시 멈춤, 3 준비 중
 static int g_ttsDl = -1;                                        // 음성 파일 내려받는 중 % (-1: 아님)
+static int g_ttsSv = -1;                                        // 음성 파일로 저장하는 중 % (-1: 아님) (v2.12.0)
 static HWND g_btnScroll, g_btnScrSet;                           // 자동 스크롤 · 그 옆의 빠르기 고르기(▾)
 static HWND g_btnAuto, g_btnVIndent, g_chkChg;                  // 자동 넘김 · 들여쓰기(보기) · 바뀐 곳 표시(정리 모드 원본 칸 머리)
 static int g_autoSec = 0;                                       // 자동 넘김 간격(초), 0 = 꺼짐
@@ -5931,7 +5932,7 @@ static void CreateUI() {
         AddTip(g_btnScroll, L"자동 스크롤", L"글이 천천히 위로");
         AddTip(g_btnScrSet, L"스크롤 빠르기");
         AddTip(g_btnTts, L"소리 내어 읽기", L"F5 · 읽는 중 문장을 클릭하면 거기부터");
-        AddTip(g_btnTtsSet, L"읽는 빠르기 · 목소리");
+        AddTip(g_btnTtsSet, L"빠르기 · 목소리 · mp3 저장");
         AddTip(g_btnEdit, L"수정 모드", L"켜면 글을 고칠 수 있음 · 끝내기 Esc");
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
@@ -6490,6 +6491,7 @@ static void Paint(HDC hdc) {
     wstring readMeta;
     if (g_reading) {
         if (g_ttsDl >= 0 && g_fullscreen) readMeta = L"AI 음성 내려받는 중 " + std::to_wstring(g_ttsDl) + L"%";
+        else if (g_ttsSv >= 0 && g_fullscreen) readMeta = L"음성 파일 저장 중 " + std::to_wstring(g_ttsSv) + L"%";
         else if (g_ttsOn) readMeta = L"문장 클릭: 거기부터   ·   Space: 잠시 멈춤/계속   ·   ←·→: 앞·뒤 문장   ·   Esc: 읽기 끝";
         else if (g_scrMs > 0) readMeta = L"클릭·Space: 잠시 멈춤/계속   ·   Esc: 자동 스크롤 끝";
         else readMeta = L"클릭·Space: 쪽 넘김   ·   Esc: " + wstring(g_fullscreen ? L"전체 화면 끝" : L"정리 모드");
@@ -6669,13 +6671,14 @@ static void DrawToolIcon(Graphics& g, int id, REAL ox, REAL oy, REAL u, COLORREF
     }
     case ID_TTS: {  // 스피커: 꺼짐 = 소리 물결, 읽는 중 = 멈춤 두 줄, 잠시 멈춤 = 재생 삼각형, 내려받는 중 = 아래쪽 막대
         PointF sp[] = {P(1.5f, 5.8f), P(4, 5.8f), P(7.6f, 2.6f), P(7.6f, 13.4f), P(4, 10.2f), P(1.5f, 10.2f)};
-        if (g_ttsDl >= 0) for (auto& q : sp) q.Y -= 1.6f * u;
+        const int job = g_ttsDl >= 0 ? g_ttsDl : g_ttsSv;  // 내려받는 중 · 음성 파일 저장 중
+        if (job >= 0) for (auto& q : sp) q.Y -= 1.6f * u;
         g.DrawPolygon(&pen, sp, 6);
-        if (g_ttsDl >= 0) {
+        if (job >= 0) {
             SolidBrush back(GC(col::border));
             g.FillRectangle(&back, ox + 1 * u, oy + 14 * u, 14 * u, 2 * u);
             SolidBrush bar(GC(col::accent));
-            g.FillRectangle(&bar, ox + 1 * u, oy + 14 * u, 14 * u * g_ttsDl / 100, 2 * u);
+            g.FillRectangle(&bar, ox + 1 * u, oy + 14 * u, 14 * u * job / 100, 2 * u);
         } else if (g_ttsOn == 1 || g_ttsOn == 3) {
             g.FillRectangle(&fg, ox + 10.2f * u, oy + 4 * u, 1.9f * u, 8 * u);
             g.FillRectangle(&fg, ox + 13.4f * u, oy + 4 * u, 1.9f * u, 8 * u);
@@ -8519,7 +8522,7 @@ static void ShowEditMenu(HWND ed, LPARAM lp) {
     AppendMenuW(m, MF_STRING | ((clip && !ro) ? 0 : MF_GRAYED), ID_M_PASTE, L"붙여넣기\tCtrl+V");
     AppendMenuW(m, MF_STRING, ID_M_SELALL, L"모두 선택\tCtrl+A");
     if (!src) AppendMenuW(m, MF_STRING | (g_text.empty() ? MF_GRAYED : 0), ID_REPLACE, L"찾기·바꾸기…\tCtrl+H");
-    if (!src && g_reading) AppendMenuW(m, MF_STRING | (g_text.empty() || g_readEdit || g_ttsDl >= 0 ? MF_GRAYED : 0), ID_TTS, L"여기부터 소리 내어 읽기");
+    if (!src && g_reading) AppendMenuW(m, MF_STRING | (g_text.empty() || g_readEdit || g_ttsDl >= 0 || g_ttsSv >= 0 ? MF_GRAYED : 0), ID_TTS, L"여기부터 소리 내어 읽기");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     if (src) AppendMenuW(m, MF_STRING | (clip ? 0 : MF_GRAYED), ID_PASTE, L"클립보드 글로 바꿔서 정리");
     else AppendMenuW(m, MF_STRING | (g_text.empty() ? MF_GRAYED : 0), ID_COPYALL, L"정리 결과 모두 복사");
@@ -8682,6 +8685,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == TIMER_BUSY) { BusyTick(); return 0; }  // 큰 글 정리 중 안내
         if (wp == TIMER_TTS) { TtsTick(); return 0; }    // 소리 내어 읽기
         if (wp == TIMER_TTSDL) { TtsDownTick(); return 0; }
+        if (wp == TIMER_TTSSAVE) { TsvTick(); return 0; }  // 음성 파일로 저장
         if (wp == TIMER_AUTO) { AutoTick(); return 0; }  // 자동 넘김 (읽기 모드)
         KillTimer(h, wp);
         if (wp == TIMER_TTSIDLE) { if (!g_ttsOn) TtsWorkerStop(); return 0; }  // 읽지 않은 지 2분: 음성 프로세스를 끔
@@ -8882,6 +8886,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (pop && pop != h) SetForegroundWindow(pop);
             return 0;
         }
+        if (!TsvConfirmClose()) return 0;  // 음성 파일로 저장하는 중
         if (!ConfirmLeave(L"닫음")) return 0;
         if (g_fullscreen) SetFullscreen(false);
         SaveReadPos();
@@ -8900,7 +8905,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return TRUE;
     case WM_ENDSESSION:
-        if (wp) { SaveReadPos(); SaveSettings(); }
+        if (wp) { SaveReadPos(); SaveSettings(); TsvAbort(); }
         return 0;
     case WM_APP_ENDSAVE:
         if (HasUnsavedEdits() &&
@@ -9093,6 +9098,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int nShow) {
         TtsSetupThread(nullptr);
         return g_td.state == 3 && TtsInstalled() ? 0 : 10 + g_td.state;
     }
+#endif
+#ifdef TTS_TEST
+    if (wcsstr(GetCommandLineW(), L"\" --tts-savetest")) return TsvSelfTest();  // 시험용 빌드: 창 없이 음성 파일로 저장해 봄
 #endif
     if (HandOffToRunning()) return 0;
     INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES};
