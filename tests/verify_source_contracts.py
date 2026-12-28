@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time checks for the current release (v2.12.0).
+"""Build-time checks for the current release (v2.12.1).
 
 Deliberately do not reimplement the document-cleanup logic here. We enforce
 source-module and version contracts, and compile/run the actual hit-index
@@ -23,9 +23,9 @@ assert search.count("RpHitFrom(") >= 5  # helper + consumers
 assert "static bool RpSearch(" not in main  # only one implementation
 assert "static bool RpSearch(" in search
 assert "void dialogueSep" not in head and "dialogueSep" not in head + main + search + engine
-assert 'kVersion = L"2.12.0"' in main
-assert "FILEVERSION 2,12,0,0" in rc and "PRODUCTVERSION 2,12,0,0" in rc and 'VALUE "ProductVersion", "2.12.0"' in rc
-assert "야문 클린리더 v2.12.0" in manual
+assert 'kVersion = L"2.12.1"' in main
+assert "FILEVERSION 2,12,1,0" in rc and "PRODUCTVERSION 2,12,1,0" in rc and 'VALUE "ProductVersion", "2.12.1"' in rc
+assert "야문 클린리더 v2.12.1" in manual
 assert "33. v2.6.3" in manual and manual.index("32. v2.6.2") < manual.index("33. v2.6.3")
 assert "32. v2.6.2" in manual and manual.index("31. v2.6.1") < manual.index("32. v2.6.2")
 assert "31. v2.6.1" in manual and manual.index("30. v2.6.0") < manual.index("31. v2.6.1")
@@ -559,7 +559,7 @@ assert (root / ".github/release-notes/v2.8.1.md").exists()
 # v2.8.2 production mode: one checkbox, no selectable Smart path. The old
 # key in an existing INI is ignored; normal options and engine are untouched.
 assert (root / ".github/release-notes/v2.8.2.md").exists()
-assert 'VALUE "FileVersion", "2.12.0"' in rc
+assert 'VALUE "FileVersion", "2.12.1"' in rc
 assert '[2.8.2 — 파괴된 문단 복구' in manual
 routing=main[main.index("static paragraph_restore::Mode ReadRestoreMode()"):main.index("static void UpdateRestoreControls()")]
 assert "Mode::Off" in routing and "return paragraph_restore::Mode::Full;" in routing
@@ -632,3 +632,8 @@ assert (root / ".github/release-notes/v2.12.0.md").exists() and "[2.12.0 — 음
 assert tts.count("TtsFinish(") == 2 and save.count("TtsFinish(") == 1  # 듣기와 저장의 쉬는 길이가 같음
 assert save.count("LOAD_LIBRARY_SEARCH_SYSTEM32") == 3 and "여성 목소리" not in tts  # 미디어 기능은 쓸 때만 불러옴
 print("v2.12.0 save as mp3: PASS")
+
+# v2.12.1: 선택한 부분을 오른쪽 단추로 저장
+assert (root / ".github/release-notes/v2.12.1.md").exists() and "[2.12.1 — 선택한 부분을 오른쪽 단추로 저장]" in manual
+assert main.count("ID_M_SAVESEL") == 3
+print("v2.12.1 save the selection from the right-click menu: PASS")
