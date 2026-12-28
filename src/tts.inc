@@ -293,7 +293,8 @@ static struct TtsAudio {
 
 // ---------------------------------------------------------------------------
 // 읽는 차례
-struct TtsSeg { long a, b; std::string say, lang; int pause; };                      // 결과 칸 글자 위치
+struct TtsHow { bool talk = false; float speed = 1, pitch = 1, gain = 0; int more = 0; };  // 대사인지, 감정 낭독의 빠르기 · 높낮이 · 크기 · 쉼
+struct TtsSeg { long a, b; std::string say, lang; int pause; TtsHow how; };                      // 결과 칸 글자 위치
 struct TtsItem { TtsSeg s; DWORD id = 0; int st = 0; int rate = 0; std::vector<short> pcm; };  // st 0 요청 전, 1 만드는 중, 2 준비됨
 static struct TtsRun {
     std::deque<TtsItem> q;            // 맨 앞 = 지금 읽는 문장
@@ -312,7 +313,10 @@ static const int kTtsAhead = 4;       // 미리 만들어 둘 문장 수 (지금
 static const int kTtsSpeeds[] = {75, 90, 100, 110, 125, 150, 175, 200};
 static int TtsSpeed() { int v = IniGet(L"ttsspeed", 100); return std::find(std::begin(kTtsSpeeds), std::end(kTtsSpeeds), v) != std::end(kTtsSpeeds) ? v : 100; }
 static bool TtsMale() { return IniGet(L"ttsvoice", 0) == 1; }
-static int TtsSid() { return TtsMale() ? 8 : 0; }
+static bool TtsFeel() { return IniGet(L"ttsfeel", 0) == 1; }              // 감정 낭독
+static int TtsTalk() { int v = IniGet(L"ttstalk", 0); return v == 1 || v == 2 ? v : 0; }  // 대사 목소리: 0 지문과 같게, 1 여성, 2 남성
+static int TtsSid(bool talk = false) { const int t = talk ? TtsTalk() : 0; return (t ? t == 2 : TtsMale()) ? 8 : 0; }
+static wstring TtsVoiceText() { return wstring(TtsFeel() ? L"감정 낭독" : L"기본 낭독") + L" · " + (TtsMale() ? L"남성" : L"여성") + (TtsTalk() ? wstring(L" (대사 ") + (TtsTalk() == 2 ? L"남성)" : L"여성)") : wstring()); }
 static wstring TtsSpeedText(int v) { wstring t = std::to_wstring(v / 100) + L"." + std::to_wstring(v % 100 / 10); if (v % 10) t += std::to_wstring(v % 10); return t + L"배"; }
 static std::string TtsU8(const U32& s) {
     wstring w = U32ToW(s, false);
@@ -362,7 +366,14 @@ static std::vector<TtsSeg> TtsChunk(long from, long& next, long until = -1) {
     std::vector<size_t> skip;  // 글 앞 목차 줄은 읽지 않음
     TocClickBuild();
     for (auto& e : g_tcc.ent) { if (e.first < from) continue; if (e.first >= cp.back()) break; skip.push_back((size_t)(std::lower_bound(cp.begin(), cp.end(), e.first) - cp.begin())); }
-    for (auto& s : tts_text::Segments(t, g_ttsDict, skip)) r.push_back({cp[s.a], cp[s.b], TtsU8(s.say), s.lang, s.pause});
+    const bool feel = TtsFeel();
+    auto segs = tts_text::Segments(t, g_ttsDict, skip, feel || TtsTalk());
+    if (feel && !segs.empty()) {  // 덩어리 앞뒤의 글도 조금 봄 (대사 옆 지문이 다른 덩어리에 있을 수 있음)
+        auto side = [](long a, long b) { wstring s = TtsRange(a, b); for (wchar_t& c : s) if (c == L'\r' || c == 0x0B) c = L'\n'; return WToU32(s.data(), s.size()); };
+        const U32 pre = side(std::max(0L, from - 200), from);
+        tts_text::Feel(pre + t + side(cp.back(), cp.back() + 200), pre.size(), segs);
+    }
+    for (auto& s : segs) r.push_back({cp[s.a], cp[s.b], TtsU8(s.say), s.lang, s.pause, {s.talk, s.speed, s.pitch, s.gain, s.more}});
     return r;
 }
 static void TtsMark(long a, long b) {  // 읽는 문장 바탕색 (글은 그대로). 찾기 창이 열려 있으면 찾은 곳 표시에 맡김
@@ -408,9 +419,9 @@ static void TtsFollow(long a, long b) {  // 읽는 문장이 화면 밖이면 �
     g_syncing = os;
 }
 static void TtsButtons() { for (HWND b : {g_btnTts, g_btnTtsSet}) if (b) InvalidateRect(b, nullptr, FALSE); if (g_fullscreen) InvalidateRect(g_hwnd, &g_rcDstHead, FALSE); else InvalidateRect(g_hwnd, &g_rcStatus, FALSE); }
-static wstring TtsMsgText() { return L"소리 내어 읽기: " + wstring(TtsMale() ? L"남성" : L"여성") + L" · " + TtsSpeedText(TtsSpeed()) + L"   문장 클릭: 거기부터   잠시 멈춤: Space   앞·뒤 문장: ←·→   빠르기: ↑·↓   끝: Esc"; }
+static wstring TtsMsgText() { return TtsVoiceText() + L" · " + TtsSpeedText(TtsSpeed()) + L"   문장 클릭: 거기부터   잠시 멈춤: Space   앞·뒤 문장: ←·→   빠르기: ↑·↓   끝: Esc"; }
 static void TtsSendReq(DWORD id, const TtsSeg* s) {
-    TtsReq r = {kTtsMagic, id, TtsSpeed() / 100.0f, TtsSid(), s ? (DWORD)s->say.size() : 0, {}};
+    TtsReq r = {kTtsMagic, id, TtsSpeed() / 100.0f * (s ? s->how.speed / s->how.pitch : 1.0f), TtsSid(s && s->how.talk), s ? (DWORD)s->say.size() : 0, {}};
     if (s) { strncpy(r.lang, s->lang.c_str(), 3); }
     if (!g_tw.in || !TtsWriteAll(g_tw.in, &r, sizeof(r)) || (s && !TtsWriteAll(g_tw.in, s->say.data(), r.bytes))) return;
 }
@@ -483,9 +494,10 @@ static void TtsTrim(std::vector<short>& p, int rate) {  // 앞뒤의 소리 없�
     a = a > keep ? a - keep : 0; b = std::min(p.size(), b + keep * 2);
     p = std::vector<short>(p.begin() + (long)a, p.begin() + (long)std::max(a, b));
 }
-static void TtsFinish(std::vector<short>& p, int rate, int pause, int speed) {  // 앞뒤를 다듬고 문장 뒤 쉬는 길이를 붙임 (듣기와 저장이 같음)
+static void TtsFinish(std::vector<short>& p, int rate, int pause, int speed, const TtsHow& how) {  // 앞뒤를 다듬고 문장 뒤 쉬는 길이를 붙임 (듣기와 저장이 같음)
     TtsTrim(p, rate);
-    p.resize(p.size() + (size_t)((long long)rate * pause * 100 / speed / 1000), 0);
+    tts_text::Shape(p, how.pitch, how.gain);  // 기본 낭독에서는 아무것도 바꾸지 않음
+    p.resize(p.size() + (size_t)((long long)rate * (pause + how.more) * 100 / speed / 1000), 0);
 }
 static void TtsTick() {
     if (!g_ttsOn) { KillTimer(g_hwnd, TIMER_TTS); return; }
@@ -508,7 +520,7 @@ static void TtsTick() {
     if (it.st != 2) return;
     if (it.pcm.empty()) { g_tr.q.pop_front(); return; }  // 만들지 못한 문장은 건너뜀
     std::vector<short> p = std::move(it.pcm);
-    TtsFinish(p, it.rate, it.s.pause, TtsSpeed());
+    TtsFinish(p, it.rate, it.s.pause, TtsSpeed(), it.s.how);
     if (!g_ta.Play(std::move(p), it.rate)) { AutoStop(L"소리를 낼 장치를 찾지 못했습니다. 스피커나 이어폰 연결을 확인해 주세요."); return; }
     ++g_tr.read;
 #ifdef TTS_TEST
@@ -538,7 +550,7 @@ static void TtsOnMsg(TtsMsg* raw) {
         AutoStop(why == 2 ? L"음성 파일이 없거나 달라졌습니다. 스피커 단추를 눌러 다시 받아 주세요." : L"AI 음성을 켜지 못했습니다.");
         if (why == 2) TtsRemoveDir(TtsDir());
         else MessageBoxW(g_hwnd, L"AI 음성을 켜지 못했습니다.\n\nWindows 10 이상(64비트)이고 남은 메모리가 1GB 이상인지 확인해 주세요.\n"
-                         L"백신이 막았을 수도 있습니다. 계속 안 되면 스피커 옆 ▾에서 [AI 음성 지우기]를 한 뒤 다시 받아 보세요.\n\n다른 기능은 그대로 쓸 수 있습니다.", L"소리 내어 읽기", MB_ICONINFORMATION);
+                         L"백신이 막았을 수도 있습니다. 계속 안 되면 스피커 옆 ▾ → [AI 음성 관리]에서 [AI 음성 지우기]를 한 뒤 다시 받아 보세요.\n\n다른 기능은 그대로 쓸 수 있습니다.", L"소리 내어 읽기", MB_ICONINFORMATION);
         return;
     }
     if (m->id == 0) { g_tw.ready = true; return; }
@@ -859,45 +871,65 @@ static void TtsToggle() {
     else TtsPause(g_ttsOn != 2);
     SetFocus(g_dst);
 }
+static void TtsAgain() {  // 낭독 방식이나 목소리를 바꿨을 때: 읽던 문장부터 새로
+    if (!g_ttsOn || g_tr.q.empty()) return;
+    const long c = g_tr.q.front().s.a;
+    TtsMark(-1, -1);
+    TtsSeek(c, true);
+    if (g_ttsOn == 1) g_ttsOn = 3;
+}
 static void ShowTtsMenu(HWND anchor, HWND btn) {
     HideTip();
-    const bool inst = TtsInstalled();
-    enum { mSpeed = 1, mFemale = 20, mMale, mStop, mGet, mFolder, mRemove, mSaveSel, mSaveChap, mSaveHere, mSaveAll, mSaveStop };
+    const bool inst = TtsInstalled(), feel = TtsFeel(), male = TtsMale();
+    const int talk = TtsTalk();
+    enum { mSpeed = 1, mFemale = 20, mMale, mStop, mGet, mFolder, mRemove, mSaveSel, mSaveChap, mSaveHere, mSaveAll, mSaveStop, mPlain, mFeel, mTalk0, mTalk1, mTalk2 };
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"읽는 빠르기");
+    auto item = [](HMENU h, int id, const wstring& t, bool on = false, bool gray = false) { AppendMenuW(h, MF_STRING | (on ? MF_CHECKED : 0) | (gray ? MF_GRAYED : 0), (UINT_PTR)id, t.c_str()); };
+    auto sub = [&](HMENU h, const wstring& t) { AppendMenuW(m, MF_POPUP, (UINT_PTR)h, t.c_str()); };
+    auto line = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
+    item(m, mPlain, L"기본 낭독", !feel);
+    item(m, mFeel, L"감정 낭독", feel);
+    line();
+    HMENU w = CreatePopupMenu();
+    item(w, mFemale, L"여성", !male); item(w, mMale, L"남성", male);
+    sub(w, wstring(L"지문 목소리\t") + (male ? L"남성" : L"여성"));
+    w = CreatePopupMenu();
+    item(w, mTalk0, L"지문과 같게", talk == 0); item(w, mTalk1, L"여성", talk == 1); item(w, mTalk2, L"남성", talk == 2);
+    sub(w, wstring(L"대사 목소리\t") + (talk == 0 ? L"지문과 같게" : talk == 1 ? L"여성" : L"남성"));
+    w = CreatePopupMenu();
     int now = TtsSpeed(), n = (int)(sizeof(kTtsSpeeds) / sizeof(*kTtsSpeeds));
-    for (int k = 0; k < n; ++k) AppendMenuW(m, MF_STRING | (kTtsSpeeds[k] == now ? MF_CHECKED : 0), (UINT)(mSpeed + k), (L"   " + TtsSpeedText(kTtsSpeeds[k])).c_str());
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"목소리");
-    AppendMenuW(m, MF_STRING | (TtsMale() ? 0 : MF_CHECKED), mFemale, L"   여성");
-    AppendMenuW(m, MF_STRING | (TtsMale() ? MF_CHECKED : 0), mMale, L"   남성");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    for (int k = 0; k < n; ++k) item(w, mSpeed + k, TtsSpeedText(kTtsSpeeds[k]), kTtsSpeeds[k] == now);
+    sub(w, L"빠르기\t" + TtsSpeedText(now));
+    line();
     if (inst) {
-        if (g_ttsSv >= 0) AppendMenuW(m, MF_STRING, mSaveStop, (L"음성 파일 저장 취소…\t" + std::to_wstring(g_ttsSv) + L"%").c_str());
+        if (g_ttsSv >= 0) item(m, mSaveStop, L"mp3 저장 취소…\t" + std::to_wstring(g_ttsSv) + L"%");
         else {
             const bool can = g_reading && !g_text.empty() && !g_busy;
             CHARRANGE cr = {}; if (can) SendMessageW(g_dst, EM_EXGETSEL, 0, (LPARAM)&cr);
-            HMENU w = CreatePopupMenu();
-            AppendMenuW(w, MF_STRING | (cr.cpMax > cr.cpMin ? 0 : MF_GRAYED), mSaveSel, L"선택한 부분…");
-            AppendMenuW(w, MF_STRING | (can ? 0 : MF_GRAYED), mSaveChap, L"지금 회차…");
-            AppendMenuW(w, MF_STRING | (can ? 0 : MF_GRAYED), mSaveHere, L"여기부터 끝까지…");
-            AppendMenuW(w, MF_STRING | (can ? 0 : MF_GRAYED), mSaveAll, L"글 전체…");
-            AppendMenuW(m, MF_POPUP, (UINT_PTR)w, L"음성 파일(mp3)로 저장");
+            w = CreatePopupMenu();
+            item(w, mSaveSel, L"선택한 부분…", false, cr.cpMax <= cr.cpMin);
+            item(w, mSaveChap, L"지금 회차…", false, !can);
+            item(w, mSaveHere, L"여기부터 끝까지…", false, !can);
+            item(w, mSaveAll, L"글 전체…", false, !can);
+            sub(w, L"mp3로 저장");
         }
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    }
-    if (g_ttsOn) AppendMenuW(m, MF_STRING, mStop, L"읽기 끝내기\tEsc");
-    if (inst) { AppendMenuW(m, MF_STRING, mFolder, L"AI 음성 폴더 열기"); AppendMenuW(m, MF_STRING | (g_ttsSv >= 0 ? MF_GRAYED : 0), mRemove, L"AI 음성 지우기…"); }
-    else AppendMenuW(m, MF_STRING | (g_ttsDl >= 0 ? MF_GRAYED : 0), mGet, g_ttsDl >= 0 ? L"AI 음성 내려받는 중…" : L"AI 음성 내려받기…");
+        w = CreatePopupMenu();
+        item(w, mFolder, L"AI 음성 폴더 열기"); item(w, mRemove, L"AI 음성 지우기…", false, g_ttsSv >= 0);
+        sub(w, L"AI 음성 관리");
+    } else item(m, mGet, g_ttsDl >= 0 ? L"AI 음성 내려받는 중…" : L"AI 음성 내려받기…", false, g_ttsDl >= 0);
+    if (g_ttsOn) { line(); item(m, mStop, L"읽기 끝내기\tEsc"); }
     RECT r; GetWindowRect(anchor, &r);
     int cmd = TrackBtnMenu(m, btn, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom);
     DestroyMenu(m);
     if (cmd >= mSpeed && cmd < mSpeed + n) { if (kTtsSpeeds[cmd - mSpeed] != now) TtsSetSpeed(kTtsSpeeds[cmd - mSpeed]); }
-    else if (cmd == mFemale || cmd == mMale) {
-        if ((cmd == mMale) != TtsMale()) {
-            IniSet(L"ttsvoice", cmd == mMale ? 1 : 0);
-            if (g_ttsOn) TtsFlush(g_ta.busy ? 1 : 0);
-            SetStatus(wstring(L"목소리: ") + (cmd == mMale ? L"남성" : L"여성") + (g_ttsOn ? L" (다음 문장부터)" : L""));
+    else if (cmd == mFemale || cmd == mMale || cmd == mPlain || cmd == mFeel || (cmd >= mTalk0 && cmd <= mTalk2)) {
+        const wstring was = TtsVoiceText();
+        if (cmd == mFemale || cmd == mMale) IniSet(L"ttsvoice", cmd == mMale ? 1 : 0);
+        else if (cmd == mPlain || cmd == mFeel) IniSet(L"ttsfeel", cmd == mFeel ? 1 : 0);
+        else IniSet(L"ttstalk", cmd - mTalk0);
+        if (TtsVoiceText() != was) {
+            TtsAgain();
+            SetStatus(cmd == mFeel ? wstring(L"감정 낭독: 대사의 느낌에 따라 빠르기와 높낮이를 바꿔 읽습니다. 어색하면 [기본 낭독]으로 바꾸세요.") : L"소리 내어 읽기: " + TtsVoiceText());
         }
     }
     else if (cmd == mStop) AutoStop(L"소리 내어 읽기를 끝냈습니다.");

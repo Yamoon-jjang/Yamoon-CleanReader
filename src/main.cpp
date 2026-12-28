@@ -114,7 +114,7 @@ static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g
 static HWND g_chkRestore;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.12.2";
+static const wchar_t* kVersion = L"2.12.3";
 static const wchar_t* kDate = L"2026년 12월 28일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
@@ -5932,7 +5932,7 @@ static void CreateUI() {
         AddTip(g_btnScroll, L"자동 스크롤", L"글이 천천히 위로");
         AddTip(g_btnScrSet, L"스크롤 빠르기");
         AddTip(g_btnTts, L"소리 내어 읽기", L"F5 · 읽는 중 문장을 클릭하면 거기부터");
-        AddTip(g_btnTtsSet, L"빠르기 · 목소리 · mp3 저장");
+        AddTip(g_btnTtsSet, L"낭독 방식 · 목소리 · 빠르기 · mp3 저장");
         AddTip(g_btnEdit, L"수정 모드", L"켜면 글을 고칠 수 있음 · 끝내기 Esc");
         AddTip(g_btnVIndent, L"문단 첫머리 들여쓰기", L"화면에만 · 글은 그대로");
         AddTip(g_chkChg, L"정리하며 바뀐 곳", L"원본: 지운 글자 · 결과: 바뀐 글자");
