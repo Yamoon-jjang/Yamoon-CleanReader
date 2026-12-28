@@ -3,6 +3,7 @@
 // 확실한 것만 바꾸고 애매하면 원문대로 읽힘. 시험: tests/check_tts_text.py
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,6 +18,9 @@ struct Seg {
     U say;                    // 읽을 말
     const char* lang = "ko";
     int pause = 0;            // 읽은 뒤 쉬는 시간 (1/1000초)
+    bool talk = false;        // 따옴표 속 대사 (대사를 나누어 읽을 때만)
+    float speed = 1, pitch = 1, gain = 0;  // 감정 낭독: 빠르기 · 높낮이(배), 크기(dB)
+    int more = 0;             // 감정 낭독: 더 쉬는 시간
 };
 
 inline bool Ws(char32_t c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x3000 || c == 0xA0 || c == 0x0B || c == 0x0C || (c >= 0x2000 && c <= 0x200A); }
@@ -350,8 +354,28 @@ inline std::vector<std::pair<size_t, size_t>> Sentences(const U& t, size_t a, si
     r.erase(std::remove_if(r.begin(), r.end(), [](const std::pair<size_t, size_t>& p) { return p.first >= p.second; }), r.end());
     return r;
 }
-// 글(줄 끝은 '\n')을 읽을 차례대로. skip: 건너뛸 줄의 시작 자리들 (글 앞 목차 등, 오름차순)
-inline std::vector<Seg> Segments(const U& t, const Dict& dict, const std::vector<size_t>& skip = {}) {
+// 한 줄에서 대사인 곳들. 문장 속 짧은 인용("제국"이, "가자"라고)은 지문으로 봄. 닫히지 않은 따옴표로 시작한 줄은 줄 끝까지 대사
+inline std::vector<std::pair<size_t, size_t>> Talks(const U& t, size_t a, size_t b) {
+    std::vector<std::pair<size_t, size_t>> r;
+    auto close = [](char32_t c) { return c == '"' ? U"\"”" : c == 0x201C ? U"”\"" : c == 0x300C ? U"」" : c == 0x300E ? U"』" : nullptr; };
+    size_t first = a; while (first < b && (Ws(t[first]) || Invis(t[first]))) ++first;
+    size_t last = b; while (last > first && (Ws(t[last - 1]) || Invis(t[last - 1]))) --last;
+    for (size_t i = first; i < last; ++i) {
+        const char32_t* q = close(t[i]);
+        if (!q) continue;
+        size_t e = i + 1; while (e < last && !In(t[e], q)) ++e;
+        if (e >= last) { if (i == first) r.push_back({i, b}); break; }
+        size_t k = e; while (k > i + 1 && (Ws(t[k - 1]) || Invis(t[k - 1]) || In(t[k - 1], U"'’”"))) --k;
+        const bool said = k > i + 1 && (In(t[k - 1], U".!?。！？~～♡♥") || Dots(t[k - 1]) || Dash(t[k - 1]));   // 문장으로 끝남
+        size_t n = e + 1; while (n < last && Invis(t[n])) ++n;
+        const bool apart = (n >= last || Ws(t[n]) || close(t[n])) && (i == first || Ws(t[i - 1]) || Closer(t[i - 1]) || In(t[i - 1], U".!?,"));
+        if (apart && (said || (i == first && n >= last))) r.push_back({i, e + 1});
+        i = e;
+    }
+    return r;
+}
+// 글(줄 끝은 '\n')을 읽을 차례대로. split: 한 줄에 있는 대사와 지문도 나눔 (목소리를 나누거나 감정 낭독일 때). skip: 건너뛸 줄의 시작 자리들 (글 앞 목차 등, 오름차순)
+inline std::vector<Seg> Segments(const U& t, const Dict& dict, const std::vector<size_t>& skip = {}, bool split = false) {
     std::vector<Seg> r;
     auto rest = [&](int ms) { if (!r.empty()) r.back().pause = std::max(r.back().pause, ms); };
     for (size_t a = 0; a <= t.size();) {
@@ -364,8 +388,17 @@ inline std::vector<Seg> Segments(const U& t, const Dict& dict, const std::vector
             rest(quiet ? 1000 : 1500);   // "……"는 잠시, 장면 구분 줄은 길게 쉼
         } else {
             size_t first = r.size();
-            for (auto& p : Sentences(t, a, b)) {
-                Seg g; g.a = p.first; g.b = p.second;
+            std::vector<std::pair<std::pair<size_t, size_t>, bool>> part;
+            if (split) {
+                size_t from = a;
+                for (auto& q : Talks(t, a, b)) {
+                    if (std::any_of(t.begin() + (long)from, t.begin() + (long)q.first, Letter)) part.push_back({{from, q.first}, false});
+                    part.push_back({q, true}); from = q.second;
+                }
+                if (part.empty() || std::any_of(t.begin() + (long)from, t.begin() + (long)b, Letter)) part.push_back({{from, b}, false});
+            } else part.push_back({{a, b}, false});
+            for (auto& pt : part) for (auto& p : Sentences(t, pt.first.first, pt.first.second)) {
+                Seg g; g.a = p.first; g.b = p.second; g.talk = pt.second;
                 g.say = Say(t.substr(g.a, g.b - g.a), dict, &g.lang);
                 if (g.say.empty()) { if (r.size() > first) rest(700); continue; }
                 size_t e = g.b; while (e > g.a && (Closer(t[e - 1]) || t[e - 1] == '.')) --e;
@@ -378,6 +411,97 @@ inline std::vector<Seg> Segments(const U& t, const Dict& dict, const std::vector
         a = b + 1;
     }
     return r;
+}
+// ---------------------------------------------------------------- 감정 낭독
+// 대사 옆 지문("버럭 소리쳤다")과 문장 부호를 보고 빠르기 · 높낮이 · 크기를 조금씩 바꿈. 뚜렷한 단서가 있을 때만 바꾸고 애매하면 그대로 둠.
+// 범위는 발음이 뭉개지지 않는 것으로 확인한 만큼만: 빠르기 0.85~1.06, 높낮이 0.95~1.06, 크기 -2~+4dB
+struct Mood { const char32_t* const* cue; float speed, pitch, gain; int more; };
+inline const Mood* MoodOf(const U& s) {
+    static const char32_t* const cold[] = {U"비웃", U"쓴웃음", U"차갑게", U"싸늘", U"냉정하게", U"냉랭", U"무뚝뚝", U"쏘아붙", nullptr};
+    static const char32_t* const shout[] = {U"소리쳤", U"소리치며", U"소리를 질", U"소리 질", U"소리를 지르", U"외쳤", U"외치며", U"고함", U"버럭", U"호통", U"절규했", U"절규하", U"악을 썼", U"악을 쓰", U"비명을 질", U"비명을 지르", nullptr};
+    static const char32_t* const hush[] = {U"속삭", U"귓속말", U"나직이", U"나직하게", U"나지막", U"중얼거렸", U"중얼거리며", U"읊조", U"작은 목소리", U"목소리를 낮", U"숨죽여", nullptr};
+    static const char32_t* const cry[] = {U"흐느", U"울먹", U"훌쩍", U"울음을", U"울부짖", U"눈물을 흘", U"눈물을 글썽", U"떨리는 목소리", U"목이 메", U"목소리가 떨", nullptr};
+    static const char32_t* const weak[] = {U"한숨을", U"한숨 쉬", U"힘없이", U"힘겹게", U"지친 목소리", U"신음", U"고통스", U"맥없이", nullptr};
+    static const char32_t* const laugh[] = {U"웃음을 터", U"깔깔", U"킥킥", U"키득", U"웃으며", U"웃었", U"미소를 지", U"미소 지", U"신나게", U"들뜬 목소리", nullptr};
+    static const char32_t* const rush[] = {U"다급", U"황급", U"허겁지겁", U"숨 가쁘게", U"깜짝 놀라", U"화들짝", U"놀라 물었", U"놀라서 물었", nullptr};
+    static const Mood m[] = {{cold, .95f, .96f, 0, 0}, {shout, 1.0f, 1.05f, 4, 0}, {hush, .90f, .97f, -1, 0}, {cry, .90f, 1.0f, -1, 100}, {weak, .89f, .97f, -1, 150}, {laugh, 1.02f, 1.04f, 1, 0}, {rush, 1.05f, 1.04f, 1.5f, 0}};
+    for (auto& k : m) for (auto c = k.cue; *c; ++c) {
+        size_t p = s.find(*c);
+        if (p == U::npos) continue;
+        if (s.find(U"않", p) != U::npos && s.find(U"않", p) < p + 10) continue;   // 소리치지 않았다
+        return &k;
+    }
+    return nullptr;
+}
+// 대사 [a, b) 옆 지문에서 단서를 찾음: 뒤 문장 먼저, 없으면 앞 문장 (앞 문장이 다른 대사에 딸린 것이면 보지 않음)
+inline const Mood* MoodNear(const U& t, size_t a, size_t b) {
+    auto sp = [&](size_t i) { return Ws(t[i]) || Invis(t[i]); };
+    auto quote = [](char32_t c) { return In(c, U"\"“”「」『』"); };
+    size_t i = b; while (i < t.size() && i < b + 8 && sp(i)) ++i;
+    if (i < t.size() && i < b + 8 && !quote(t[i])) {
+        size_t e = i; while (e < t.size() && e < i + 60 && !In(t[e], U".!?\n") && !quote(t[e])) ++e;
+        if (const Mood* m = MoodOf(t.substr(i, e - i))) return m;
+    }
+    size_t e = a; while (e > 0 && a - e < 8 && sp(e - 1)) --e;
+    if (!e || quote(t[e - 1])) return nullptr;
+    size_t s = e; while (s > 0 && In(t[s - 1], U".!?")) --s;
+    while (s > 0 && e - s < 60 && !In(t[s - 1], U".!?\n") && !quote(t[s - 1])) --s;
+    size_t k = s; while (k > 0 && s - k < 8 && sp(k - 1)) --k;
+    if (k > 0 && quote(t[k - 1])) return nullptr;
+    const size_t from = e - s > 22 ? e - 22 : s;   // 앞 문장은 끝부분(어떻게 말했는지)만
+    return MoodOf(t.substr(from, e - from));
+}
+// segs의 자리는 t에서 off만큼 뒤 (t에는 앞뒤 글이 더 들어 있을 수 있음)
+inline void Feel(const U& t, size_t off, std::vector<Seg>& segs) {
+    for (auto& g : segs) {
+        const size_t a = off + g.a, b = off + g.b;
+        int n = 0; bool noise = true, bang = false, dots = false;
+        for (size_t i = a; i < b; ++i) {
+            const char32_t c = t[i];
+            if (Letter(c)) { ++n; if (!In(c, U"으윽크끄읏응흑엉아악하앙훌쩍흐끅헉헙흡ㅠㅜ")) noise = false; }
+            if (c == '!' || c == 0xFF01) bang = true;
+            if (Dots(c) || (c == '.' && i + 1 < b && t[i + 1] == '.')) dots = true;
+        }
+        if (!n) continue;
+        if (!g.talk) { if (bang && n <= 8) g.gain = 2; continue; }   // 지문은 담담하게. "쿵!" 같은 소리말만 조금 크게
+        size_t qa = a, qb = b;                                      // 이 문장이 든 대사 전체
+        size_t la = a; while (la > 0 && t[la - 1] != '\n') --la;
+        size_t lb = b; while (lb < t.size() && t[lb] != '\n') ++lb;
+        for (auto& q : Talks(t, la, lb)) if (q.first <= a && b <= q.second) { qa = q.first; qb = q.second; }
+        const Mood* m = MoodNear(t, qa, qb);
+        float sp = 1, pi = 1, db = 0; int more = 0;
+        if (m) { sp = m->speed; pi = m->pitch; db = m->gain; more = m->more; }
+        else if (bang) { pi = 1.04f; db = 2; }
+        if (dots) { sp *= .94f; more += 150; }
+        if (noise) { sp = std::max(.93f, std::min(1.0f, sp)); pi = 1; }   // 신음 · 울음소리는 꾸미지 않음 (크기와 쉼만)
+        else if (n <= 3) sp = std::max(.92f, std::min(1.0f, sp));         // 아주 짧은 말은 뭉개지기 쉬움
+        g.speed = std::max(.85f, std::min(1.06f, sp)); g.pitch = std::max(.95f, std::min(1.06f, pi));
+        g.gain = std::max(-2.0f, std::min(4.0f, db)); g.more = more;
+    }
+}
+// 만든 소리의 높낮이와 크기를 바꿈 (빠르기는 만들 때 speed / pitch로 맞춰 둠). 큰 소리는 눌러서 찢어지지 않게 함
+inline void Shape(std::vector<short>& p, float pitch, float gain) {
+    if (p.size() < 8) return;
+    if (pitch != 1) {
+        const size_t n = (size_t)((double)p.size() / pitch);
+        std::vector<short> r(n);
+        for (size_t i = 0; i < n; ++i) {
+            const double x = (double)i * pitch; const size_t k = (size_t)x; const double f = x - (double)k;
+            auto at = [&](size_t j) { return (double)p[std::min(j, p.size() - 1)]; };
+            const double y0 = at(k ? k - 1 : 0), y1 = at(k), y2 = at(k + 1), y3 = at(k + 2);
+            const double v = y1 + .5 * f * (y2 - y0 + f * (2 * y0 - 5 * y1 + 4 * y2 - y3 + f * (3 * (y1 - y2) + y3 - y0)));
+            r[i] = (short)std::max(-32767.0, std::min(32767.0, v));
+        }
+        p.swap(r);
+    }
+    if (gain != 0) {
+        const double g = std::pow(10.0, gain / 20) / 32768;
+        for (short& s : p) {
+            double x = s * g, a = std::fabs(x);
+            if (a > .7) x = (x < 0 ? -1 : 1) * (.7 + .27 * std::tanh((a - .7) / .27));
+            s = (short)(x * 32767);
+        }
+    }
 }
 // 고급 설정의 "원래 글=읽을 말|원래 글=읽을 말"
 inline bool ParseDict(const U& v, Dict& d) {
