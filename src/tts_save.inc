@@ -111,10 +111,7 @@ struct TsvOut {
         return ok;
     }
 };
-static bool TsvMp3Ok() {  // 이 PC에서 mp3를 만들 수 있는지 (한 번만 확인)
-    static int st = 0;
-    if (st) return st == 1;
-    st = 2;
+static bool TsvMp3Probe() {
 #ifdef TTS_TEST
     if (GetEnvironmentVariableW(L"YCR_WAV", nullptr, 0)) return false;
 #endif
@@ -123,9 +120,26 @@ static bool TsvMp3Ok() {  // 이 PC에서 mp3를 만들 수 있는지 (한 번�
     if (!k || k > MAX_PATH) return false;
     wstring p = wstring(dir, k) + L"YamoonCleanReader_" + std::to_wstring(GetCurrentProcessId()) + L".mp3";
     TsvOut o;
-    if (o.Open(p, true) && o.Write(std::vector<short>(kTsvRate / 2, 0)) && o.Close(true)) st = 1; else o.Close(false);
+    const bool ok = o.Open(p, true) && o.Write(std::vector<short>(kTsvRate / 2, 0)) && o.Close(true);
+    if (!ok) o.Close(false);
     DeleteFileW(p.c_str());
-    return st == 1;
+    return ok;
+}
+static DWORD WINAPI TsvMp3Thread(LPVOID r) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    *(bool*)r = TsvMp3Probe();
+    CoUninitialize();
+    return 0;
+}
+static bool TsvMp3Ok() {  // 이 PC에서 mp3를 만들 수 있는지 (한 번만 확인). 저장할 때와 같은 조건의 스레드에서 확인해야 결과가 같음
+    static int st = 0;
+    if (st) return st == 1;
+    bool ok = false;
+    HANDLE th = CreateThread(nullptr, 0, TsvMp3Thread, &ok, 0, nullptr);
+    if (!th) return false;
+    WaitForSingleObject(th, INFINITE); CloseHandle(th);
+    st = ok ? 1 : 2;
+    return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -310,7 +324,7 @@ static DWORD WINAPI TsvThread(LPVOID) {
         LeaveCriticalSection(&P.cs);
         if (g_ts.cancel) break;
         if (!ok) {
-            err = why == 2 ? L"내려받아 둔 AI 음성 파일이 없거나 달라졌습니다. 스피커 옆 ▾에서 [음성 파일 지우기]를 한 뒤 다시 받아 주세요."
+            err = why == 2 ? L"내려받아 둔 AI 음성 파일이 없거나 달라졌습니다. 스피커 옆 ▾에서 [AI 음성 지우기]를 한 뒤 다시 받아 주세요."
                 : why == 8 ? L"AI 음성이 자꾸 멈춰 저장을 끝내지 못했습니다." : L"AI 음성을 켜지 못했습니다. 남은 메모리가 1GB 이상인지 확인해 주세요.";
             break;
         }
@@ -518,6 +532,10 @@ static void TsvAsk(TsvText& v, size_t a, size_t b, const wstring& what, bool can
     wstring path = buf;
     if (path.size() < 5 || _wcsicmp(path.substr(path.size() - 4).c_str(), ext.c_str()) != 0) path += ext;
     const wstring stem = path.substr(0, path.size() - 4);
+    if (!mp3 && !split && sec * kTsvRate * 2 > 3.6e9) {  // wav는 파일 하나에 4GB까지: 몇 시간 만든 뒤에 멈추지 않게 미리 알림
+        MessageBoxW(g_hwnd, L"wav 파일 하나에 담기에는 글이 너무 깁니다.\n나누어 저장하거나 범위를 줄여 주세요.", title, MB_ICONINFORMATION);
+        return;
+    }
     std::vector<TsvFile> files;
     if (!split) files.push_back({a, b, path});
     else for (auto& p : cut) {
@@ -562,7 +580,7 @@ static void TsvTick() {
         wstring m = L"음성 파일 저장 중  " + std::to_wstring(pct) + L"%";
         if (g_ts.files.size() > 1) m += L"   " + std::to_wstring(g_ts.file + 1) + L" / " + std::to_wstring(g_ts.files.size()) + L"번째 파일";
         const DWORD el = now - g_ts.t0;
-        if (g_ts.cancel) m = L"음성 파일 저장을 취소하고 있습니다…";
+        if (g_ts.cancel == 1) m = L"음성 파일 저장을 취소하고 있습니다…";
         else {
             if (el > 15000 && done > 300) m += L"   남은 시간 " + TsvDur((double)el / 1000 * (double)(tot - done) / (double)done);
             m += L"   ·   취소: 스피커 단추";
@@ -600,7 +618,6 @@ static bool TsvConfirmClose() {  // 닫아도 되면 참
 static int TsvSelfTest() {  // 창 없이: 두 회차를 나누어, 그리고 파일 하나로 저장. mp3가 되면 0, wav로 저장되면 50
     wchar_t me[MAX_PATH * 2]; g_ini.assign(me, GetModuleFileNameW(nullptr, me, MAX_PATH * 2));
     const wstring dir = g_ini.substr(0, g_ini.find_last_of(L"\\/") + 1);
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const bool mp3 = TsvMp3Ok();
     const wstring ext = mp3 ? L".mp3" : L".wav";
     U32 one = U"그는 낡은 문을 열고 천천히 안으로 걸어 들어갔다. 대답은 돌아오지 않았다.\n\n", two = U"\"그게…… 사실은…….\"\n그녀는 말끝을 흐렸다. 오후 12:30이었다.\n";
