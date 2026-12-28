@@ -5,6 +5,7 @@
 // - 음성 엔진이 멈추거나 죽어도 별도 프로세스라 프로그램에는 영향이 없음
 #include "tts_pack.h"
 #include "tts_text.h"
+#include "tts_parts.h"
 #include "../third_party/sherpa_onnx/c-api.h"
 #include <deque>
 #include <mmsystem.h>
@@ -174,6 +175,8 @@ static DWORD WINAPI TtsReadThread(LPVOID p) {
     CloseHandle(a->out);
     return 0;
 }
+struct TtsProc { HANDLE proc = nullptr, in = nullptr, out = nullptr, job = nullptr; };
+static bool TtsSpawn(TtsProc& p);
 static void TtsWorkerStop() {
     if (g_tw.in) CloseHandle(g_tw.in);          // 입력이 닫히면 스스로 끝남
     if (g_tw.job) CloseHandle(g_tw.job);        // 만드는 중이어도 바로 끝나게
@@ -184,6 +187,17 @@ static void TtsWorkerStop() {
 static bool TtsWorkerStart() {
     if (g_tw.proc) return true;
     TtsWorkerStop();
+    TtsProc p;
+    if (!TtsSpawn(p)) return false;
+    g_tw.proc = p.proc; g_tw.in = p.in; g_tw.job = p.job; g_tw.ready = false;
+    auto* a = new TtsReadArg{p.out, g_tw.gen};
+    HANDLE th = CreateThread(nullptr, 0, TtsReadThread, a, 0, nullptr);
+    if (!th) { delete a; CloseHandle(p.out); TtsWorkerStop(); return false; }
+    CloseHandle(th);
+    return true;
+}
+// 음성 프로세스를 켬 (듣기와 음성 파일 저장이 함께 씀)
+static bool TtsSpawn(TtsProc& p) {
     SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
     HANDLE ir = nullptr, iw = nullptr, or_ = nullptr, ow = nullptr;
     if (!CreatePipe(&ir, &iw, &sa, 1 << 16)) return false;
@@ -200,17 +214,13 @@ static bool TtsWorkerStart() {
     BOOL ok = CreateProcessW(exe, &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, TtsDir().c_str(), &si, &pi);
     CloseHandle(ir); CloseHandle(ow);
     if (!ok) { CloseHandle(iw); CloseHandle(or_); return false; }
-    g_tw.job = CreateJobObjectW(nullptr, nullptr);  // 프로그램이 갑자기 끝나도 음성 프로세스가 남지 않게
+    p.job = CreateJobObjectW(nullptr, nullptr);  // 프로그램이 갑자기 끝나도 음성 프로세스가 남지 않게
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
     li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (g_tw.job && !(SetInformationJobObject(g_tw.job, JobObjectExtendedLimitInformation, &li, sizeof(li)) && AssignProcessToJobObject(g_tw.job, pi.hProcess))) { CloseHandle(g_tw.job); g_tw.job = nullptr; }
+    if (p.job && !(SetInformationJobObject(p.job, JobObjectExtendedLimitInformation, &li, sizeof(li)) && AssignProcessToJobObject(p.job, pi.hProcess))) { CloseHandle(p.job); p.job = nullptr; }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    g_tw.proc = pi.hProcess; g_tw.in = iw; g_tw.ready = false;
-    auto* a = new TtsReadArg{or_, g_tw.gen};
-    HANDLE th = CreateThread(nullptr, 0, TtsReadThread, a, 0, nullptr);
-    if (!th) { delete a; CloseHandle(or_); TtsWorkerStop(); return false; }
-    CloseHandle(th);
+    p.proc = pi.hProcess; p.in = iw; p.out = or_;
     return true;
 }
 
@@ -470,6 +480,10 @@ static void TtsTrim(std::vector<short>& p, int rate) {  // 앞뒤의 소리 없�
     a = a > keep ? a - keep : 0; b = std::min(p.size(), b + keep * 2);
     p = std::vector<short>(p.begin() + (long)a, p.begin() + (long)std::max(a, b));
 }
+static void TtsFinish(std::vector<short>& p, int rate, int pause, int speed) {  // 앞뒤를 다듬고 문장 뒤 쉬는 길이를 붙임 (듣기와 저장이 같음)
+    TtsTrim(p, rate);
+    p.resize(p.size() + (size_t)((long long)rate * pause * 100 / speed / 1000), 0);
+}
 static void TtsTick() {
     if (!g_ttsOn) { KillTimer(g_hwnd, TIMER_TTS); return; }
     if (!g_reading || g_readEdit || g_text.empty() || g_busy) { AutoStop(L"소리 내어 읽기를 멈췄습니다."); return; }
@@ -491,8 +505,7 @@ static void TtsTick() {
     if (it.st != 2) return;
     if (it.pcm.empty()) { g_tr.q.pop_front(); return; }  // 만들지 못한 문장은 건너뜀
     std::vector<short> p = std::move(it.pcm);
-    TtsTrim(p, it.rate);
-    p.resize(p.size() + (size_t)((long long)it.rate * it.s.pause * 100 / TtsSpeed() / 1000), 0);
+    TtsFinish(p, it.rate, it.s.pause, TtsSpeed());
     if (!g_ta.Play(std::move(p), it.rate)) { AutoStop(L"소리를 낼 장치를 찾지 못했습니다. 스피커나 이어폰 연결을 확인해 주세요."); return; }
     ++g_tr.read;
 #ifdef TTS_TEST
@@ -572,6 +585,7 @@ static void TtsAsk();
 static void TtsStart(long at) {
     if (!g_reading || g_text.empty()) { SetStatus(L"소리 내어 읽기는 글을 연 뒤 읽기 모드에서 쓸 수 있습니다."); return; }
     if (g_busy) { SetStatus(L"정리가 끝난 뒤 읽을 수 있습니다."); return; }
+    if (g_ttsSv >= 0) { SetStatus(L"음성 파일을 저장하는 중입니다. 저장이 끝난 뒤 소리 내어 읽을 수 있습니다."); return; }
     if (!TtsInstalled()) { TtsAsk(); return; }
     if (g_readEdit) SetReadEdit(false);
     AutoStop(nullptr);  // 자동 넘김·자동 스크롤과 함께 켜지지 않음
@@ -770,10 +784,10 @@ static void TtsDownTick() {
     TtsButtons();
     if (st == 5) { SetStatus(L"AI 음성 내려받기를 취소했습니다."); return; }
     if (st == 4) { SetStatus(g_td.err); MessageBoxW(g_hwnd, (g_td.err + L"\n\n다른 기능은 그대로 쓸 수 있습니다.").c_str(), L"소리 내어 읽기", MB_ICONINFORMATION); return; }
-    SetStatus(L"AI 음성 설치를 마쳤습니다. 이제 인터넷 없이도 쓸 수 있습니다.");
+    SetStatus(L"AI 음성 설치를 마쳤습니다. 목소리(여성 · 남성)와 빠르기는 스피커 옆 ▾에서 바꿀 수 있습니다.");
     g_statusOk = true;
     if (g_reading && !g_readEdit && !g_text.empty() && !g_busy && IsWindowEnabled(g_hwnd) &&
-        MessageBoxW(g_hwnd, L"AI 음성 설치를 마쳤습니다.\n이제 인터넷 없이도 쓸 수 있습니다.\n\n지금 보이는 곳부터 읽을까요?", L"소리 내어 읽기", MB_YESNO | MB_ICONQUESTION) == IDYES) TtsStart(-1);
+        MessageBoxW(g_hwnd, L"AI 음성 설치를 마쳤습니다.\n이제 인터넷 없이도 쓸 수 있습니다.\n\n목소리(여성 · 남성)와 빠르기는 스피커 옆 ▾에서 언제든 바꿀 수 있습니다.\n\n지금 보이는 곳부터 읽을까요?", L"소리 내어 읽기", MB_YESNO | MB_ICONQUESTION) == IDYES) TtsStart(-1);
 }
 // 처음 누르면: 무엇을 얼마나 받는지 알리고 물어봄
 static void TtsAsk() {
@@ -797,12 +811,12 @@ static void TtsAsk() {
         return;
     }
     wstring body = L"소설을 자연스러운 AI 목소리로 읽어 줍니다. 처음 한 번만 받으면 그 뒤로는 인터넷 없이 쓸 수 있습니다.\n\n"
+                   L"  · 여성 · 남성 목소리가 함께 들어 있습니다. 스피커 옆 ▾에서 언제든 바꿀 수 있습니다.\n"
                    L"  · 받는 크기: 약 " + std::to_wstring((TtsDownTotal() + 500000) / 1000000) + L"MB   (설치한 뒤 약 170MB)\n"
                    L"  · 받는 곳: " + root + L"\n"
                    L"  · 글은 이 컴퓨터 안에서만 읽고 밖으로 보내지 않습니다.\n\n"
                    L"음성 모델 Supertonic 3 (Supertone), 음성 엔진 sherpa-onnx";
     TASKDIALOG_BUTTON btns[] = {{IDOK, L"내려받기"}, {IDCANCEL, L"취소"}};
-    TASKDIALOG_BUTTON rad[] = {{100, L"여성 목소리"}, {101, L"남성 목소리"}};
     TASKDIALOGCONFIG tc = {};
     tc.cbSize = sizeof(tc);
     tc.hwndParent = g_hwnd;
@@ -812,14 +826,12 @@ static void TtsAsk() {
     tc.pszMainInstruction = L"AI 음성 파일을 내려받을까요?";
     tc.pszContent = body.c_str();
     tc.cButtons = 2; tc.pButtons = btns; tc.nDefaultButton = IDOK;
-    tc.cRadioButtons = 2; tc.pRadioButtons = rad; tc.nDefaultRadioButton = TtsMale() ? 101 : 100;
-    int pressed = 0, voice = TtsMale() ? 101 : 100;
+    int pressed = 0;
     typedef HRESULT(WINAPI * TaskDlgFn)(const TASKDIALOGCONFIG*, int*, int*, BOOL*);
     HMODULE cc = GetModuleHandleW(L"comctl32.dll");
     TaskDlgFn td = cc ? (TaskDlgFn)(void*)GetProcAddress(cc, "TaskDialogIndirect") : nullptr;
-    if (!td || FAILED(td(&tc, &pressed, &voice, nullptr))) pressed = MessageBoxW(g_hwnd, (L"AI 음성 파일을 내려받을까요?\n\n" + body).c_str(), L"소리 내어 읽기", MB_OKCANCEL | MB_ICONQUESTION);
+    if (!td || FAILED(td(&tc, &pressed, nullptr, nullptr))) pressed = MessageBoxW(g_hwnd, (L"AI 음성 파일을 내려받을까요?\n\n" + body).c_str(), L"소리 내어 읽기", MB_OKCANCEL | MB_ICONQUESTION);
     if (pressed != IDOK) { if (!had) RemoveDirectoryW(root.c_str()); SetFocus(g_dst); return; }
-    IniSet(L"ttsvoice", voice == 101 ? 1 : 0);
     g_td.cancel = 0; g_td.got = 0; g_td.err.clear(); g_td.last = 0; g_td.rate = 0; g_td.tick = GetTickCount(); g_td.state = 1;
     HANDLE th = CreateThread(nullptr, 0, TtsSetupThread, nullptr, 0, nullptr);
     if (!th) { g_td.state = 0; SetStatus(L"내려받기를 시작하지 못했습니다."); return; }
@@ -835,8 +847,10 @@ static void TtsCancelDown() {
 
 // ---------------------------------------------------------------------------
 // 단추: 읽기 / 잠시 멈춤 / 계속
+#include "tts_save.inc"
 static void TtsToggle() {
     HideTip();
+    if (g_ttsSv >= 0) { TsvAskCancel(); return; }
     if (g_ttsDl >= 0) { TtsCancelDown(); return; }
     if (!g_ttsOn) TtsStart(-1);
     else TtsPause(g_ttsOn != 2);
@@ -845,7 +859,7 @@ static void TtsToggle() {
 static void ShowTtsMenu(HWND anchor, HWND btn) {
     HideTip();
     const bool inst = TtsInstalled();
-    enum { mSpeed = 1, mFemale = 20, mMale, mStop, mGet, mFolder, mRemove };
+    enum { mSpeed = 1, mFemale = 20, mMale, mStop, mGet, mFolder, mRemove, mSaveSel, mSaveChap, mSaveHere, mSaveAll, mSaveStop };
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"읽는 빠르기");
     int now = TtsSpeed(), n = (int)(sizeof(kTtsSpeeds) / sizeof(*kTtsSpeeds));
@@ -855,8 +869,22 @@ static void ShowTtsMenu(HWND anchor, HWND btn) {
     AppendMenuW(m, MF_STRING | (TtsMale() ? 0 : MF_CHECKED), mFemale, L"   여성");
     AppendMenuW(m, MF_STRING | (TtsMale() ? MF_CHECKED : 0), mMale, L"   남성");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    if (inst) {
+        if (g_ttsSv >= 0) AppendMenuW(m, MF_STRING, mSaveStop, (L"음성 파일 저장 취소…\t" + std::to_wstring(g_ttsSv) + L"%").c_str());
+        else {
+            const bool can = g_reading && !g_text.empty() && !g_busy;
+            CHARRANGE cr = {}; if (can) SendMessageW(g_dst, EM_EXGETSEL, 0, (LPARAM)&cr);
+            HMENU w = CreatePopupMenu();
+            AppendMenuW(w, MF_STRING | (cr.cpMax > cr.cpMin ? 0 : MF_GRAYED), mSaveSel, L"선택한 부분…");
+            AppendMenuW(w, MF_STRING | (can ? 0 : MF_GRAYED), mSaveChap, L"지금 회차…");
+            AppendMenuW(w, MF_STRING | (can ? 0 : MF_GRAYED), mSaveHere, L"여기부터 끝까지…");
+            AppendMenuW(w, MF_STRING | (can ? 0 : MF_GRAYED), mSaveAll, L"글 전체…");
+            AppendMenuW(m, MF_POPUP, (UINT_PTR)w, L"음성 파일(mp3)로 저장");
+        }
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    }
     if (g_ttsOn) AppendMenuW(m, MF_STRING, mStop, L"읽기 끝내기\tEsc");
-    if (inst) { AppendMenuW(m, MF_STRING, mFolder, L"음성 폴더 열기"); AppendMenuW(m, MF_STRING, mRemove, L"음성 파일 지우기…"); }
+    if (inst) { AppendMenuW(m, MF_STRING, mFolder, L"음성 폴더 열기"); AppendMenuW(m, MF_STRING | (g_ttsSv >= 0 ? MF_GRAYED : 0), mRemove, L"음성 파일 지우기…"); }
     else AppendMenuW(m, MF_STRING | (g_ttsDl >= 0 ? MF_GRAYED : 0), mGet, g_ttsDl >= 0 ? L"음성 파일 내려받는 중…" : L"음성 파일 내려받기…");
     RECT r; GetWindowRect(anchor, &r);
     int cmd = TrackBtnMenu(m, btn, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom);
@@ -871,6 +899,8 @@ static void ShowTtsMenu(HWND anchor, HWND btn) {
     }
     else if (cmd == mStop) AutoStop(L"소리 내어 읽기를 끝냈습니다.");
     else if (cmd == mGet) TtsAsk();
+    else if (cmd == mSaveStop) TsvAskCancel();
+    else if (cmd >= mSaveSel && cmd <= mSaveAll) TsvMenu(cmd - mSaveSel);
     else if (cmd == mFolder) ShellExecuteW(g_hwnd, L"open", TtsDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     else if (cmd == mRemove && MessageBoxW(g_hwnd, L"AI 음성 파일(약 170MB)을 지울까요?\n소리 내어 읽기를 다시 쓰려면 새로 받아야 합니다.", L"소리 내어 읽기", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
         AutoStop(nullptr);
@@ -898,6 +928,7 @@ static bool TtsKey(WPARAM wp, LPARAM lp) {  // 읽는 중의 키 (처리했으�
 static void TtsShutdown() {  // 프로그램을 닫을 때
     g_td.cancel = 1;
     g_ttsOn = 0;
+    TsvAbort();
     g_ta.Close();
     TtsWorkerStop();
 }
