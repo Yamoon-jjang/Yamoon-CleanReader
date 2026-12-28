@@ -74,7 +74,7 @@ enum {
     ID_BLANK, ID_JOIN, ID_SPACE, ID_SPLIT, ID_SYNC, ID_PARASEP, ID_INDENT, ID_COLLAPSE, ID_JUNK, ID_ENC,
     ID_QUOTE, ID_ELLIPSIS, ID_HANJA, ID_READENC, ID_FOLD, ID_ABOUT, ID_ABOUT_OK, ID_SCENE, ID_RESET,
     ID_SRC, ID_DST, ID_PASTE, ID_CLEAR, ID_COPYALL,
-    ID_M_CUT, ID_M_COPY, ID_M_PASTE, ID_M_SELALL,
+    ID_M_CUT, ID_M_COPY, ID_M_PASTE, ID_M_SELALL, ID_M_SAVESEL,
     ID_READ, ID_MODE_TIDY, ID_VRESET, ID_RTOC, ID_RFIND, ID_RMARK, ID_RFULL,
     ID_MARK_ADD, ID_MARK_CLEAR, ID_THEME, ID_RECENT, ID_RECENT_CLEAR, ID_THEME_SYS, ID_THEME_LIGHT, ID_THEME_DARK, ID_SIZE_UP, ID_SIZE_DOWN, ID_VFONT, ID_VSIZE, ID_VCOLOR, ID_VFG, ID_VBG, ID_VLINE, ID_VMARGIN, ID_VBOLD,
     ID_CHG, ID_RAUTO, ID_VINDENT, ID_RESUME, ID_ABOUT_UPDATE, ID_AUTO_OFF, ID_RSCROLL, ID_RSCRSET,
@@ -114,8 +114,8 @@ static HWND g_cbScene, g_cbQuote, g_cbEll, g_chkHanja, g_cbReadEnc, g_btnFold, g
 static HWND g_chkRestore;
 static HWND g_cbTitle;  // 회차 제목: 번호 통일·위아래 점선·【 】 (v2.5.8)
 static const wchar_t* kAppName = L"야문 클린리더";
-static const wchar_t* kVersion = L"2.12.0";
-static const wchar_t* kDate = L"2026년 12월 26일";
+static const wchar_t* kVersion = L"2.12.1";
+static const wchar_t* kDate = L"2026년 12월 28일";
 static const wchar_t* kReleasesUrl = L"https://github.com/Yamoon-jjang/Yamoon-CleanReader/releases/latest";  // 정보 창 [새 버전 확인]
 // 빌드 정보: GitHub Actions가 컴파일할 때 -DBUILD_UTC=<UTC 초> -DBUILD_SHA="<커밋>"으로 넣음.
 // 직접 빌드하면 값이 없어 정보 창에 "개발본"으로 표시됨.
@@ -8523,6 +8523,7 @@ static void ShowEditMenu(HWND ed, LPARAM lp) {
     AppendMenuW(m, MF_STRING, ID_M_SELALL, L"모두 선택\tCtrl+A");
     if (!src) AppendMenuW(m, MF_STRING | (g_text.empty() ? MF_GRAYED : 0), ID_REPLACE, L"찾기·바꾸기…\tCtrl+H");
     if (!src && g_reading) AppendMenuW(m, MF_STRING | (g_text.empty() || g_readEdit || g_ttsDl >= 0 || g_ttsSv >= 0 ? MF_GRAYED : 0), ID_TTS, L"여기부터 소리 내어 읽기");
+    if (!src && g_reading) AppendMenuW(m, MF_STRING | (!sel || g_text.empty() || g_busy || g_ttsDl >= 0 || g_ttsSv >= 0 ? MF_GRAYED : 0), ID_M_SAVESEL, L"선택한 부분 mp3로 저장…");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     if (src) AppendMenuW(m, MF_STRING | (clip ? 0 : MF_GRAYED), ID_PASTE, L"클립보드 글로 바꿔서 정리");
     else AppendMenuW(m, MF_STRING | (g_text.empty() ? MF_GRAYED : 0), ID_COPYALL, L"정리 결과 모두 복사");
@@ -8546,6 +8547,7 @@ static void ShowEditMenu(HWND ed, LPARAM lp) {
             TtsStart((long)SendMessageW(ed, EM_CHARFROMPOS, 0, (LPARAM)&pl));
             break;
         }
+        case ID_M_SAVESEL: if (TtsInstalled()) TsvMenu(0); else TtsAsk(); break;  // 선택한 부분만 음성 파일로 (읽기 · 수정 모드)
         case ID_CLEAR: ClearAll(); break;
     }
 }
